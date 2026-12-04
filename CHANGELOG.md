@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 - Discord Rich Presence ("Listening to ..." with title, artist and a progress timer), like the foobar2000 Discord
   plugins: off by default, toggled in View, throttled, cleared on stop/exit. `presence-check` tests the setup.
   Optional extra: `pip install "musiclib[presence]"`.
