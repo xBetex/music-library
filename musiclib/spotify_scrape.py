@@ -1,0 +1,312 @@
+"""Public Spotify page scraper (no API credentials). Vendored from playlist_manager/spotify_handler.py."""
+import base64
+import json
+import os
+import re
+
+import requests
+from requests.adapters import HTTPAdapter, Retry
+
+
+
+_SPOTIFY_PUBLIC_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Mobile Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def _fetch_spotify_page(url):
+    with requests.Session() as session:
+        session.mount(
+            "https://",
+            HTTPAdapter(max_retries=Retry(
+                total=3,
+                backoff_factor=1,
+                status_forcelist=[429, 502, 503, 504],
+            )),
+        )
+        response = session.get(url, headers=_SPOTIFY_PUBLIC_HEADERS, timeout=20)
+        response.raise_for_status()
+        return response.text
+
+
+def _extract_spotify_initial_state(html):
+    match = re.search(
+        r'<script id="initialState"[^>]*>(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    if match:
+        encoded_state = match.group(1).strip()
+        padding = "=" * (-len(encoded_state) % 4)
+        return json.loads(base64.b64decode(encoded_state + padding))
+
+    match = re.search(
+        r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    if match:
+        return json.loads(match.group(1))
+
+    raise ValueError("Could not find public Spotify page data")
+
+
+def scrape_profile_playlists(profile_url):
+    """Return public playlists listed on a Spotify user profile page."""
+    profile_url = re.sub(r"[?#].*$", "", profile_url.strip()).rstrip("/")
+    if not re.fullmatch(
+        r"https?://open\.spotify\.com/user/[^/]+",
+        profile_url,
+        re.IGNORECASE,
+    ):
+        raise ValueError("Invalid Spotify user profile URL")
+
+    state = _extract_spotify_initial_state(_fetch_spotify_page(profile_url))
+    entities = state.get("entities", {}).get("items", {})
+    playlists = []
+
+    for entity_key, entity in entities.items():
+        if not entity_key.startswith("spotify:user:"):
+            continue
+
+        owner = entity.get("name", "")
+        playlist_items = entity.get("publicPlaylistsV2", {}).get("items", [])
+        for item in playlist_items:
+            data = item.get("data", {})
+            playlist_name = data.get("name", "")
+            playlist_uri = data.get("uri") or item.get("_uri", "")
+            playlist_id = playlist_uri.split(":")[-1] if playlist_uri else ""
+            if playlist_name and playlist_id:
+                playlists.append({
+                    "name": playlist_name,
+                    "url": f"https://open.spotify.com/playlist/{playlist_id}",
+                    "owner": owner,
+                })
+
+    return playlists
+
+
+def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
+    try:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        print(f"Playwright is unavailable; using only embedded playlist entries: {exc}")
+        return []
+
+    try:
+        with sync_playwright() as playwright:
+            launch_options = {"headless": True}
+            if os.name == "nt":
+                launch_options["channel"] = "msedge"
+            try:
+                browser = playwright.chromium.launch(**launch_options)
+            except PlaywrightError as exc:
+                print(f"Could not launch a browser for the public playlist: {exc}")
+                return []
+
+            try:
+                page = browser.new_page()
+                page.goto(
+                    playlist_url,
+                    wait_until="domcontentloaded",
+                    timeout=45000,
+                )
+                page.wait_for_selector(
+                    '[data-testid="playlist-tracklist"]',
+                    timeout=30000,
+                )
+
+                collected = {}
+                scroll_position = 0
+                max_scroll_steps = min(max(total_tracks + 20, 100), 2000)
+                for _ in range(max_scroll_steps):
+                    scroll_info = page.evaluate(
+                        """position => {
+                            const scroller = [...document.querySelectorAll('*')]
+                                .find(element =>
+                                    getComputedStyle(element).overflowY === 'scroll' &&
+                                    element.scrollHeight > element.clientHeight + 150
+                                );
+                            if (!scroller) return null;
+                            scroller.scrollTop = position;
+                            return {
+                                top: scroller.scrollTop,
+                                height: scroller.clientHeight,
+                                scrollHeight: scroller.scrollHeight
+                            };
+                        }""",
+                        scroll_position,
+                    )
+                    if not scroll_info:
+                        break
+
+                    page.wait_for_timeout(350)
+                    rows = page.locator(
+                        '[data-testid="playlist-tracklist"] '
+                        '[data-testid="tracklist-row"]'
+                    )
+                    visible_tracks = rows.evaluate_all(
+                        """rows => rows.map(row => {
+                            const links = [...row.querySelectorAll('a')];
+                            const titleLink = links.find(link =>
+                                /\\/(track|episode)\\//.test(link.href)
+                            );
+                            if (!titleLink) return null;
+                            const index = row.innerText.trim().match(/^\\s*(\\d+)/);
+                            const artists = links
+                                .filter(link => /\\/(artist|show)\\//.test(link.href))
+                                .map(link => link.innerText.trim())
+                                .filter(Boolean);
+                            return {
+                                position: index ? Number(index[1]) : null,
+                                title: titleLink.innerText.trim(),
+                                artist: [...new Set(artists)].join(', '),
+                                url: titleLink.href
+                            };
+                        }).filter(Boolean)"""
+                    )
+                    for track in visible_tracks:
+                        position = track["position"]
+                        if position is None:
+                            position = max(collected, default=0) + 1
+                        collected[position] = {
+                            "title": track["title"],
+                            "artist": track["artist"],
+                            "url": track["url"],
+                        }
+
+                    if len(collected) >= total_tracks:
+                        break
+
+                    if (
+                        scroll_info["top"] + scroll_info["height"]
+                        >= scroll_info["scrollHeight"] - 5
+                    ):
+                        before_count = len(collected)
+                        page.wait_for_timeout(900)
+                        latest_info = page.evaluate(
+                            """() => {
+                                const scroller = [...document.querySelectorAll('*')]
+                                    .find(element =>
+                                        getComputedStyle(element).overflowY === 'scroll' &&
+                                        element.scrollHeight > element.clientHeight + 150
+                                    );
+                                return scroller ? {
+                                    top: scroller.scrollTop,
+                                    height: scroller.clientHeight,
+                                    scrollHeight: scroller.scrollHeight
+                                } : null;
+                            }"""
+                        )
+                        if (
+                            latest_info
+                            and latest_info["top"] + latest_info["height"]
+                            >= latest_info["scrollHeight"] - 5
+                            and len(collected) == before_count
+                        ):
+                            break
+                        if latest_info:
+                            scroll_position = latest_info["top"] + 550
+                            continue
+
+                    scroll_position += 550
+
+                return [
+                    collected[position]
+                    for position in sorted(collected)
+                ]
+            finally:
+                browser.close()
+    except PlaywrightError as exc:
+        print(f"Could not read the full public Spotify playlist in a browser: {exc}")
+        return []
+
+
+def scrape_playlist_tracks(playlist_url):
+    """Return public track and episode metadata embedded in a Spotify playlist page."""
+    playlist_url = re.sub(r"[?#].*$", "", playlist_url.strip()).rstrip("/")
+    match = re.fullmatch(
+        r"https?://open\.spotify\.com/playlist/([^/]+)",
+        playlist_url,
+        re.IGNORECASE,
+    )
+    if not match:
+        raise ValueError("Invalid Spotify playlist URL")
+
+    playlist_id = match.group(1)
+    state = _extract_spotify_initial_state(_fetch_spotify_page(playlist_url))
+    entities = state.get("entities", {}).get("items", {})
+    playlist = entities.get(f"spotify:playlist:{playlist_id}", {})
+    content = playlist.get("content", {})
+    owner = (
+        playlist.get("ownerV2", {})
+        .get("data", {})
+        .get("name", "")
+    )
+    content = playlist.get("content", {})
+    content_items = content.get("items", [])
+    tracks = []
+
+    for item in content_items:
+        data = item.get("itemV2", {}).get("data", {})
+        uri = data.get("uri", "")
+        item_type = uri.split(":")[1] if ":" in uri else ""
+        if item_type not in {"track", "episode"}:
+            continue
+
+        title = data.get("name", "")
+        item_id = uri.split(":")[-1]
+        artists = data.get("artists", {})
+        artist_items = artists.get("items", []) if isinstance(artists, dict) else []
+        artist = ", ".join(
+            artist.get("profile", {}).get("name", "")
+            for artist in artist_items
+            if isinstance(artist, dict)
+        )
+        if item_type == "episode":
+            artist = (
+                data.get("podcastV2", {}).get("data", {}).get("name", "")
+                or artist
+            )
+
+        if not title or not item_id:
+            continue
+
+        track_url = f"https://open.spotify.com/{item_type}/{item_id}"
+        # Length is only used to pick the right YouTube match and to veto false duplicates;
+        # it is optional, so a page layout without it must not break the import.
+        ms = (data.get("trackDuration") or {}).get("totalMilliseconds") if isinstance(data.get("trackDuration"), dict) else None
+        track = {
+            "title": title,
+            "artist": artist,
+            "url": track_url,
+        }
+        if isinstance(ms, (int, float)) and ms > 0:
+            track["duration"] = ms / 1000.0
+        tracks.append(track)
+
+    total_tracks = content.get("totalCount", len(content_items))
+    if isinstance(total_tracks, int) and len(tracks) < total_tracks:
+        browser_tracks = _scrape_playlist_tracks_in_browser(
+            playlist_url,
+            total_tracks,
+        )
+        if len(browser_tracks) > len(tracks):
+            tracks = browser_tracks
+
+    return {
+        "name": playlist.get("name", "Unknown Playlist"),
+        "url": playlist_url,
+        "owner": owner,
+        "tracks": tracks,
+        "total_tracks": total_tracks,
+    }
+
+

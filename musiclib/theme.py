@@ -1,0 +1,111 @@
+"""Light/dark ttk theme for the Tk front end (no third-party dependency)."""
+from tkinter import ttk
+
+PALETTES = {
+    "dark": dict(bg="#121212", surface="#1c1c1c", surface2="#262626", fg="#ececec", fg2="#9a9a9a",
+                 accent="#338ced", accent_fg="#ffffff", select="#25456e", stripe="#171717", border="#333333",
+                 playing="#1d3a5c", field="#1c1c1c"),
+    "light": dict(bg="#f3f3f3", surface="#ffffff", surface2="#e6e6e6", fg="#191919", fg2="#666666",
+                  accent="#257de0", accent_fg="#ffffff", select="#cfe3fb", stripe="#f8f8f8", border="#d0d0d0",
+                  playing="#dcebfc", field="#ffffff"),
+}
+FONT = ("Segoe UI", 10)
+FONT_BOLD = ("Segoe UI", 10, "bold")
+
+
+def apply(root, name="dark"):
+    """Configure every ttk style used by the app and return the palette."""
+    p = PALETTES.get(name, PALETTES["dark"])
+    st = ttk.Style(root)
+    st.theme_use("clam")
+    root.configure(bg=p["bg"])
+    root.option_add("*Font", FONT)
+    root.option_add("*TCombobox*Listbox.background", p["surface"])
+    root.option_add("*TCombobox*Listbox.foreground", p["fg"])
+    root.option_add("*TCombobox*Listbox.selectBackground", p["accent"])
+    root.option_add("*TCombobox*Listbox.selectForeground", p["accent_fg"])
+    root.option_add("*Menu.background", p["surface"])
+    root.option_add("*Menu.foreground", p["fg"])
+    root.option_add("*Menu.activeBackground", p["accent"])
+    root.option_add("*Menu.activeForeground", p["accent_fg"])
+
+    st.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"], bordercolor=p["border"],
+                 lightcolor=p["bg"], darkcolor=p["bg"], troughcolor=p["surface2"], focuscolor=p["accent"],
+                 font=FONT)
+    st.configure("TFrame", background=p["bg"])
+    st.configure("Card.TFrame", background=p["surface"])
+    st.configure("TLabel", background=p["bg"], foreground=p["fg"])
+    st.configure("Card.TLabel", background=p["surface"], foreground=p["fg"])
+    st.configure("Dim.TLabel", background=p["bg"], foreground=p["fg2"])
+    st.configure("CardDim.TLabel", background=p["surface"], foreground=p["fg2"])
+    st.configure("Title.TLabel", background=p["surface"], foreground=p["fg"], font=FONT_BOLD)
+    st.configure("Section.TLabel", background=p["bg"], foreground=p["fg2"], font=("Segoe UI", 8, "bold"))
+    st.configure("Status.TLabel", background=p["surface2"], foreground=p["fg2"], padding=(8, 3))
+
+    st.configure("TButton", background=p["surface2"], foreground=p["fg"], bordercolor=p["surface2"],
+                 relief="flat", padding=(10, 5), focusthickness=0)
+    st.map("TButton", background=[("pressed", p["accent"]), ("active", p["border"])],
+           foreground=[("pressed", p["accent_fg"])])
+    st.configure("Accent.TButton", background=p["accent"], foreground=p["accent_fg"], bordercolor=p["accent"],
+                 font=FONT_BOLD)
+    st.map("Accent.TButton", background=[("pressed", p["select"]), ("active", p["accent"])])
+    st.configure("Side.TButton", background=p["surface2"], foreground=p["fg"], bordercolor=p["surface2"],
+                 relief="flat", padding=(8, 3), focusthickness=0)
+    st.map("Side.TButton", background=[("pressed", p["accent"]), ("active", p["border"])],
+           foreground=[("pressed", p["accent_fg"])])
+    st.configure("Tool.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"],
+                 padding=(8, 4), font=("Segoe UI Symbol", 12))
+    st.map("Tool.TButton", background=[("active", p["surface2"])])
+    st.configure("Toggle.TCheckbutton", background=p["surface"], foreground=p["fg2"], padding=(6, 4),
+                 indicatorbackground=p["surface2"], indicatorforeground=p["accent"], upperbordercolor=p["border"],
+                 lowerbordercolor=p["border"])
+    st.map("Toggle.TCheckbutton", indicatorcolor=[("selected", p["accent"])])
+    st.map("Toggle.TCheckbutton", foreground=[("selected", p["accent"])], background=[("active", p["surface"])])
+
+    ind = dict(indicatorbackground=p["field"], indicatorforeground=p["accent"], upperbordercolor=p["border"],
+               lowerbordercolor=p["border"], indicatorcolor=p["field"])
+    st.configure("TCheckbutton", background=p["bg"], foreground=p["fg"], **ind)
+    st.configure("TRadiobutton", background=p["bg"], foreground=p["fg"], **ind)
+    st.map("TRadiobutton", indicatorcolor=[("selected", p["accent"])], indicatorbackground=[("selected", p["field"])])
+    st.map("TCheckbutton", indicatorcolor=[("selected", p["accent"])])
+    st.map("TRadiobutton", background=[("active", p["bg"])], foreground=[("selected", p["accent"])])
+    st.map("TCheckbutton", background=[("active", p["bg"])])
+    st.configure("TEntry", fieldbackground=p["field"], foreground=p["fg"], insertcolor=p["fg"], padding=4)
+    st.configure("TCombobox", fieldbackground=p["field"], background=p["surface2"], foreground=p["fg"],
+                 arrowcolor=p["fg"], padding=3)
+    st.map("TCombobox", fieldbackground=[("readonly", p["field"])], foreground=[("readonly", p["fg"])],
+           selectbackground=[("readonly", p["field"])], selectforeground=[("readonly", p["fg"])])
+    st.configure("TLabelframe", background=p["bg"], bordercolor=p["border"])
+    st.configure("TLabelframe.Label", background=p["bg"], foreground=p["fg2"])
+    st.configure("TSeparator", background=p["border"])
+    st.configure("TNotebook", background=p["bg"])
+
+    st.configure("Treeview", background=p["surface"], fieldbackground=p["surface"], foreground=p["fg"],
+                 rowheight=26, borderwidth=0, bordercolor=p["surface"])
+    st.map("Treeview", background=[("selected", p["select"])], foreground=[("selected", p["fg"])])
+    st.configure("Treeview.Heading", background=p["surface2"], foreground=p["fg2"], relief="flat",
+                 padding=(6, 5), font=FONT_BOLD)
+    st.map("Treeview.Heading", background=[("active", p["border"])])
+    st.configure("Vertical.TScrollbar", background=p["surface2"], troughcolor=p["bg"], arrowcolor=p["fg2"],
+                 bordercolor=p["bg"])
+    st.configure("Horizontal.TScale", background=p["fg2"], troughcolor=p["surface2"], bordercolor=p["surface"],
+                 lightcolor=p["fg2"], darkcolor=p["fg2"])
+    st.map("Horizontal.TScale", background=[("active", p["accent"])], lightcolor=[("active", p["accent"])],
+           darkcolor=[("active", p["accent"])])
+    return p
+
+
+def style_listbox(widget, p):
+    widget.configure(bg=p["surface"], fg=p["fg"], selectbackground=p["accent"], selectforeground=p["accent_fg"],
+                     highlightthickness=1, highlightbackground=p["border"], highlightcolor=p["accent"],
+                     relief="flat", borderwidth=0)
+
+
+def style_text(widget, p):
+    widget.configure(bg=p["surface"], fg=p["fg"], insertbackground=p["fg"], selectbackground=p["accent"],
+                     relief="flat", highlightthickness=1, highlightbackground=p["border"])
+
+
+def style_menu(menu, p):
+    menu.configure(bg=p["surface"], fg=p["fg"], activebackground=p["accent"], activeforeground=p["accent_fg"],
+                   relief="flat", borderwidth=0)

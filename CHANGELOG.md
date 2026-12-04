@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.2.0
+- Built-in player (queue, seek, volume, shuffle, repeat, cover art, play counts) in the desktop app.
+- Smart shuffle weighted towards unheard tracks with a repeat cooldown; "Surprise me" / `random --forgotten`.
+- Downloads: YouTube match chosen by title, length and channel instead of the first hit; artist/title tags and
+  square cover art embedded; automatic cookie fallback; `retry-failed`.
+- `tag` command to fill empty artist/title tags of local files.
+- Duration-aware duplicate detection; Chromaprint fingerprints (`fingerprint`, `dedupe --audio`).
+- Stats dashboard (HTML) and `stats --full`.
+- Smart playlists (saved queries) in CLI and app.
+- Discord webhook posting of playlists.
+- Dark/light theme, sortable columns.
+- Packaging: `pyproject.toml`, console scripts, CI.
+- Existing databases are migrated automatically (new columns are added in place).
+
+## 0.1.0
+- Initial single-database library: legacy JSON, Spotify and YouTube import, folder scan, fuzzy dedupe,
+  yt-dlp downloads, random pick, `.m3u` export, playlist update/diff, Tkinter app.

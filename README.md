@@ -1,0 +1,123 @@
+# musiclib
+
+One local music library for people whose music is scattered across Spotify playlists, YouTube playlists and folders of mp3s.
+
+Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by normalised artist + title, hold their Spotify URL, YouTube URL and local file path together; playlists point at tracks. On top of that you get a command line and a desktop app with a built-in player.
+
+![Desktop app, dark theme](docs/screenshot-dark.png)
+
+<details><summary>Light theme</summary>
+
+![Desktop app, light theme](docs/screenshot-light.png)
+
+</details>
+
+## Features
+- **Import** public Spotify playlists (no login, no API key) and YouTube playlists (yt-dlp); keep them in sync with `update-playlist`.
+- **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames, exact first, then fuzzy.
+- **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
+- **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried.
+- **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts.
+- **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
+- **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
+- **Stats dashboard**: a self-contained HTML page with charts.
+- **Share**: print links for a playlist, or post it to a Discord channel through a webhook.
+- **Export** `.m3u`, including smart playlists.
+
+## Install
+Requires Python 3.10+ (with Tkinter for the desktop app) and [ffmpeg](https://ffmpeg.org/) on `PATH` for downloads.
+
+```bash
+git clone https://github.com/xBetex/music-library.git
+cd music-library
+pip install -e ".[art]"     # "art" adds Pillow for cover art in the player bar
+```
+
+This installs two commands, `musiclib` (CLI) and `musiclib-gui` (desktop app). Without installing, `python -m musiclib <command>` and `python -m musiclib.gui` work from the project folder; on Windows `MusicLibrary.bat` starts the app.
+
+Optional extras: `".[spotify-large]"` (Playwright, only for very large public Spotify playlists) and `".[dev]"` (pytest, ruff). Audio fingerprints need the `fpcalc` tool from [Chromaprint](https://acoustid.org/chromaprint) on `PATH`.
+
+The database is `library.db` in the current folder; choose another with `--db path` or the `MUSICLIB_DB` environment variable.
+
+## Quick start
+```bash
+# 1. import playlists (public, no login)
+musiclib import-spotify https://open.spotify.com/playlist/<id>
+musiclib import-youtube "https://www.youtube.com/playlist?list=<id>"
+
+# 2. link the files you already have to the tracks
+musiclib scan "D:\Music\Songs"
+
+# 3. clean up near-duplicates (preview first, then --apply)
+musiclib dedupe
+musiclib dedupe --apply
+
+# 4. see what is missing and fetch it
+musiclib missing --playlist "My playlist"
+musiclib download "D:\Music\Songs\new" --playlist "My playlist" --limit 20
+musiclib retry-failed "D:\Music\Songs\new"          # re-run whatever failed
+
+# 5. listen
+musiclib random --local --open            # weighted towards what you have not heard lately
+musiclib random --forgotten -n 5          # from the playlist you neglected longest
+musiclib random --smart "local plays:0"   # from a smart playlist or an ad-hoc query
+```
+Run `musiclib <command> --help` for every option. Other commands: `playlists`, `stats`, `prune` (forget deleted files), `export-m3u`, `links`, `update-playlist`, `tag`.
+
+If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
+
+## Desktop app
+`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips. Imports, scans, downloads and playlist updates run in the background. View > theme switches dark/light.
+
+## Smart playlists
+A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.
+
+| Term | Meaning |
+|---|---|
+| `local`, `missing`, `orphan` | has a file, has no file, is in no playlist |
+| `artist:x`, `title:x`, bare words | substring match, accents and case ignored |
+| `playlist:x`, `owner:x` | in a playlist whose name / owner contains `x` |
+| `playlists:>=3`, `plays:0`, `duration:>300` | numeric comparisons (`>`, `>=`, `<`, `<=`, `=`, `a..b`); durations also as `3:30` |
+| `played:<7d`, `unplayed:90d`, `added:<30d` | ages with `h`, `d`, `w`, `mo`, `y`; never-played tracks count as infinitely old |
+| `has:spotify`, `has:youtube`, `has:file` | which sources the track has |
+
+```bash
+musiclib smart-save "Fresh" "local plays:0 added:<30d"
+musiclib smart-list
+musiclib smart-run "playlists:>=3 missing"
+musiclib export-m3u Fresh fresh.m3u
+```
+`musiclib smart-help` prints the same reference. In the app, *Smart playlists...* has a live preview and examples.
+
+## Discord
+`musiclib discord-post <playlist> --dry-run` shows the messages; without `--dry-run` it sends the playlist link and one line per song through a channel webhook (song links are wrapped so Discord does not unfurl dozens of previews, and mentions are disabled). The webhook comes from `--webhook URL` (`--save-webhook` stores it), the `MUSICLIB_DISCORD_WEBHOOK` environment variable, or the app asks once. A saved webhook sits in `library.db` in plain text, so treat that file as private.
+
+## Importing from older JSON files
+`musiclib import-json` accepts two shapes: `{"Playlist name": {"url": ..., "source": ..., "owner": ..., "songs": [{"artist": ..., "title": ..., "url": ...}]}}` and a list `[{"artist": ..., "title": ..., "filepath": ..., "duration": ...}]` for local files.
+
+## How it works
+- `db.py` — schema, migrations and merge logic. Importing the same song from several playlists or sources yields one track.
+- `importers.py`, `spotify_scrape.py`, `sync.py` — legacy JSON, Spotify (public page scraper), YouTube (yt-dlp), and diffing a playlist against its live version.
+- `files.py`, `tags.py` — folder scanning, tag reading/writing, cover art.
+- `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection.
+- `download.py`, `resolver.py` — yt-dlp downloads, cookie fallback, choosing the right YouTube video.
+- `pick.py`, `smart.py`, `player.py` — shuffle, smart playlists, playback (pygame mixer).
+- `stats.py`, `share.py`, `export.py` — dashboard, Discord, `.m3u`.
+- `cli.py`, `gui.py`, `theme.py` — front ends.
+
+## Notes and limits
+- Dedupe is conservative but not perfect (e.g. *Purple Pills*/*Purple Hills*); always review before `--apply`.
+- The Spotify importer reads the public web page, not the official API, so it can break when Spotify changes the page. No Spotify or YouTube login is needed, and creating playlists on those services is not supported.
+- Upgrading from an older `library.db`: new columns are added automatically on first start. Keep a copy of the file if it matters to you.
+- The built-in player cannot play m4a/wma/aac; those open in your system player.
+
+## Legal
+musiclib is a tool for organising a library you are entitled to use. Only download content you have the right to download, and respect the terms of service of YouTube, Spotify and any other service you point it at. The authors are not responsible for how it is used.
+
+## Development
+```bash
+pip install -e ".[dev,art]"
+ruff check .
+python -m pytest        # silent: the player tests use SDL's dummy audio driver
+```
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md). Licensed under the [MIT License](LICENSE).

@@ -1,0 +1,1038 @@
+"""Tkinter front end for the music library (pygame for playback; Pillow optional for cover art)."""
+import io
+import os
+import queue
+import tempfile
+import threading
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from . import dedupe as dd
+from . import download as dl
+from . import export, files, importers, pick, share, smart, stats, sync, tags, theme
+from . import player as audio
+from .db import Library
+
+DB_PATH = os.environ.get("MUSICLIB_DB", "library.db")
+MAX_ROWS = 3000
+SMART = "★ "          # prefix that marks a smart playlist in the playlist dropdown
+FAILED_LOG = "failed_downloads.json"
+COVER = 56
+
+PRESETS = [
+    ("Added in the last 2 weeks", "added:<14d"),
+    ("On disk, never played", "local plays:0"),
+    ("Forgotten favourites", "plays:>=3 unplayed:90d"),
+    ("In no playlist", "orphan"),
+    ("In 3+ playlists, no file yet", "playlists:>=3 missing"),
+    ("Short and sweet (under 3 min, on disk)", "local duration:<180"),
+]
+
+
+def _fmt(r):
+    return f"{r['artist']} - {r['title']}" if r["artist"] else r["title"]
+
+
+def _mmss(sec):
+    sec = int(max(0, sec or 0))
+    return f"{sec // 60}:{sec % 60:02d}"
+
+
+class App(tk.Tk):
+    def __init__(self, db_path=DB_PATH):
+        super().__init__()
+        self.title("Music Library")
+        self.geometry("1280x780")
+        self.minsize(1000, 640)
+        self.db_path = db_path
+        self.lib = Library(db_path)
+        self.q = queue.Queue()
+        self.busy = False
+        self.theme_name = self.lib.get_setting("theme", "dark")
+        self.p = theme.apply(self, self.theme_name)
+        self._shown = []
+        self._row_tag = {}
+        self._playing_iid = None
+        self._dragging = False
+        self._sort = ("artist", False)
+        self._cover_img = None
+        self.player = audio.Player(on_change=self._player_changed, on_play_counted=self._play_counted,
+                                   on_unplayable=self._unplayable)
+        try:
+            self.player.volume = float(self.lib.get_setting("volume", "0.8"))
+        except ValueError:
+            pass
+        self._build()
+        self._build_menu()
+        self._bind_keys()
+        self.refresh_playlists()
+        self.refresh()
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.after(100, self._pump)
+        self.after(250, self._tick)
+
+    # ---- UI ---------------------------------------------------------------
+    def _build(self):
+        # bottom first so it keeps its space when the window shrinks
+        self._build_player_bar()
+        self.status = tk.StringVar()
+        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(side="bottom", fill="x")
+        self.detail = tk.StringVar()
+        ttk.Label(self, textvariable=self.detail, style="Dim.TLabel", anchor="w", wraplength=1100,
+                  padding=(10, 4)).pack(side="bottom", fill="x")
+
+        top = ttk.Frame(self, padding=(10, 10, 10, 4))
+        top.pack(side="top", fill="x")
+        ttk.Label(top, text="Playlist", style="Dim.TLabel").pack(side="left")
+        self.playlist = tk.StringVar(value="(all)")
+        self.pl_box = ttk.Combobox(top, textvariable=self.playlist, state="readonly", width=34)
+        self.pl_box.pack(side="left", padx=(4, 10))
+        self.pl_box.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        ttk.Label(top, text="Owner", style="Dim.TLabel").pack(side="left")
+        self.owner = tk.StringVar(value="(all)")
+        self.owner_box = ttk.Combobox(top, textvariable=self.owner, state="readonly", width=24)
+        self.owner_box.pack(side="left", padx=(4, 10))
+        self.owner_box.bind("<<ComboboxSelected>>", lambda e: self._owner_changed())
+        self.show = tk.StringVar(value="all")
+        for text, val in (("All", "all"), ("Local", "local"), ("Missing", "missing")):
+            ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self.refresh).pack(side="left", padx=3)
+        self.search = tk.StringVar()
+        self.search_entry = ttk.Entry(top, textvariable=self.search, width=30)
+        self.search_entry.pack(side="right")
+        self.search_entry.bind("<KeyRelease>", lambda ev: self.refresh())
+        ttk.Label(top, text="Search", style="Dim.TLabel").pack(side="right", padx=(0, 6))
+
+        body = ttk.Frame(self)
+        body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 6))
+        side = ttk.Frame(body, padding=(10, 0, 0, 0))
+        side.pack(side="right", fill="y")
+        center = ttk.Frame(body)
+        center.pack(side="left", fill="both", expand=True)
+
+        cols = ("artist", "title", "plays", "local", "sources", "playlist", "owner")
+        self.tree = ttk.Treeview(center, columns=cols, show="headings", selectmode="extended")
+        widths = (("artist", 200, "w"), ("title", 280, "w"), ("plays", 62, "e"), ("local", 60, "center"),
+                  ("sources", 76, "center"), ("playlist", 200, "w"), ("owner", 140, "w"))
+        for c, w, anchor in widths:
+            self.tree.heading(c, text=c.capitalize(), command=lambda c=c: self._sort_by(c))
+            self.tree.column(c, width=w, anchor=anchor)
+        sb = ttk.Scrollbar(center, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.tree.bind("<Double-1>", lambda e: self.play_selected())
+        self.tree.bind("<Return>", lambda e: self.play_selected())
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
+        self._tree_tags()
+
+        def section(text):
+            ttk.Label(side, text=text.upper(), style="Section.TLabel").pack(anchor="w", pady=(8, 2))
+
+        def button(*items, accent=False):
+            """One full-width button, or several side by side."""
+            row = ttk.Frame(side)
+            row.pack(fill="x", pady=1)
+            for i, (text, cmd) in enumerate(items):
+                ttk.Button(row, text=text, command=cmd, style="Accent.TButton" if accent else "Side.TButton"
+                           ).pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 3, 0))
+
+        section("Listen")
+        button(("Random pick", self.random_pick), accent=True)
+        button(("Surprise me (forgotten playlist)", self.surprise))
+        button(("Play selected", self.play_selected), ("Play all shown", self.play_all))
+        section("Share")
+        button(("Open in Spotify", self.open_song_online), ("Copy link(s)", self.copy_links))
+        button(("Post playlist to Discord...", self.discord))
+        section("Playlists")
+        button(("Update playlist...", self.update_playlist), ("Smart playlists...", self.smart_manager))
+        section("Files")
+        button(("Download missing", self.download), ("Retry failed", self.retry_failed))
+        button(("Stats dashboard", self.show_stats))
+
+    def _build_player_bar(self):
+        p = self.p
+        bar = ttk.Frame(self, style="Card.TFrame", padding=(12, 8))
+        bar.pack(side="bottom", fill="x")
+        self._placeholder = tk.PhotoImage(width=COVER, height=COVER)
+        self._placeholder.put(p["surface2"], to=(0, 0, COVER, COVER))
+        self.cover = tk.Label(bar, image=self._placeholder, bg=p["surface"], borderwidth=0)
+        self.cover.pack(side="left", padx=(0, 12))
+        self._cover_img = self._placeholder
+
+        info = ttk.Frame(bar, style="Card.TFrame")
+        info.pack(side="left", fill="x", expand=True)
+        self.now_title = tk.StringVar(value="Nothing playing")
+        self.now_artist = tk.StringVar(value="Double-click a track, or press Random pick")
+        ttk.Label(info, textvariable=self.now_title, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(info, textvariable=self.now_artist, style="CardDim.TLabel").pack(anchor="w")
+        seekrow = ttk.Frame(info, style="Card.TFrame")
+        seekrow.pack(fill="x", pady=(4, 0))
+        self.pos_text = tk.StringVar(value="0:00")
+        self.dur_text = tk.StringVar(value="0:00")
+        ttk.Label(seekrow, textvariable=self.pos_text, style="CardDim.TLabel", width=5).pack(side="left")
+        self.seek_var = tk.DoubleVar(value=0)
+        self.seek = ttk.Scale(seekrow, from_=0, to=100, variable=self.seek_var, orient="horizontal")
+        self.seek.pack(side="left", fill="x", expand=True, padx=4)
+        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging", True))
+        self.seek.bind("<ButtonRelease-1>", self._seek_release)
+        ttk.Label(seekrow, textvariable=self.dur_text, style="CardDim.TLabel", width=5).pack(side="left")
+
+        ctl = ttk.Frame(bar, style="Card.TFrame")
+        ctl.pack(side="left", padx=14)
+        ttk.Button(ctl, text="⏮", style="Tool.TButton", width=3, command=self.player.previous).pack(side="left")
+        self.play_btn = ttk.Button(ctl, text="▶", style="Tool.TButton", width=3, command=self.toggle_play)
+        self.play_btn.pack(side="left", padx=2)
+        ttk.Button(ctl, text="⏭", style="Tool.TButton", width=3, command=self.player.next).pack(side="left")
+
+        extra = ttk.Frame(bar, style="Card.TFrame")
+        extra.pack(side="left")
+        self.shuffle_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(extra, text="Shuffle", style="Toggle.TCheckbutton", variable=self.shuffle_var,
+                        command=lambda: self.player.set_shuffle(self.shuffle_var.get())).pack(side="left")
+        self.repeat_text = tk.StringVar(value="Repeat: off")
+        ttk.Button(extra, textvariable=self.repeat_text, style="Side.TButton", width=11,
+                   command=self._cycle_repeat).pack(side="left", padx=4)
+        ttk.Label(extra, text="Vol", style="CardDim.TLabel").pack(side="left", padx=(8, 2))
+        self.vol = ttk.Scale(extra, from_=0, to=1, orient="horizontal", length=90,
+                             command=lambda v: self.player.set_volume(float(v)))
+        self.vol.set(self.player.volume)
+        self.vol.pack(side="left")
+        self.vol.bind("<ButtonRelease-1>", lambda e: self.lib.set_setting("volume", f"{self.player.volume:.2f}"))
+
+    def _build_menu(self):
+        p = self.p
+        mb = tk.Menu(self)
+        self.config(menu=mb)
+        self._menus = [mb]
+
+        def menu(label):
+            m = tk.Menu(mb, tearoff=0)
+            theme.style_menu(m, p)
+            mb.add_cascade(label=label, menu=m)
+            self._menus.append(m)
+            return m
+
+        m = menu("File")
+        m.add_command(label="Import Spotify URL...", command=lambda: self.import_url("spotify"))
+        m.add_command(label="Import YouTube URL...", command=lambda: self.import_url("youtube"))
+        m.add_command(label="Import old JSON...", command=self.import_json)
+        m.add_separator()
+        m.add_command(label="Scan folder...", command=self.scan)
+        m.add_command(label="Export .m3u...", command=self.export_m3u)
+        m.add_separator()
+        m.add_command(label="Quit", command=self._close)
+        m = menu("Library")
+        m.add_command(label="Find duplicates (by name)", command=self.dedupe)
+        m.add_command(label="Find duplicates (by audio fingerprint)", command=self.dedupe_audio)
+        m.add_command(label="Fingerprint local files", command=self.fingerprint_files)
+        m.add_separator()
+        m.add_command(label="Write artist/title tags to files...", command=self.tag_files)
+        m.add_command(label="Forget deleted files (prune)", command=self.prune)
+        m = menu("Online")
+        m.add_command(label="Open song in Spotify", command=self.open_song_online)
+        m.add_command(label="Open playlist in Spotify", command=self.open_playlist_online)
+        m.add_command(label="Copy song link(s)", command=self.copy_links)
+        m.add_command(label="Copy playlist link", command=self.copy_playlist_link)
+        m.add_separator()
+        m.add_command(label="Update playlist from Spotify/YouTube...", command=self.update_playlist)
+        m.add_command(label="Post playlist to Discord...", command=self.discord)
+        m = menu("Download")
+        m.add_command(label="Download missing...", command=self.download)
+        m.add_command(label="Retry failed downloads...", command=self.retry_failed)
+        m = menu("Player")
+        m.add_command(label="Play / pause   (Space)", command=self.toggle_play)
+        m.add_command(label="Next   (Ctrl+Right)", command=self.player.next)
+        m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
+        m = menu("View")
+        m.add_command(label="Switch dark / light theme", command=self.toggle_theme)
+        m.add_command(label="Stats dashboard (opens in browser)", command=self.show_stats)
+        m = menu("Help")
+        m.add_command(label="Smart playlist query help", command=lambda: messagebox.showinfo("Smart playlists", smart.help_text()))
+
+    def _bind_keys(self):
+        self.bind_all("<space>", self._space)
+        self.bind_all("<Control-Right>", lambda e: self.player.next())
+        self.bind_all("<Control-Left>", lambda e: self.player.previous())
+
+    def _space(self, event):
+        if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
+            return None
+        self.toggle_play()
+        return "break"
+
+    def _tree_tags(self):
+        p = self.p
+        self.tree.tag_configure("even", background=p["surface"])
+        self.tree.tag_configure("odd", background=p["stripe"])
+        self.tree.tag_configure("playing", background=p["playing"], foreground=p["accent"])
+
+    def _toplevel(self, title, geometry):
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.geometry(geometry)
+        win.configure(bg=self.p["bg"])
+        win.transient(self)
+        return win
+
+    def _listbox(self, parent, **kw):
+        lb = tk.Listbox(parent, **kw)
+        theme.style_listbox(lb, self.p)
+        return lb
+
+    def toggle_theme(self):
+        self.theme_name = "light" if self.theme_name == "dark" else "dark"
+        self.lib.set_setting("theme", self.theme_name)
+        self.p = theme.apply(self, self.theme_name)
+        self._tree_tags()
+        for m in self._menus[1:]:
+            theme.style_menu(m, self.p)
+        self._placeholder.put(self.p["surface2"], to=(0, 0, COVER, COVER))
+        self.cover.configure(bg=self.p["surface"])
+        self.status.set(f"{self.theme_name.capitalize()} theme")
+
+    # ---- data -------------------------------------------------------------
+    def _smart_name(self):
+        v = self.playlist.get()
+        return v[len(SMART):] if v.startswith(SMART) else None
+
+    def _playlist_arg(self):
+        v = self.playlist.get()
+        return None if v == "(all)" or v.startswith(SMART) else v
+
+    def refresh_playlists(self):
+        cur = self.lib.conn
+        pls = cur.execute("SELECT p.id,p.name,COALESCE(p.owner,'') owner,COUNT(pt.track_id) n "
+                          "FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id GROUP BY p.id").fetchall()
+        self.pl_info = {r["name"]: (r["owner"], r["n"]) for r in pls}
+        owners = {}
+        for r in pls:
+            owners[r["owner"] or "(unknown)"] = owners.get(r["owner"] or "(unknown)", 0) + 1
+        self.owner_box["values"] = ["(all)"] + [f"{o}" for o in sorted(owners, key=str.lower)]
+        self._update_playlist_values()
+        # track -> [(playlist, owner)]
+        self.membership = {}
+        for r in cur.execute("SELECT pt.track_id tid,p.name,COALESCE(p.owner,'') owner "
+                             "FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id ORDER BY p.name"):
+            self.membership.setdefault(r["tid"], []).append((r["name"], r["owner"]))
+
+    def _update_playlist_values(self):
+        names = sorted((n for n, (o, _) in self.pl_info.items() if self._owner_match(o)), key=str.lower)
+        smarts = [SMART + r["name"] for r in self.lib.smart_playlists()]
+        self.pl_box["values"] = ["(all)"] + names + smarts
+        if self.playlist.get() not in self.pl_box["values"]:
+            self.playlist.set("(all)")
+
+    def _owner_match(self, owner):
+        v = self.owner.get()
+        return v == "(all)" or (owner or "(unknown)") == v
+
+    def _owner_changed(self):
+        self._update_playlist_values()
+        self.refresh()
+
+    def _rows(self):
+        local = {"all": None, "local": True, "missing": False}[self.show.get()]
+        sm = self._smart_name()
+        if sm:
+            try:
+                rows = smart.run_named(self.lib, sm)
+            except ValueError as exc:
+                self.status.set(f"Smart playlist '{sm}': {exc}")
+                rows = []
+            if local is not None:
+                rows = [r for r in rows if bool(r["local_path"]) == local]
+        else:
+            rows = self.lib.tracks(playlist=self._playlist_arg(), local=local)
+        if self.owner.get() != "(all)":
+            rows = [r for r in rows if any(self._owner_match(o) for _, o in self.membership.get(r["id"], []))]
+        q = self.search.get().strip().lower()
+        if q:
+            def hay(r):
+                m = self.membership.get(r["id"], [])
+                return f"{r['artist']} {r['title']} " + " ".join(f"{n} {o}" for n, o in m)
+            rows = [r for r in rows if q in hay(r).lower()]
+        return rows
+
+    def _sort_by(self, col):
+        self._sort = (col, not self._sort[1] if self._sort[0] == col else False)
+        self.refresh()
+
+    def _sorted(self, rows):
+        col, rev = self._sort
+        key = {
+            "artist": lambda r: (r["artist"].lower(), r["title"].lower()),
+            "title": lambda r: (r["title"].lower(), r["artist"].lower()),
+            "plays": lambda r: (r["play_count"] or 0),
+            "local": lambda r: (r["local_path"] is not None),
+            "sources": lambda r: ((r["spotify_url"] is not None) + (r["youtube_url"] is not None)),
+            "playlist": lambda r: (self.membership.get(r["id"], [("", "")])[0][0].lower()),
+            "owner": lambda r: (self.membership.get(r["id"], [("", "")])[0][1].lower()),
+        }[col]
+        return sorted(rows, key=key, reverse=rev)
+
+    def refresh(self):
+        self.tree.delete(*self.tree.get_children())
+        rows = self._sorted(self._rows())
+        self._shown = rows[:MAX_ROWS]
+        self._row_tag = {}
+        for i, r in enumerate(self._shown):
+            src = "/".join(n for n, v in (("S", r["spotify_url"]), ("Y", r["youtube_url"])) if v)
+            m = self._relevant(r["id"])
+            first = m[0] if m else ("", "")
+            more = f" (+{len(m) - 1})" if len(m) > 1 else ""
+            iid = str(r["id"])
+            tag = "odd" if i % 2 else "even"
+            self._row_tag[iid] = tag
+            self.tree.insert("", "end", iid=iid, tags=(tag,),
+                             values=(r["artist"], r["title"], r["play_count"] or "", "yes" if r["local_path"] else "",
+                                     src, first[0] + more, first[1]))
+        self._mark_playing(self.player.current)
+        s = self.lib.stats()
+        extra = f" (showing first {MAX_ROWS})" if len(rows) > MAX_ROWS else ""
+        self.status.set(f"{len(rows)} shown{extra} | {s['tracks']} tracks, {s['playlists']} playlists, "
+                        f"{s['local']} local, {s['missing']} missing")
+
+    def _relevant(self, tid):
+        """Playlists of this track, narrowed to the active playlist/owner filter."""
+        m = self.membership.get(tid, [])
+        pl = self._playlist_arg()
+        if pl:
+            m = [x for x in m if x[0] == pl] or m
+        elif self.owner.get() != "(all)":
+            m = [x for x in m if self._owner_match(x[1])] or m
+        return m
+
+    def show_detail(self):
+        sel = self.tree.selection()
+        if len(sel) != 1:
+            self.detail.set("")
+            return
+        tid = int(sel[0])
+        m = self.membership.get(tid, [])
+        r = self.lib.conn.execute("SELECT play_count,last_played,duration FROM tracks WHERE id=?", (tid,)).fetchone()
+        bits = []
+        if r:
+            if r["duration"]:
+                bits.append(_mmss(r["duration"]))
+            if r["play_count"]:
+                import time
+                bits.append(f"played {r['play_count']}x, last {time.strftime('%Y-%m-%d', time.localtime(r['last_played']))}")
+            else:
+                bits.append("never played")
+        self.detail.set(" · ".join(bits) + (" — " if bits else "") + f"In {len(m)} playlist(s): " + "; ".join(
+            f"{n} (owner: {o or 'unknown'})" for n, o in m))
+
+    def _selected_rows(self):
+        out = []
+        for iid in self.tree.selection():
+            r = self.lib.conn.execute("SELECT * FROM tracks WHERE id=?", (int(iid),)).fetchone()
+            if r:
+                out.append(r)
+        return out
+
+    # ---- background work --------------------------------------------------
+    def run_bg(self, label, fn, on_done=None):
+        """Run fn(lib, log) in a thread with its own DB connection; result shown when done."""
+        if self.busy:
+            messagebox.showinfo("Busy", "Another task is still running.")
+            return
+        self.busy = True
+        self.status.set(label + " ...")
+
+        def work():
+            lib = Library(self.db_path)
+            try:
+                self.q.put(("done", label, fn(lib, lambda m: self.q.put(("log", m))), on_done))
+            except Exception as exc:
+                self.q.put(("error", label, str(exc), None))
+            finally:
+                lib.close()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _pump(self):
+        try:
+            while True:
+                kind, *rest = self.q.get_nowait()
+                if kind == "log":
+                    self.status.set(rest[0][:200])
+                else:
+                    self.busy = False
+                    self.refresh_playlists()
+                    self.refresh()
+                    if kind == "done" and rest[2]:
+                        rest[2](rest[1])
+                    else:
+                        (messagebox.showerror if kind == "error" else messagebox.showinfo)(rest[0], str(rest[1]))
+        except queue.Empty:
+            pass
+        self.after(100, self._pump)
+
+    # ---- player -------------------------------------------------------------
+    def _tick(self):
+        try:
+            self.player.tick()
+            if self.player.current is not None and not self._dragging:
+                pos = self.player.position()
+                self.seek_var.set(min(pos, float(self.seek.cget("to"))))
+                self.pos_text.set(_mmss(pos))
+        except Exception as exc:  # never let a playback hiccup kill the UI loop
+            self.status.set(f"Player: {exc}")
+        self.after(250, self._tick)
+
+    def _seek_release(self, _event):
+        self._dragging = False
+        if self.player.current is not None:
+            self.player.seek(self.seek_var.get())
+
+    def _player_changed(self, row, state):
+        if row is None:
+            self.now_title.set("Nothing playing")
+            self.now_artist.set("Double-click a track, or press Random pick")
+            self.play_btn.configure(text="▶")
+            self.seek_var.set(0)
+            self.pos_text.set("0:00")
+            self.dur_text.set("0:00")
+            self._set_cover(None)
+            self._mark_playing(None)
+            return
+        self.now_title.set(row["title"])
+        self.now_artist.set(row["artist"] or "Unknown artist")
+        self.play_btn.configure(text="⏸" if state == "playing" else "▶")
+        dur = self.player.duration or 0
+        self.seek.configure(to=max(dur, 1))
+        self.dur_text.set(_mmss(dur))
+        if state == "playing":
+            self._set_cover(row["local_path"])
+            self._mark_playing(row)
+
+    def _set_cover(self, path):
+        img = None
+        data = tags.read_cover(path) if path else None
+        if data:
+            try:
+                from PIL import Image, ImageOps, ImageTk
+
+                im = ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGB"), (COVER, COVER))
+                img = ImageTk.PhotoImage(im)
+            except Exception:
+                img = None
+        self._cover_img = img or self._placeholder
+        self.cover.configure(image=self._cover_img)
+
+    def _mark_playing(self, row):
+        if self._playing_iid and self.tree.exists(self._playing_iid):
+            self.tree.item(self._playing_iid, tags=(self._row_tag.get(self._playing_iid, "even"),))
+        self._playing_iid = None
+        if row is not None:
+            iid = str(row["id"])
+            if self.tree.exists(iid):
+                self.tree.item(iid, tags=("playing",))
+                self.tree.see(iid)
+                self._playing_iid = iid
+
+    def _play_counted(self, row):
+        self.lib.record_play(row["id"])
+        iid = str(row["id"])
+        if self.tree.exists(iid):
+            n = self.lib.conn.execute("SELECT play_count FROM tracks WHERE id=?", (row["id"],)).fetchone()[0]
+            self.tree.set(iid, "plays", n)
+
+    def _unplayable(self, row, reason):
+        self.status.set(f"Skipped '{_fmt(row)}': {reason}")
+
+    def toggle_play(self):
+        if self.player.current is None:
+            rows = self._selected_rows()
+            if rows:
+                return self.play_selected()
+            return self.random_pick()
+        self.player.toggle()
+
+    def _cycle_repeat(self):
+        self.player.repeat = {"off": "all", "all": "one", "one": "off"}[self.player.repeat]
+        self.repeat_text.set(f"Repeat: {self.player.repeat}")
+
+    def _start_queue(self, rows, start=0):
+        if not audio.available():
+            return messagebox.showinfo("Player", "pygame is not installed (pip install pygame); using the system player.")
+        ok = self.player.set_queue(rows, start)
+        if ok:
+            self.status.set(f"Playing {len(self.player.queue)} track(s) - {_fmt(self.player.current)}")
+        return ok
+
+    def play_selected(self):
+        rows = self._selected_rows()
+        if not rows:
+            return
+        r = rows[0]
+        if r["local_path"] and audio.is_playable(r["local_path"]):
+            local = [x for x in self._shown if x["local_path"]]
+            start = next((i for i, x in enumerate(local) if x["id"] == r["id"]), 0)
+            self._start_queue(local, start)
+        else:
+            self._open(r, count=True)
+
+    def play_all(self):
+        local = [r for r in self._shown if r["local_path"]]
+        if not local:
+            return messagebox.showinfo("Play", "No local files in the current list.")
+        self._start_queue(local, 0)
+
+    def _pick_and_play(self, rows, label):
+        if not rows:
+            return messagebox.showinfo("Random", "No tracks match the current filter.")
+        local = [r for r in rows if r["local_path"] and audio.is_playable(r["local_path"])]
+        pool = local or rows
+        picks = pick.random_track(self.lib, rows=pool, n=25)  # weighted: unheard first, recent plays rested
+        first = picks[0]
+        if self.tree.exists(str(first["id"])):
+            self.tree.selection_set(str(first["id"]))
+            self.tree.see(str(first["id"]))
+        if local:
+            self.player.set_shuffle(False)
+            self.shuffle_var.set(False)
+            self._start_queue(picks, 0)
+            self.status.set(f"{label}: {_fmt(first)} (+{len(picks) - 1} queued, from {len(local)} local tracks)")
+        elif messagebox.askyesno("Random pick", f"{_fmt(first)}\n\nNo local file; open its link?"):
+            self._open(first, count=True)
+
+    def random_pick(self):
+        self._pick_and_play(self._rows(), "Random")
+
+    def surprise(self):
+        f = pick.forgotten_playlist(self.lib, local_only=True) or pick.forgotten_playlist(self.lib)
+        if not f:
+            return messagebox.showinfo("Surprise me", "No playlists yet.")
+        name, days, n = f
+        self.owner.set("(all)")
+        self.search.set("")
+        self.show.set("all")
+        self._update_playlist_values()
+        self.playlist.set(name)
+        self.refresh()
+        when = "never played" if days is None else f"last played {days:.0f} days ago"
+        self._pick_and_play(self._rows(), f"Forgotten '{name}' ({n} tracks, {when})")
+
+    def _open(self, r, count=False):
+        try:
+            pick.open_track(r)
+            if count:
+                self.lib.record_play(r["id"])
+                self.refresh()
+        except Exception as exc:
+            messagebox.showerror("Open", str(exc))
+
+    def _close(self):
+        try:
+            self.player.close()
+        finally:
+            self.lib.close()
+            self.destroy()
+
+    # ---- sharing ------------------------------------------------------------
+    def copy_links(self):
+        rows = self._selected_rows()
+        links = [pick.song_link(r) for r in rows if pick.song_link(r)]
+        if links:
+            self.clipboard_clear()
+            self.clipboard_append("\n".join(links))
+            self.status.set(f"Copied {len(links)} song link(s)" + (f" ({len(rows) - len(links)} had no link)" if len(links) < len(rows) else ""))
+        else:
+            self.status.set("No link for the selected song(s)")
+
+    def _target_playlist(self):
+        """Playlist row to act on: the dropdown choice, else the selected song's playlist."""
+        name = self._playlist_arg()
+        if not name:
+            sel = self.tree.selection()
+            if sel:
+                m = self._relevant(int(sel[0]))
+                name = m[0][0] if m else None
+        if not name:
+            messagebox.showinfo("Playlist", "Choose a playlist in the dropdown, or select a song first.")
+            return None
+        row = self.lib.conn.execute("SELECT * FROM playlists WHERE name=?", (name,)).fetchone()
+        if not row or not row["url"]:
+            messagebox.showinfo("Playlist", f"'{name}' has no saved URL.")
+            return None
+        return row
+
+    def open_song_online(self):
+        rows = self._selected_rows()
+        links = [pick.song_link(r) for r in rows if pick.song_link(r)]
+        if not links:
+            return messagebox.showinfo("Open", "No Spotify/YouTube link for the selected song.")
+        for u in links[:5]:
+            webbrowser.open(u)
+
+    def open_playlist_online(self):
+        row = self._target_playlist()
+        if row:
+            webbrowser.open(row["url"])
+
+    def copy_playlist_link(self):
+        row = self._target_playlist()
+        if row:
+            self.clipboard_clear()
+            self.clipboard_append(row["url"])
+            self.status.set(f"Copied playlist link: {row['name']}")
+
+    def discord(self):
+        name = self._smart_name() or self._playlist_arg()
+        if not name:
+            sel = self.tree.selection()
+            m = self._relevant(int(sel[0])) if sel else []
+            name = m[0][0] if m else None
+        if not name:
+            return messagebox.showinfo("Discord", "Choose a playlist (or smart playlist) in the dropdown first.")
+        rows = export.playlist_rows(self.lib, name)
+        if not rows:
+            return messagebox.showinfo("Discord", f"'{name}' has no songs.")
+        hook = share.get_webhook(self.lib)
+        if not hook:
+            hook = simpledialog.askstring(
+                "Discord webhook", "Paste the channel's webhook URL\n(Channel settings > Integrations > Webhooks):",
+                parent=self, show="*")
+            if not hook:
+                return
+            hook = hook.strip()
+            if not share.valid_webhook(hook):
+                return messagebox.showerror("Discord", "That does not look like a Discord webhook URL.")
+            if messagebox.askyesno("Discord", "Remember this webhook in the library database for next time?"):
+                self.lib.set_setting("discord_webhook", hook)
+        prow = self.lib.conn.execute("SELECT url FROM playlists WHERE name=?", (name,)).fetchone()
+        messages = share.format_messages(name, prow["url"] if prow else None, rows)
+        if not messagebox.askyesno(
+                "Post to Discord",
+                f"Post '{name}' ({len(rows)} songs, {len(messages)} message(s)) to\n{share.mask(hook)} ?\n\n"
+                "This sends the song list publicly to that channel."):
+            return
+        self.run_bg("Posting to Discord", lambda lib, log: f"Sent {share.post(hook, messages)} message(s).")
+
+    # ---- playlists ------------------------------------------------------------
+    def update_playlist(self):
+        row = self._target_playlist()
+        if not row:
+            return
+        name, url, source = row["name"], row["url"], row["source"]
+        self.run_bg(f"Fetching '{name}' online",
+                    lambda lib, log: sync.fetch_remote(url, source),
+                    on_done=lambda res: self._update_dialog(name, url, res))
+
+    def _update_dialog(self, name, url, remote):
+        r_name, r_owner, tracks = remote
+        d = sync.diff_playlist(self.lib, name, tracks)
+        win = self._toplevel(f"Update '{name}'", "900x600")
+        head = tk.StringVar()
+        ttk.Label(win, textvariable=head, padding=6).pack(fill="x")
+        boxes = {}
+        for key, title in (("new", "New online (not in library)"), ("gone", "No longer in the online playlist"),
+                           ("missing", "In library but no local file")):
+            f = ttk.LabelFrame(win, text=title)
+            f.pack(fill="both", expand=True, padx=6, pady=3)
+            lb = self._listbox(f, height=6)
+            lb.pack(fill="both", expand=True)
+            boxes[key] = lb
+
+        def fill():
+            fmt = lambda t: f"{t['artist']} - {t['title']}" if t["artist"] else t["title"]
+            for lb in boxes.values():
+                lb.delete(0, "end")
+            for t in d["new"]:
+                boxes["new"].insert("end", fmt({"artist": t.get("artist", ""), "title": t["title"]}))
+            for r in d["gone"]:
+                boxes["gone"].insert("end", fmt(r))
+            missing = self.lib.tracks(playlist=name, local=False)
+            for r in missing:
+                boxes["missing"].insert("end", fmt(r))
+            for t in d["new"]:  # new ones are missing locally by definition
+                boxes["missing"].insert("end", fmt({"artist": t.get("artist", ""), "title": t["title"]}) + "   (new)")
+            head.set(f"Online: {d['remote_total']} tracks | In library: {d['library_total']} | "
+                     f"New: {len(d['new'])} | Gone: {len(d['gone'])} | Missing locally: {len(missing) + len(d['new'])}")
+
+        fill()
+        remove = tk.BooleanVar(value=False)
+        ttk.Checkbutton(win, text="Also remove songs that are no longer in the online playlist (songs stay in the library)",
+                        variable=remove).pack(anchor="w", padx=8)
+        bar = ttk.Frame(win, padding=6)
+        bar.pack(fill="x")
+
+        def apply():
+            res = sync.apply_diff(self.lib, name, d, remove.get(), url=url, owner=r_owner)
+            self.status.set(f"'{name}': added {res['added']}, removed {res['removed']}")
+            d["new"], d["gone"] = [], ([] if remove.get() else d["gone"])
+            self.refresh_playlists()
+            self.refresh()
+            fill()
+
+        def scan_folder():
+            folder = filedialog.askdirectory(title=f"Folder with the files of '{name}'", parent=win)
+            if folder:
+                res = files.scan_folder(self.lib, folder, add_orphans=False)
+                self.status.set(f"Scanned {res['files']} files, matched {res['matched'] + res['fuzzy']}")
+                self.refresh()
+                fill()
+
+        def dl_missing():
+            apply()
+            win.destroy()
+            self.playlist.set(name)
+            self.download()
+
+        ttk.Button(bar, text="Apply (add new)", command=apply, style="Accent.TButton").pack(side="left", padx=3)
+        ttk.Button(bar, text="Compare with folder...", command=scan_folder).pack(side="left", padx=3)
+        ttk.Button(bar, text="Apply and download missing...", command=dl_missing).pack(side="left", padx=3)
+        ttk.Button(bar, text="Close", command=win.destroy).pack(side="right", padx=3)
+
+    def smart_manager(self):
+        win = self._toplevel("Smart playlists", "860x560")
+        left = ttk.Frame(win, padding=8)
+        left.pack(side="left", fill="y")
+        ttk.Label(left, text="Saved", style="Dim.TLabel").pack(anchor="w")
+        lb = self._listbox(left, width=28, exportselection=False)
+        lb.pack(fill="y", expand=True)
+        right = ttk.Frame(win, padding=8)
+        right.pack(side="left", fill="both", expand=True)
+        name_v, query_v = tk.StringVar(), tk.StringVar()
+        ttk.Label(right, text="Name", style="Dim.TLabel").pack(anchor="w")
+        ttk.Entry(right, textvariable=name_v).pack(fill="x", pady=(0, 8))
+        ttk.Label(right, text="Query   (Help menu explains the terms)", style="Dim.TLabel").pack(anchor="w")
+        qe = ttk.Entry(right, textvariable=query_v)
+        qe.pack(fill="x")
+        ttk.Label(right, text="Start from an example:", style="Dim.TLabel").pack(anchor="w", pady=(8, 2))
+        preset = ttk.Combobox(right, state="readonly", values=[f"{n}   →   {q}" for n, q in PRESETS])
+        preset.pack(fill="x")
+        bar = ttk.Frame(right)
+        bar.pack(side="bottom", fill="x", pady=(8, 0))
+        result = tk.StringVar()
+        ttk.Label(right, textvariable=result, style="Dim.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=8)
+        preview = self._listbox(right, height=12)
+        preview.pack(fill="both", expand=True)
+
+        def reload(select=None):
+            lb.delete(0, "end")
+            self._saved = [r["name"] for r in self.lib.smart_playlists()]
+            for n in self._saved:
+                lb.insert("end", n)
+            if select in self._saved:
+                lb.selection_set(self._saved.index(select))
+
+        def test(*_):
+            preview.delete(0, "end")
+            q = query_v.get().strip()
+            if not q:
+                result.set("")
+                return None
+            try:
+                rows = smart.run(self.lib, q)
+            except ValueError as exc:
+                result.set(f"✗ {exc}")
+                return None
+            result.set(f"✓ {len(rows)} track(s) match right now" + (" (first 200 shown)" if len(rows) > 200 else ""))
+            for r in rows[:200]:
+                preview.insert("end", _fmt(r))
+            return rows
+
+        def on_pick(_e=None):
+            sel = lb.curselection()
+            if sel:
+                n = self._saved[sel[0]]
+                name_v.set(n)
+                query_v.set(self.lib.smart_query(n) or "")
+                test()
+
+        def on_preset(_e=None):
+            i = preset.current()
+            if i >= 0:
+                name_v.set(name_v.get() or PRESETS[i][0])
+                query_v.set(PRESETS[i][1])
+                test()
+
+        def save():
+            n, q = name_v.get().strip(), query_v.get().strip()
+            if not n or not q:
+                return messagebox.showinfo("Smart playlists", "Give it a name and a query.", parent=win)
+            if self.lib.playlist_id(n) is not None:
+                return messagebox.showinfo("Smart playlists", "A regular playlist already has that name.", parent=win)
+            if test() is None and result.get().startswith("✗"):
+                return
+            self.lib.save_smart(n, q)
+            reload(n)
+            self._update_playlist_values()
+            self.status.set(f"Saved smart playlist '{n}'")
+
+        def delete():
+            n = name_v.get().strip()
+            if n and self.lib.smart_query(n) and messagebox.askyesno("Delete", f"Delete smart playlist '{n}'?", parent=win):
+                self.lib.delete_smart(n)
+                name_v.set("")
+                query_v.set("")
+                reload()
+                self._update_playlist_values()
+                self.refresh()
+
+        def show():
+            n = name_v.get().strip()
+            if n and self.lib.smart_query(n):
+                self._update_playlist_values()
+                self.playlist.set(SMART + n)
+                self.refresh()
+                win.destroy()
+
+        lb.bind("<<ListboxSelect>>", on_pick)
+        preset.bind("<<ComboboxSelected>>", on_preset)
+        qe.bind("<Return>", test)
+        ttk.Button(bar, text="Test", command=test).pack(side="left", padx=2)
+        ttk.Button(bar, text="Save", command=save, style="Accent.TButton").pack(side="left", padx=2)
+        ttk.Button(bar, text="Delete", command=delete).pack(side="left", padx=2)
+        ttk.Button(bar, text="Show in library", command=show).pack(side="right", padx=2)
+        reload()
+
+    # ---- imports, scanning ----------------------------------------------------
+    def import_url(self, kind):
+        url = simpledialog.askstring("Import", f"Paste a public {kind.title()} playlist URL:")
+        if url:
+            fn = importers.import_spotify if kind == "spotify" else importers.import_youtube
+            self.run_bg(f"Importing {kind}", lambda lib, log: fn(lib, url.strip()))
+
+    def import_json(self):
+        paths = filedialog.askopenfilenames(title="Old playlist JSON files", filetypes=[("JSON", "*.json")])
+        if paths:
+            self.run_bg("Importing JSON", lambda lib, log: [importers.import_legacy_json(lib, p) for p in paths])
+
+    def scan(self):
+        folder = filedialog.askdirectory(title="Music folder to scan")
+        if folder:
+            self.run_bg("Scanning (can take minutes)", lambda lib, log: files.scan_folder(lib, folder))
+
+    def prune(self):
+        self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")
+
+    # ---- duplicates, fingerprints, tags ---------------------------------------
+    def dedupe(self):
+        groups = dd.find_duplicates(self.lib)
+        if not groups:
+            return messagebox.showinfo("Duplicates", "No near-duplicates found.")
+        self._dedupe_dialog(groups, "by name")
+
+    def dedupe_audio(self):
+        from . import fingerprint
+
+        if not fingerprint.fpcalc_path():
+            return self._need_fpcalc()
+        self.run_bg("Comparing audio fingerprints", lambda lib, log: fingerprint.find_audio_duplicates(lib),
+                    on_done=lambda groups: self._dedupe_dialog(groups, "by audio", show_path=True)
+                    if groups else messagebox.showinfo("Duplicates", "No audio duplicates among fingerprinted files.\n"
+                                                       "(Run Library > Fingerprint local files first.)"))
+
+    def _need_fpcalc(self):
+        messagebox.showinfo("Chromaprint needed",
+                            "Audio fingerprints need the free 'fpcalc' tool.\n\n1. Download Chromaprint from "
+                            "https://acoustid.org/chromaprint\n2. Put fpcalc.exe on your PATH (or set MUSICLIB_FPCALC)\n"
+                            "3. Restart the app.")
+
+    def fingerprint_files(self):
+        from . import fingerprint
+
+        if not fingerprint.fpcalc_path():
+            return self._need_fpcalc()
+        self.run_bg("Fingerprinting local files (can take a long time)",
+                    lambda lib, log: "Fingerprinted %d, failed %d" % fingerprint.fingerprint_library(lib, progress=log))
+
+    def _dedupe_dialog(self, groups, how, show_path=False):
+        win = self._toplevel(f"{len(groups)} duplicate groups ({how})", "960x520")
+        lb = self._listbox(win, selectmode="extended")
+        for g in groups:
+            lb.insert("end", " | ".join(_fmt(r) + (f" [{r['local_path']}]" if show_path else "") for r in g))
+        lb.pack(fill="both", expand=True)
+        ttk.Label(win, text="Select groups to merge (none selected = cancel). Review: different songs can look alike.",
+                  padding=6).pack()
+
+        def apply():
+            chosen = [groups[i] for i in lb.curselection()]
+            if chosen:
+                n = dd.merge_duplicates(self.lib, chosen)
+                messagebox.showinfo("Merged", f"Removed {n} duplicate track(s).", parent=win)
+                self.refresh_playlists()
+                self.refresh()
+            win.destroy()
+
+        ttk.Button(win, text="Merge selected", command=apply, style="Accent.TButton").pack(pady=6)
+
+    def tag_files(self):
+        pl = self._playlist_arg()
+        self.run_bg("Checking tags", lambda lib, log: len(tags.tag_library(lib, pl)[0]),
+                    on_done=lambda n: self._tag_confirm(n, pl))
+
+    def _tag_confirm(self, n, pl):
+        if not n:
+            return messagebox.showinfo("Tags", "All local files already have artist and title tags.")
+        if messagebox.askyesno("Write tags", f"{n} file(s) have an empty artist/title tag.\n"
+                                             "Fill them in from the library (existing tags are kept)?"):
+            self.run_bg("Writing tags", lambda lib, log: "Tagged %d file(s)." % len(
+                tags.tag_library(lib, pl, apply=True, progress=log)[1]))
+
+    # ---- downloads --------------------------------------------------------------
+    def _ask_dest(self):
+        dest = filedialog.askdirectory(title="Download folder", initialdir=self.lib.get_setting("download_dir") or None)
+        if dest:
+            self.lib.set_setting("download_dir", dest)
+        return dest
+
+    def _missing_rows(self):
+        sm = self._smart_name()
+        if sm:
+            try:
+                return [r for r in smart.run_named(self.lib, sm) if not r["local_path"]]
+            except ValueError:
+                return []
+        return self.lib.tracks(playlist=self._playlist_arg(), local=False)
+
+    def download(self):
+        rows = self._missing_rows()
+        if not rows:
+            return messagebox.showinfo("Download", "Nothing is missing for this selection.")
+        dest = self._ask_dest()
+        if not dest:
+            return
+        if not messagebox.askyesno("Download", f"Download {len(rows)} missing track(s) as tagged mp3 into\n{dest}?"):
+            return
+        self.run_bg("Downloading", lambda lib, log: "ok %d, failed %d%s" % (
+            lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
+            dl.download_missing(lib, dest, progress=log, failed_log=FAILED_LOG, rows=rows)))
+
+    def retry_failed(self):
+        entries = dl.load_failed(FAILED_LOG)
+        if not entries:
+            return messagebox.showinfo("Retry", "No failed downloads are recorded.")
+        dest = self._ask_dest()
+        if not dest:
+            return
+        self.run_bg(f"Retrying {len(entries)} failed download(s)", lambda lib, log: "ok %d, still failing %d" % (
+            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, FAILED_LOG, progress=log)))
+
+    def export_m3u(self):
+        pl = self._smart_name() or self._playlist_arg()
+        if not pl:
+            return messagebox.showinfo("Export", "Choose a playlist first.")
+        out = filedialog.asksaveasfilename(defaultextension=".m3u", initialfile=f"{pl}.m3u")
+        if out:
+            w, s = export.export_m3u(self.lib, pl, out)
+            messagebox.showinfo("Export", f"Wrote {w} tracks ({s} skipped without files).")
+
+    def show_stats(self):
+        out = Path(tempfile.gettempdir()) / "musiclib_dashboard.html"
+        stats.write_html(self.lib, out)
+        webbrowser.open(out.as_uri())
+        self.status.set(f"Dashboard written to {out}")
+
+
+def main():
+    App().mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,473 @@
+import json
+import math
+import os
+import random
+import sqlite3
+import struct
+import time
+import wave
+
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")  # no real sound device needed in tests
+
+import pytest
+
+from musiclib import dedupe, download, export, fingerprint, pick, resolver, share, smart, stats, tags
+from musiclib.db import Library
+
+DAY = 86400.0
+
+
+def lib():
+    return Library(":memory:")
+
+
+def set_cols(l, title, **cols):
+    sets = ", ".join(f"{k}=?" for k in cols)
+    with l.tx():
+        l.conn.execute(f"UPDATE tracks SET {sets} WHERE title=?", (*cols.values(), title))
+
+
+# --- database -----------------------------------------------------------------------------
+def test_old_database_is_migrated(tmp_path):
+    path = tmp_path / "old.db"
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE tracks(id INTEGER PRIMARY KEY, artist TEXT NOT NULL DEFAULT '', title TEXT NOT NULL,
+            key TEXT NOT NULL UNIQUE, spotify_url TEXT, youtube_url TEXT, local_path TEXT, duration REAL);
+        CREATE TABLE playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, url TEXT, source TEXT, owner TEXT);
+        CREATE TABLE playlist_tracks(playlist_id INTEGER NOT NULL, track_id INTEGER NOT NULL,
+            PRIMARY KEY(playlist_id, track_id));
+        INSERT INTO tracks(artist,title,key) VALUES('A','Old','a|old');
+    """)
+    c.commit()
+    c.close()
+    l = Library(path)
+    row = l.tracks()[0]
+    assert row["title"] == "Old" and row["play_count"] == 0 and row["last_played"] is None
+    l.record_play(row["id"])
+    assert l.tracks()[0]["play_count"] == 1
+    l.close()
+    Library(path).close()  # opening twice must not fail on the already-added columns
+
+
+def test_settings_and_smart_storage():
+    l = lib()
+    assert l.get_setting("x", "d") == "d"
+    l.set_setting("x", "1")
+    l.set_setting("x", "2")
+    assert l.get_setting("x") == "2"
+    l.set_setting("x", None)
+    assert l.get_setting("x") is None
+    l.save_smart("S", "local")
+    l.save_smart("S", "missing")
+    assert l.smart_query("S") == "missing" and len(l.smart_playlists()) == 1
+    assert l.delete_smart("S") == 1 and l.smart_query("S") is None
+
+
+def test_merge_combines_play_history():
+    l = lib()
+    a = l.upsert_track("X", "Song")
+    b = l.upsert_track("X", "Songg")
+    l.record_play(a, when=100.0)
+    l.record_play(b, when=500.0)
+    l.record_play(b, when=600.0)
+    with l.tx():
+        l.merge_tracks(a, b)
+    row = l.tracks()[0]
+    assert row["play_count"] == 3 and row["last_played"] == 600.0
+
+
+def test_spotify_style_duration_does_not_overwrite_file_length():
+    l = lib()
+    l.upsert_track("A", "T", local_path="f.mp3", duration=200.0)
+    l.add_playlist("P", [{"artist": "A", "title": "T", "duration": 205.0}])
+    assert l.tracks()[0]["duration"] == 200.0
+    l.add_playlist("P", [{"artist": "B", "title": "U", "duration": 180.0}])
+    assert [r["duration"] for r in l.tracks() if r["title"] == "U"] == [180.0]
+
+
+# --- smart shuffle ----------------------------------------------------------------------------
+def test_smart_pick_respects_cooldown_and_favours_unheard():
+    l = lib()
+    l.add_playlist("P", [{"artist": "A", "title": f"T{i}"} for i in range(6)])
+    now = time.time()
+    set_cols(l, "T0", last_played=now - 3600, play_count=5)       # heard an hour ago
+    set_cols(l, "T1", last_played=now - 30 * DAY, play_count=1)   # heard a month ago
+    for _ in range(40):
+        got = {r["title"] for r in pick.random_track(l, n=3, cooldown_days=7)}
+        assert "T0" not in got
+    # tiny library: cooldown is relaxed instead of returning too few
+    l2 = lib()
+    l2.add_playlist("P", [{"artist": "A", "title": "Only"}])
+    set_cols(l2, "Only", last_played=time.time())
+    assert len(pick.random_track(l2, n=1, cooldown_days=7)) == 1
+
+
+def test_smart_pick_statistically_prefers_unplayed():
+    l = lib()
+    l.add_playlist("P", [{"artist": "A", "title": "Fresh"}, {"artist": "A", "title": "Worn"}])
+    set_cols(l, "Worn", play_count=40, last_played=time.time() - 8 * DAY)
+    random.seed(1)
+    wins = sum(pick.random_track(l, n=1, cooldown_days=7)[0]["title"] == "Fresh" for _ in range(300))
+    assert wins > 240
+
+
+def test_uniform_and_explicit_rows():
+    l = lib()
+    l.add_playlist("P", [{"artist": "A", "title": "One"}, {"artist": "A", "title": "Two"}])
+    rows = l.tracks()[:1]
+    assert [r["title"] for r in pick.random_track(l, rows=rows, n=5)] == ["One"]
+    assert len(pick.random_track(l, smart=False, n=5)) == 2
+
+
+def test_forgotten_playlist():
+    l = lib()
+    l.add_playlist("Old", [{"artist": "A", "title": "o1"}])
+    l.add_playlist("Recent", [{"artist": "A", "title": "r1"}])
+    set_cols(l, "o1", last_played=time.time() - 200 * DAY)
+    set_cols(l, "r1", last_played=time.time() - DAY)
+    name, days, n = pick.forgotten_playlist(l)
+    assert name == "Old" and 199 < days < 201 and n == 1
+    l.add_playlist("Never", [{"artist": "A", "title": "n1"}])
+    assert pick.forgotten_playlist(l)[0] == "Never"
+    assert pick.forgotten_playlist(l, local_only=True) is None
+
+
+# --- resolver ---------------------------------------------------------------------------------
+def _entry(title, duration=None, channel="Chan"):
+    return {"title": title, "duration": duration, "channel": channel, "id": title.replace(" ", "")}
+
+
+def test_resolver_prefers_studio_version_with_matching_length():
+    row = {"artist": "Legião Urbana", "title": "Tempo Perdido", "duration": 301.0}
+    entries = [
+        _entry("Legião Urbana - Tempo Perdido (Ao Vivo)", 340),
+        _entry("Tempo Perdido - slowed + reverb", 420),
+        _entry("Legião Urbana - Tempo Perdido", 302, channel="Legião Urbana - Topic"),
+        _entry("Legião Urbana - Tempo Perdido (Cover)", 300),
+    ]
+    assert resolver.best_candidate(row, entries)["title"] == "Legião Urbana - Tempo Perdido"
+
+
+def test_resolver_rejects_unrelated_and_avoids_mixes_without_length():
+    row = {"artist": "Foo", "title": "Bar", "duration": None}
+    assert resolver.best_candidate(row, [_entry("Completely different thing", 200)]) is None
+    entries = [_entry("Foo - Bar (1 hour loop)", 3600), _entry("Foo - Bar", 215)]
+    assert resolver.best_candidate(row, entries)["duration"] == 215
+    # the song itself being a live/remix version is respected
+    live = {"artist": "Foo", "title": "Bar Live", "duration": None}
+    assert resolver.best_candidate(live, [_entry("Foo - Bar Live", 250)]) is not None
+
+
+# --- downloads (network mocked) -----------------------------------------------------------------
+def test_cookie_problem_detection_and_strategy(tmp_path):
+    assert download.is_cookie_problem("ERROR: Failed to decrypt with DPAPI")
+    assert download.is_cookie_problem("Sign in to confirm you're not a bot")
+    assert not download.is_cookie_problem("Video unavailable")
+    cookie_file = tmp_path / "cookies.txt"
+    cookie_file.write_text("# Netscape")
+    s = download.CookieStrategy("chrome", None, auto=True, extra_files=[cookie_file])
+    attempts = s.snapshot()
+    assert attempts[0] == ("chrome", None) and (None, str(cookie_file)) in attempts and attempts[-1] == (None, None)
+    s.mark_good((None, str(cookie_file)))
+    assert s.snapshot()[0] == (None, str(cookie_file))
+    assert download.CookieStrategy("chrome", None, auto=False).snapshot() == [("chrome", None)]
+
+
+def test_download_missing_and_retry_failed_update_the_log(tmp_path, monkeypatch):
+    l = lib()
+    l.add_playlist("P", [{"artist": "A", "title": "Good"}, {"artist": "A", "title": "Bad"}])
+    calls = []
+
+    def fake(row, dest, cookies_from_browser=None, cookies_file=None, strategy=None, embed_art=True, strict_match=True):
+        calls.append(row["title"])
+        if row["title"] == "Bad" and len(calls) < 3:
+            raise RuntimeError("boom")
+        return str(dest / f"{row['title']}.mp3")
+
+    monkeypatch.setattr(download, "download_track", fake)
+    log = tmp_path / "failed.json"
+    ok, failed = download.download_missing(l, tmp_path, failed_log=str(log), progress=lambda m: None)
+    assert ok == 1 and [f["title"] for f in failed] == ["Bad"]
+    assert [e["title"] for e in json.loads(log.read_text())] == ["Bad"]
+    ok, failed, skipped = download.retry_failed(l, tmp_path, str(log), progress=lambda m: None)
+    assert ok == 1 and failed == [] and json.loads(log.read_text()) == []
+    assert l.stats()["missing"] == 0
+    # nothing left: retry is a harmless no-op
+    assert download.retry_failed(l, tmp_path, str(log), progress=lambda m: None)[0] == 0
+
+
+def test_download_missing_with_explicit_rows_skips_local(tmp_path, monkeypatch):
+    l = lib()
+    l.add_playlist("P", [{"artist": "A", "title": "One"}, {"artist": "A", "title": "Two"}])
+    set_cols(l, "One", local_path="x.mp3")
+    seen = []
+    monkeypatch.setattr(download, "download_track",
+                        lambda row, dest, **kw: seen.append(row["title"]) or str(dest / "f.mp3"))
+    download.download_missing(l, tmp_path, rows=l.tracks(), progress=lambda m: None)
+    assert seen == ["Two"]
+
+
+# --- tags --------------------------------------------------------------------------------------
+def _wav(path, secs=0.3):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(i / 9))) for i in range(int(8000 * secs))))
+
+
+def _mp3(path):
+    """A few silent MPEG-1 layer III frames (128 kbps, 44.1 kHz): valid for mutagen, no ID3 header."""
+    path.write_bytes((bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)) * 12)
+
+
+def test_write_tags_fills_but_does_not_overwrite_by_default(tmp_path):
+    p = tmp_path / "a.mp3"
+    _mp3(p)  # valid frames, no ID3 header yet
+    assert tags.write_tags(p, "Artist", "Title") == ["artist", "title"]
+    assert tags.write_tags(p, "Other", "Other") == []
+    assert tags.write_tags(p, "Other", "Title", overwrite=True) == ["artist"]
+    import mutagen
+    f = mutagen.File(str(p), easy=True)
+    assert f["artist"] == ["Other"] and f["title"] == ["Title"]
+
+
+def test_tag_library_preview_then_apply(tmp_path):
+    p = tmp_path / "a.mp3"
+    _mp3(p)
+    l = lib()
+    l.upsert_track("Band", "Song", local_path=str(p))
+    todo, changed = tags.tag_library(l)
+    assert len(todo) == 1 and changed == []
+    todo, changed = tags.tag_library(l, apply=True)
+    assert len(changed) == 1
+    assert tags.tag_library(l)[0] == []  # nothing left to do
+
+
+# --- smart playlists ----------------------------------------------------------------------------
+def _smart_lib():
+    l = lib()
+    l.add_playlist("Rock 2019", [{"artist": "Legião Urbana", "title": "Tempo Perdido"},
+                                  {"artist": "Titãs", "title": "Comida"}])
+    l.add_playlist("Chill", [{"artist": "Titãs", "title": "Comida"}, {"artist": "Gal Costa", "title": "Baby"}])
+    l.add_playlist("Third", [{"artist": "Titãs", "title": "Comida"}])
+    l.upsert_track("Loner", "Orphan Song")
+    set_cols(l, "Tempo Perdido", local_path="a.mp3", play_count=0, duration=300.0)
+    set_cols(l, "Comida", local_path="b.mp3", play_count=7, last_played=time.time() - 100 * DAY, duration=200.0)
+    return l
+
+
+def titles(rows):
+    return sorted(r["title"] for r in rows)
+
+
+def test_smart_queries():
+    l = _smart_lib()
+    q = lambda text: titles(smart.run(l, text))
+    assert q("local") == ["Comida", "Tempo Perdido"]
+    assert q("missing") == ["Baby", "Orphan Song"]
+    assert q("artist:legiao") == ["Tempo Perdido"]            # accents and case ignored
+    assert q("tit") == ["Comida"]                              # bare word
+    assert q("playlists:>=3") == ["Comida"]
+    assert q("orphan") == ["Orphan Song"]
+    assert q("playlist:chill") == ["Baby", "Comida"]
+    assert q('playlist:chill -title:baby') == ["Comida"]
+    assert q("plays:>5") == ["Comida"] and q("plays:0 local") == ["Tempo Perdido"]
+    assert q("unplayed:90d") == ["Baby", "Comida", "Orphan Song", "Tempo Perdido"]
+    assert q("unplayed:200d") == ["Baby", "Orphan Song", "Tempo Perdido"]   # Comida was heard 100 days ago
+    assert q("played:>90d local") == ["Comida", "Tempo Perdido"]   # never-played counts as old
+    assert q("played:<30d") == []
+    assert q("duration:>250") == ["Tempo Perdido"] and q("duration:4:00..5:30") == ["Tempo Perdido"]
+    assert q("-has:file") == ["Baby", "Orphan Song"]
+    assert q("added:<1d") == ["Baby", "Comida", "Orphan Song", "Tempo Perdido"]
+
+
+def test_smart_errors_and_saved_names():
+    l = _smart_lib()
+    for bad in ("", "nonsense:1", "plays:abc", "has:vinyl", "played:3x", "artist:"):
+        with pytest.raises(ValueError):
+            smart.run(l, bad)
+    l.save_smart("Heard a lot", "plays:>5")
+    assert titles(smart.run_named(l, "Heard a lot")) == ["Comida"]
+    assert titles(smart.run_named(l, "local")) == ["Comida", "Tempo Perdido"]  # ad-hoc fallback
+
+
+def test_export_m3u_supports_smart_playlists(tmp_path):
+    l = _smart_lib()
+    l.save_smart("Heard", "plays:>5")
+    out = tmp_path / "x.m3u"
+    assert export.export_m3u(l, "Heard", out) == (1, 0)
+    assert "b.mp3" in out.read_text()
+    assert export.export_m3u(l, "no such list", out) == (0, 0)
+
+
+# --- dedupe ------------------------------------------------------------------------------------------
+def test_dedupe_duration_veto_and_boost():
+    l = lib()
+    # near-identical names but 40 s apart: a different recording, not a duplicate
+    l.add_playlist("A", [{"artist": "Daft Punk", "title": "One More Time", "duration": 320.0},
+                         {"artist": "Daft Punk", "title": "One More Tyme", "duration": 280.0}])
+    assert dedupe.find_duplicates(l) == []
+    # same two, lengths agree: merged
+    l2 = lib()
+    l2.add_playlist("A", [{"artist": "Daft Punk", "title": "One More Time", "duration": 320.0},
+                          {"artist": "Daft Punk", "title": "One More Tyme", "duration": 321.0}])
+    assert len(dedupe.find_duplicates(l2)) == 1
+    # a slightly weaker name match still merges when the lengths agree, but not when unknown
+    l3 = lib()
+    l3.add_playlist("A", [{"artist": "Band", "title": "Midnight Rider Song", "duration": 200.0},
+                          {"artist": "Band", "title": "Midnight Ryder Song", "duration": 200.5}])
+    assert len(dedupe.find_duplicates(l3, threshold=96)) == 1
+    l4 = lib()
+    l4.add_playlist("A", [{"artist": "Band", "title": "Midnight Rider Song"},
+                          {"artist": "Band", "title": "Midnight Ryder Song"}])
+    assert dedupe.find_duplicates(l4, threshold=96) == []
+
+
+# --- fingerprints --------------------------------------------------------------------------------------
+def test_fingerprint_similarity_and_roundtrip():
+    rnd = random.Random(7)
+    a = [rnd.getrandbits(32) for _ in range(400)]
+    assert fingerprint.decode(fingerprint.encode(a)) == a
+    noisy = [x ^ (1 << rnd.randrange(32)) if rnd.random() < 0.3 else x for x in a]   # ~1% bit errors
+    shifted = noisy[3:]
+    unrelated = [rnd.getrandbits(32) for _ in range(400)]
+    assert fingerprint.similarity(a, a) == 1.0
+    assert fingerprint.similarity(a, shifted) > 0.95          # survives re-encode noise and a small offset
+    assert fingerprint.similarity(a, unrelated) < 0.6
+
+
+def test_find_audio_duplicates_from_stored_fingerprints():
+    rnd = random.Random(3)
+    a = [rnd.getrandbits(32) for _ in range(300)]
+    b = [x ^ 1 if i % 10 == 0 else x for i, x in enumerate(a)]
+    c = [rnd.getrandbits(32) for _ in range(300)]
+    l = lib()
+    for title, fp, dur in (("Same A", a, 200.0), ("Same B", b, 200.5), ("Other", c, 200.2)):
+        tid = l.upsert_track("X", title, local_path=f"{title}.mp3", duration=dur)
+        with l.tx():
+            l.conn.execute("UPDATE tracks SET fingerprint=? WHERE id=?", (fingerprint.encode(fp), tid))
+    groups = fingerprint.find_audio_duplicates(l)
+    assert len(groups) == 1 and sorted(r["title"] for r in groups[0]) == ["Same A", "Same B"]
+
+
+def test_fingerprint_without_fpcalc_explains(monkeypatch):
+    monkeypatch.delenv("MUSICLIB_FPCALC", raising=False)
+    monkeypatch.setattr(fingerprint.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="fpcalc"):
+        fingerprint.fingerprint_library(lib())
+
+
+# --- discord share ---------------------------------------------------------------------------------------
+def test_share_formats_within_discord_limit_and_never_pings():
+    l = lib()
+    l.add_playlist("Big", [{"artist": "A" * 30, "title": f"Song {i}", "url": f"https://open.spotify.com/track/{i}"}
+                           for i in range(120)])
+    msgs = share.format_messages("Big", "https://open.spotify.com/playlist/p", l.tracks())
+    assert len(msgs) > 1 and all(len(m) <= 2000 for m in msgs)
+    assert msgs[0].startswith("**Big**\nhttps://open.spotify.com/playlist/p")
+    assert "<https://open.spotify.com/track/" in msgs[0]            # wrapped: no preview spam
+
+
+def test_share_post_validates_retries_and_masks():
+    good = "https://discord.com/api/webhooks/123456/abc_DEF-ghi"
+    assert share.valid_webhook(good) and not share.valid_webhook("https://evil.example/api/webhooks/1/x")
+    assert not share.valid_webhook("") and "abc_DEF" not in share.mask(good)
+
+    class Resp:
+        def __init__(self, code, body=None):
+            self.status_code, self._b, self.text = code, body or {}, "x"
+
+        def json(self):
+            return self._b
+
+    class Session:
+        def __init__(self):
+            self.sent, self.queue = [], [Resp(429, {"retry_after": 0.01}), Resp(204), Resp(204)]
+
+        def post(self, url, json=None, timeout=None):
+            self.sent.append(json)
+            return self.queue.pop(0)
+
+    s = Session()
+    assert share.post(good, ["one", "two"], sleep=lambda t: None, session=s) == 2
+    assert len(s.sent) == 3 and all(p["allowed_mentions"] == {"parse": []} for p in s.sent)
+    with pytest.raises(ValueError):
+        share.post("https://example.com/hook", ["x"], session=s)
+
+
+# --- stats -------------------------------------------------------------------------------------------------
+def test_stats_compute_and_html_escapes():
+    l = _smart_lib()
+    l.add_playlist("<script>alert(1)</script>", [{"artist": "<b>Evil</b>", "title": "x"}], owner="o&o")
+    l.record_play(l.tracks()[0]["id"])
+    data = stats.compute(l)
+    assert data["totals"]["tracks"] == 5 and data["totals"]["local"] == 2 and data["totals"]["plays"] == 8
+    page = stats.render_html(data)
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
+    assert page.count("<script>") == 1  # only our own tooltip script
+
+
+# --- player ---------------------------------------------------------------------------------------------------
+def test_player_queue_seek_counting_and_unplayable(tmp_path):
+    pytest.importorskip("pygame")
+    from musiclib.player import Player
+
+    l = lib()
+    for name in ("a", "b"):
+        _wav(tmp_path / f"{name}.wav", 1.0)
+        l.upsert_track("T", name, local_path=str(tmp_path / f"{name}.wav"))
+    l.upsert_track("T", "c", local_path=str(tmp_path / "c.m4a"))
+    (tmp_path / "c.m4a").write_bytes(b"x")
+    events, counted, bad = [], [], []
+    p = Player(lambda r, s: events.append((r["title"] if r else None, s)), lambda r: counted.append(r["title"]),
+               lambda r, why: bad.append(r["title"]))
+    try:
+        assert p.set_queue(l.tracks(), 0)
+        assert p.current["title"] == "a" and 0.9 < p.duration < 1.1
+        p.pause()
+        pos = p.position()
+        time.sleep(0.2)
+        assert abs(p.position() - pos) < 0.05          # paused: the clock stands still
+        p.resume()
+        p.seek(0.5)
+        assert p.position() >= 0.45
+        deadline = time.time() + 6
+        while p.current is not None and time.time() < deadline:
+            p.tick()
+            time.sleep(0.05)
+        assert p.current is None                        # reached the end of the queue
+        assert counted == ["a", "b"] and bad == ["c"]   # m4a skipped, never counted
+        assert p.set_queue([r for r in l.tracks() if r["title"] == "c"], 0) is False
+    finally:
+        p.close()
+
+
+def test_player_shuffle_repeat_and_previous(tmp_path):
+    pytest.importorskip("pygame")
+    from musiclib.player import Player
+
+    l = lib()
+    for name in ("a", "b", "c"):
+        _wav(tmp_path / f"{name}.wav", 5.0)
+        l.upsert_track("T", name, local_path=str(tmp_path / f"{name}.wav"))
+    p = Player()
+    try:
+        p.set_shuffle(True)
+        assert p.set_queue(l.tracks(), 1) and p.current["title"] == "b"   # chosen track plays first
+        seen = {p.current["title"]}
+        for _ in range(2):
+            p.next()
+            seen.add(p.current["title"])
+        assert seen == {"a", "b", "c"}                                    # shuffle visits each once
+        p.set_shuffle(False)
+        p.set_queue(l.tracks(), 2)
+        p.repeat = "all"
+        p.next()
+        assert p.current["title"] == "a"                                  # wraps around
+        p.seek(0)
+        p.previous()
+        assert p.current["title"] == "c"                                  # near start: goes to previous
+    finally:
+        p.close()

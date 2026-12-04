@@ -1,0 +1,242 @@
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .normalize import track_key
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracks(
+    id INTEGER PRIMARY KEY,
+    artist TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    key TEXT NOT NULL UNIQUE,
+    spotify_url TEXT,
+    youtube_url TEXT,
+    local_path TEXT,
+    duration REAL,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    last_played REAL,
+    added_at REAL,
+    fingerprint TEXT
+);
+CREATE TABLE IF NOT EXISTS playlists(
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    url TEXT,
+    source TEXT,
+    owner TEXT
+);
+CREATE TABLE IF NOT EXISTS playlist_tracks(
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    PRIMARY KEY(playlist_id, track_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pt_track ON playlist_tracks(track_id);
+CREATE TABLE IF NOT EXISTS smart_playlists(
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    query TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings(
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+# Columns added after the first release; existing databases get them via ALTER TABLE.
+_TRACK_MIGRATIONS = {
+    "play_count": "INTEGER NOT NULL DEFAULT 0",
+    "last_played": "REAL",
+    "added_at": "REAL",
+    "fingerprint": "TEXT",
+}
+
+
+def _url_column(url: str):
+    if not url:
+        return None
+    if "spotify.com" in url:
+        return "spotify_url"
+    if "youtu" in url:
+        return "youtube_url"
+    return None
+
+
+class Library:
+    def __init__(self, path="library.db"):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self):
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(tracks)")}
+        for col, decl in _TRACK_MIGRATIONS.items():
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
+        self.conn.commit()
+
+    @contextmanager
+    def tx(self):
+        try:
+            yield self.conn
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    # --- tracks -----------------------------------------------------------
+    def upsert_track(self, artist, title, url=None, local_path=None, duration=None) -> int:
+        """Insert or merge by normalised key; returns track id."""
+        title = (title or "").strip()
+        artist = (artist or "").strip()
+        if not title:
+            raise ValueError("title required")
+        key = track_key(artist, title)
+        row = self.conn.execute("SELECT id FROM tracks WHERE key=?", (key,)).fetchone()
+        col = _url_column(url)
+        if row is None:
+            cur = self.conn.execute(
+                "INSERT INTO tracks(artist,title,key,local_path,duration,added_at) VALUES(?,?,?,?,?,?)",
+                (artist, title, key, local_path, duration, time.time()),
+            )
+            tid = cur.lastrowid
+        else:
+            tid = row["id"]
+            if local_path:
+                self.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (local_path, tid))
+            if duration:  # a real file's length beats an online estimate; otherwise only fill gaps
+                sql = "UPDATE tracks SET duration=? WHERE id=?" if local_path else                       "UPDATE tracks SET duration=COALESCE(duration,?) WHERE id=?"
+                self.conn.execute(sql, (duration, tid))
+        if col:
+            self.conn.execute(f"UPDATE tracks SET {col}=COALESCE({col}, ?) WHERE id=?", (url, tid))
+        return tid
+
+    def upsert_playlist(self, name, url=None, source=None, owner=None) -> int:
+        row = self.conn.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
+        if row:
+            self.conn.execute(
+                "UPDATE playlists SET url=COALESCE(?,url), source=COALESCE(?,source), owner=COALESCE(?,owner) WHERE id=?",
+                (url, source, owner, row["id"]),
+            )
+            return row["id"]
+        return self.conn.execute(
+            "INSERT INTO playlists(name,url,source,owner) VALUES(?,?,?,?)", (name, url, source, owner)
+        ).lastrowid
+
+    def link(self, playlist_id, track_id):
+        self.conn.execute(
+            "INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id) VALUES(?,?)", (playlist_id, track_id)
+        )
+
+    def add_playlist(self, name, tracks, url=None, source=None, owner=None) -> int:
+        """tracks: iterable of dicts with artist/title/url. Returns number of tracks linked."""
+        n = 0
+        with self.tx():
+            pid = self.upsert_playlist(name, url, source, owner)
+            for t in tracks:
+                if not t.get("title"):
+                    continue
+                tid = self.upsert_track(t.get("artist", ""), t["title"], t.get("url"), duration=t.get("duration"))
+                self.link(pid, tid)
+                n += 1
+        return n
+
+    # --- queries ----------------------------------------------------------
+    def stats(self):
+        q = lambda s: self.conn.execute(s).fetchone()[0]
+        return {
+            "tracks": q("SELECT COUNT(*) FROM tracks"),
+            "playlists": q("SELECT COUNT(*) FROM playlists"),
+            "local": q("SELECT COUNT(*) FROM tracks WHERE local_path IS NOT NULL"),
+            "missing": q("SELECT COUNT(*) FROM tracks WHERE local_path IS NULL"),
+        }
+
+    def playlist_id(self, name):
+        row = self.conn.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
+        return row["id"] if row else None
+
+    def tracks(self, playlist=None, local=None):
+        """local: True = only local, False = only missing, None = all."""
+        sql = "SELECT t.* FROM tracks t"
+        args = []
+        where = []
+        if playlist:
+            sql += " JOIN playlist_tracks pt ON pt.track_id=t.id JOIN playlists p ON p.id=pt.playlist_id"
+            where.append("p.name=?")
+            args.append(playlist)
+        if local is True:
+            where.append("t.local_path IS NOT NULL")
+        elif local is False:
+            where.append("t.local_path IS NULL")
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        return self.conn.execute(sql + " ORDER BY t.artist, t.title", args).fetchall()
+
+    def merge_tracks(self, keep_id, drop_id):
+        """Merge drop into keep: urls/local path fill gaps, playlist links move."""
+        k = self.conn.execute("SELECT * FROM tracks WHERE id=?", (keep_id,)).fetchone()
+        d = self.conn.execute("SELECT * FROM tracks WHERE id=?", (drop_id,)).fetchone()
+        links = [r[0] for r in self.conn.execute(
+            "SELECT playlist_id FROM playlist_tracks WHERE track_id=?", (drop_id,))]
+        self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
+        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint"):
+            if k[col] is None and d[col] is not None:
+                self.conn.execute(f"UPDATE tracks SET {col}=? WHERE id=?", (d[col], keep_id))
+        # listening history and age are combined, not lost
+        self.conn.execute(
+            "UPDATE tracks SET play_count=play_count+?, "
+            "last_played=MAX(COALESCE(last_played,0),?), "
+            "added_at=MIN(COALESCE(added_at,?),?) WHERE id=?",
+            (d["play_count"] or 0, d["last_played"] or 0, d["added_at"] or 0, d["added_at"] or 0, keep_id))
+        self.conn.execute("UPDATE tracks SET last_played=NULL WHERE id=? AND last_played=0", (keep_id,))
+        self.conn.execute("UPDATE tracks SET added_at=NULL WHERE id=? AND added_at=0", (keep_id,))
+        for pid in links:
+            self.link(pid, keep_id)
+
+    # --- listening history -------------------------------------------------
+    def record_play(self, track_id, when=None):
+        with self.tx():
+            self.conn.execute(
+                "UPDATE tracks SET play_count=play_count+1, last_played=? WHERE id=?",
+                (when or time.time(), track_id))
+
+    # --- smart playlists (saved queries, see smart.py) ---------------------
+    def save_smart(self, name, query):
+        with self.tx():
+            self.conn.execute(
+                "INSERT INTO smart_playlists(name,query) VALUES(?,?) "
+                "ON CONFLICT(name) DO UPDATE SET query=excluded.query", (name, query))
+
+    def smart_playlists(self):
+        return self.conn.execute("SELECT name,query FROM smart_playlists ORDER BY name COLLATE NOCASE").fetchall()
+
+    def smart_query(self, name):
+        row = self.conn.execute("SELECT query FROM smart_playlists WHERE name=?", (name,)).fetchone()
+        return row["query"] if row else None
+
+    def delete_smart(self, name):
+        with self.tx():
+            return self.conn.execute("DELETE FROM smart_playlists WHERE name=?", (name,)).rowcount
+
+    # --- small key/value settings -------------------------------------------
+    def get_setting(self, key, default=None):
+        row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key, value):
+        with self.tx():
+            if value is None:
+                self.conn.execute("DELETE FROM settings WHERE key=?", (key,))
+            else:
+                self.conn.execute(
+                    "INSERT INTO settings(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    def close(self):
+        self.conn.close()
