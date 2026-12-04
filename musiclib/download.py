@@ -7,7 +7,10 @@ from pathlib import Path
 from . import resolver, tags
 from .normalize import safe_filename, track_key
 
-_COOKIE_PROBLEM_MARKERS = ("dpapi", "sign in to confirm", "not a bot", "cookies", "cookie")
+# Errors that another cookie setup can fix: bot check, undecryptable/locked browser cookies, and the
+# HTTP 403 YouTube returns when a (stale or logged-in) cookie set is rejected.
+_COOKIE_PROBLEM_MARKERS = ("dpapi", "sign in to confirm", "not a bot", "cookies", "cookie",
+                           "http error 403", "forbidden")
 
 
 def is_cookie_problem(message) -> bool:
@@ -25,9 +28,9 @@ def _firefox_available() -> bool:
 class CookieStrategy:
     """Ordered list of (browser, cookies_file) attempts shared by all download threads.
 
-    Starts with what the user asked for. When a bot check or the Chrome/Edge DPAPI decrypt error
-    (yt-dlp issue 10927) shows up it falls back to Firefox cookies, then a cookies.txt next to the
-    project, then no cookies. Whatever works is tried first from then on."""
+    Starts with what the user asked for. When a bot check, the Chrome/Edge DPAPI decrypt error
+    (yt-dlp issue 10927) or a 403 shows up it falls back to no cookies (cheapest, usually enough), then
+    Firefox cookies, then a cookies.txt next to the project. Whatever works is tried first from then on."""
 
     def __init__(self, browser=None, cookies_file=None, auto=True, extra_files=None):
         self._lock = threading.Lock()
@@ -35,12 +38,13 @@ class CookieStrategy:
         self.attempts = [first]
         if auto:
             alts = []
+            if first != (None, None):
+                alts.append((None, None))
             if _firefox_available() and browser != "firefox":
                 alts.append(("firefox", None))
             for f in (extra_files if extra_files is not None else [Path("cookies.txt")]):
                 if Path(f).exists() and str(f) != str(cookies_file):
                     alts.append((None, str(f)))
-            alts.append((None, None))
             for a in alts:
                 if a not in self.attempts:
                     self.attempts.append(a)

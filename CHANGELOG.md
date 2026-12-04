@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Downloads: the cookie fallback now also recovers from HTTP 403 (rejected cookies) and from "could not copy cookie
+  database", and tries "no cookies" right after the requested browser, before Firefox/`cookies.txt`.
 - Spotify import: understand Spotify's current page layout (`itemV3`). The old parser found no tracks and the importer
   silently fell back to a headless browser; now it is fast again and also reads track lengths.
 

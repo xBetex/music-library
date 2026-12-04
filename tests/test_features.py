@@ -163,12 +163,15 @@ def test_resolver_rejects_unrelated_and_avoids_mixes_without_length():
 def test_cookie_problem_detection_and_strategy(tmp_path):
     assert download.is_cookie_problem("ERROR: Failed to decrypt with DPAPI")
     assert download.is_cookie_problem("Sign in to confirm you're not a bot")
+    assert download.is_cookie_problem("ERROR: unable to download video data: HTTP Error 403: Forbidden")
     assert not download.is_cookie_problem("Video unavailable")
     cookie_file = tmp_path / "cookies.txt"
     cookie_file.write_text("# Netscape")
     s = download.CookieStrategy("chrome", None, auto=True, extra_files=[cookie_file])
     attempts = s.snapshot()
-    assert attempts[0] == ("chrome", None) and (None, str(cookie_file)) in attempts and attempts[-1] == (None, None)
+    # requested browser first, then no cookies (cheap and usually enough), then Firefox/cookies.txt
+    assert attempts[0] == ("chrome", None) and attempts[1] == (None, None) and (None, str(cookie_file)) in attempts
+    assert download.CookieStrategy(None, None, auto=True, extra_files=[cookie_file]).snapshot()[0] == (None, None)
     s.mark_good((None, str(cookie_file)))
     assert s.snapshot()[0] == (None, str(cookie_file))
     assert download.CookieStrategy("chrome", None, auto=False).snapshot() == [("chrome", None)]
@@ -508,3 +511,32 @@ def test_spotify_item_parsing_ignores_unknown_entries():
     assert _parse_item({"itemV3": {"data": {"uri": "spotify:album:1", "identityTrait": {"name": "X"}}}}) is None
     assert _parse_item({"itemV3": {"data": {"uri": "spotify:track:", "identityTrait": {"name": "X"}}}}) is None
     assert _parse_item({"itemV2": {"data": {"uri": "spotify:track:1", "name": ""}}}) is None
+
+
+def test_download_track_falls_through_attempts_until_one_works(tmp_path, monkeypatch):
+    """Chrome cookies undecryptable -> 403 with other cookies -> works without cookies."""
+    row = {"artist": "A", "title": "T", "youtube_url": "https://youtu.be/x", "duration": None, "id": 1, "key": "a|t"}
+    tried = []
+
+    def fake_fetch(r, dest, stem, attempt, embed_art, strict):
+        tried.append(attempt)
+        if attempt == ("chrome", None):
+            raise RuntimeError("ERROR: Failed to decrypt with DPAPI")
+        if attempt == ("firefox", None):
+            raise RuntimeError("unable to download video data: HTTP Error 403: Forbidden")
+        (dest / f"{stem}.mp3").write_bytes(b"x")
+
+    monkeypatch.setattr(download, "_fetch", fake_fetch)
+    monkeypatch.setattr(download, "_firefox_available", lambda: True)
+    monkeypatch.setattr(download.tags, "write_tags", lambda *a, **k: [])
+    strategy = download.CookieStrategy("chrome", None, auto=True, extra_files=[])
+    assert download.download_track(row, tmp_path, strategy=strategy).endswith("A - T.mp3")
+    assert tried == [("chrome", None), (None, None)]          # worked before Firefox was needed
+    assert strategy.snapshot()[0] == (None, None)             # and the winner is remembered
+
+    # a real failure (not cookie related) is not retried with other cookies
+    tried.clear()
+    monkeypatch.setattr(download, "_fetch", lambda *a: tried.append(a[3]) or (_ for _ in ()).throw(RuntimeError("Video unavailable")))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        download.download_track({**row, "title": "U"}, tmp_path, strategy=download.CookieStrategy("chrome", auto=True, extra_files=[]))
+    assert len(tried) == 2   # one attempt plus the single no-artwork retry, no cookie hopping
