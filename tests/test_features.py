@@ -471,3 +471,40 @@ def test_player_shuffle_repeat_and_previous(tmp_path):
         assert p.current["title"] == "c"                                  # near start: goes to previous
     finally:
         p.close()
+
+
+# --- spotify page parsing ----------------------------------------------------------------------------------
+def test_spotify_item_parsing_current_and_legacy_layouts():
+    from musiclib.spotify_scrape import _parse_item
+
+    v3 = {"itemV3": {"data": {
+        "uri": "spotify:track:abc123",
+        "identityTrait": {"name": "Criminal Influencer", "contributors": {"items": [{"name": "LEALL"}, {"name": "Tarcis"}]}},
+        "consumptionExperienceTrait": {"duration": {"seconds": 116}},
+    }}}
+    assert _parse_item(v3) == {"title": "Criminal Influencer", "artist": "LEALL, Tarcis",
+                               "url": "https://open.spotify.com/track/abc123", "duration": 116.0}
+
+    v2 = {"itemV2": {"data": {
+        "uri": "spotify:track:xyz", "name": "Old Layout",
+        "artists": {"items": [{"profile": {"name": "Band"}}]}, "trackDuration": {"totalMilliseconds": 200500},
+    }}}
+    assert _parse_item(v2) == {"title": "Old Layout", "artist": "Band",
+                               "url": "https://open.spotify.com/track/xyz", "duration": 200.5}
+
+    episode = {"itemV3": {"data": {
+        "uri": "spotify:episode:ep1",
+        "identityTrait": {"name": "Episode 5", "contributors": {"items": []},
+                          "contentHierarchyParent": {"identityTrait": {"name": "The Podcast"}}},
+    }}}
+    parsed = _parse_item(episode)
+    assert parsed["artist"] == "The Podcast" and "duration" not in parsed   # a missing length is fine
+
+
+def test_spotify_item_parsing_ignores_unknown_entries():
+    from musiclib.spotify_scrape import _parse_item
+
+    assert _parse_item({}) is None
+    assert _parse_item({"itemV3": {"data": {"uri": "spotify:album:1", "identityTrait": {"name": "X"}}}}) is None
+    assert _parse_item({"itemV3": {"data": {"uri": "spotify:track:", "identityTrait": {"name": "X"}}}}) is None
+    assert _parse_item({"itemV2": {"data": {"uri": "spotify:track:1", "name": ""}}}) is None

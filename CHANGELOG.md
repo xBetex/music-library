@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Spotify import: understand Spotify's current page layout (`itemV3`). The old parser found no tracks and the importer
+  silently fell back to a headless browser; now it is fast again and also reads track lengths.
+
 ## 0.2.0
 - Built-in player (queue, seek, volume, shuffle, repeat, cover art, play counts) in the desktop app.
 - Smart shuffle weighted towards unheard tracks with a repeat cooldown; "Surprise me" / `random --forgotten`.

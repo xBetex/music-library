@@ -229,6 +229,57 @@ def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
         return []
 
 
+def _item_track(item_type, item_id, title, artist, seconds=None):
+    track = {"title": title, "artist": artist, "url": f"https://open.spotify.com/{item_type}/{item_id}"}
+    # Length is optional: it only helps pick the right YouTube match and veto false duplicates.
+    if isinstance(seconds, (int, float)) and seconds > 0:
+        track["duration"] = float(seconds)
+    return track
+
+
+def _parse_item(item):
+    """One playlist entry from the page state -> {title, artist, url[, duration]} or None.
+
+    Spotify has shipped two layouts: the current `itemV3` (Entity traits) and the older `itemV2`."""
+    v3 = (item.get("itemV3") or {}).get("data") if isinstance(item.get("itemV3"), dict) else None
+    if v3:
+        uri = v3.get("uri", "")
+        item_type = uri.split(":")[1] if ":" in uri else ""
+        ident = v3.get("identityTrait") or {}
+        title = ident.get("name", "")
+        item_id = uri.split(":")[-1]
+        if item_type not in {"track", "episode"} or not title or not item_id:
+            return None
+        artist = ", ".join(
+            c.get("name", "") for c in (ident.get("contributors") or {}).get("items", []) if isinstance(c, dict)
+        )
+        if item_type == "episode":
+            parent = ident.get("contentHierarchyParent") or {}
+            artist = (parent.get("identityTrait") or {}).get("name", "") or artist
+        seconds = ((v3.get("consumptionExperienceTrait") or {}).get("duration") or {}).get("seconds")
+        return _item_track(item_type, item_id, title, artist, seconds)
+
+    data = item.get("itemV2", {}).get("data", {})
+    uri = data.get("uri", "")
+    item_type = uri.split(":")[1] if ":" in uri else ""
+    if item_type not in {"track", "episode"}:
+        return None
+    title = data.get("name", "")
+    item_id = uri.split(":")[-1]
+    artists = data.get("artists", {})
+    artist_items = artists.get("items", []) if isinstance(artists, dict) else []
+    artist = ", ".join(
+        a.get("profile", {}).get("name", "") for a in artist_items if isinstance(a, dict)
+    )
+    if item_type == "episode":
+        artist = data.get("podcastV2", {}).get("data", {}).get("name", "") or artist
+    if not title or not item_id:
+        return None
+    td = data.get("trackDuration")
+    ms = td.get("totalMilliseconds") if isinstance(td, dict) else None
+    return _item_track(item_type, item_id, title, artist, ms / 1000.0 if isinstance(ms, (int, float)) else None)
+
+
 def scrape_playlist_tracks(playlist_url):
     """Return public track and episode metadata embedded in a Spotify playlist page."""
     playlist_url = re.sub(r"[?#].*$", "", playlist_url.strip()).rstrip("/")
@@ -255,42 +306,9 @@ def scrape_playlist_tracks(playlist_url):
     tracks = []
 
     for item in content_items:
-        data = item.get("itemV2", {}).get("data", {})
-        uri = data.get("uri", "")
-        item_type = uri.split(":")[1] if ":" in uri else ""
-        if item_type not in {"track", "episode"}:
-            continue
-
-        title = data.get("name", "")
-        item_id = uri.split(":")[-1]
-        artists = data.get("artists", {})
-        artist_items = artists.get("items", []) if isinstance(artists, dict) else []
-        artist = ", ".join(
-            artist.get("profile", {}).get("name", "")
-            for artist in artist_items
-            if isinstance(artist, dict)
-        )
-        if item_type == "episode":
-            artist = (
-                data.get("podcastV2", {}).get("data", {}).get("name", "")
-                or artist
-            )
-
-        if not title or not item_id:
-            continue
-
-        track_url = f"https://open.spotify.com/{item_type}/{item_id}"
-        # Length is only used to pick the right YouTube match and to veto false duplicates;
-        # it is optional, so a page layout without it must not break the import.
-        ms = (data.get("trackDuration") or {}).get("totalMilliseconds") if isinstance(data.get("trackDuration"), dict) else None
-        track = {
-            "title": title,
-            "artist": artist,
-            "url": track_url,
-        }
-        if isinstance(ms, (int, float)) and ms > 0:
-            track["duration"] = ms / 1000.0
-        tracks.append(track)
+        track = _parse_item(item)
+        if track:
+            tracks.append(track)
 
     total_tracks = content.get("totalCount", len(content_items))
     if isinstance(total_tracks, int) and len(tracks) < total_tracks:
