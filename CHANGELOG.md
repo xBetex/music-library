@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Discord Rich Presence ("Listening to ..." with title, artist and a progress timer), like the foobar2000 Discord
+  plugins: off by default, toggled in View, throttled, cleared on stop/exit. `presence-check` tests the setup.
+  Optional extra: `pip install "musiclib[presence]"`.
 - Downloads: the cookie fallback now also recovers from HTTP 403 (rejected cookies) and from "could not copy cookie
   database", and tries "no cookies" right after the requested browser, before Firefox/`cookies.txt`.
 - Spotify import: understand Spotify's current page layout (`itemV3`). The old parser found no tracks and the importer

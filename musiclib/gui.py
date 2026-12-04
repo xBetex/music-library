@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import export, files, importers, pick, share, smart, stats, sync, tags, theme
+from . import export, files, importers, pick, presence, share, smart, stats, sync, tags, theme
 from . import player as audio
 from .db import Library
 
@@ -65,6 +65,7 @@ class App(tk.Tk):
         except ValueError:
             pass
         self._build()
+        self._init_presence()
         self._build_menu()
         self._bind_keys()
         self.refresh_playlists()
@@ -247,6 +248,10 @@ class App(tk.Tk):
         m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
         m = menu("View")
         m.add_command(label="Switch dark / light theme", command=self.toggle_theme)
+        m.add_separator()
+        m.add_checkbutton(label="Show what I'm playing on Discord", variable=self.presence_on,
+                          command=self._toggle_presence)
+        m.add_command(label="Discord Application ID...", command=self._ask_client_id)
         m.add_command(label="Stats dashboard (opens in browser)", command=self.show_stats)
         m = menu("Help")
         m.add_command(label="Smart playlist query help", command=lambda: messagebox.showinfo("Smart playlists", smart.help_text()))
@@ -474,6 +479,7 @@ class App(tk.Tk):
     def _tick(self):
         try:
             self.player.tick()
+            self._presence_status()
             if self.player.current is not None and not self._dragging:
                 pos = self.player.position()
                 self.seek_var.set(min(pos, float(self.seek.cget("to"))))
@@ -497,6 +503,7 @@ class App(tk.Tk):
             self.dur_text.set("0:00")
             self._set_cover(None)
             self._mark_playing(None)
+            self.presence.clear()
             return
         self.now_title.set(row["title"])
         self.now_artist.set(row["artist"] or "Unknown artist")
@@ -507,6 +514,7 @@ class App(tk.Tk):
         if state == "playing":
             self._set_cover(row["local_path"])
             self._mark_playing(row)
+        self.presence.update(row, state, self.player.position(), self.player.duration)
 
     def _set_cover(self, path):
         img = None
@@ -625,9 +633,72 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Open", str(exc))
 
+    # ---- Discord "now playing" ----------------------------------------------------
+    def _init_presence(self):
+        self.presence = presence.Presence(
+            client_id=presence.default_client_id(self.lib),
+            large_image=presence.default_image(self.lib))
+        self._presence_shown = None
+        on = self.lib.get_setting("presence_enabled") == "1" and bool(self.presence.client_id)
+        self.presence_on = tk.BooleanVar(value=on)
+        if on:
+            self.presence.start()
+
+    def _toggle_presence(self):
+        if self.presence_on.get():
+            if not self.presence.client_id and not self._ask_client_id(ask_only=True):
+                self.presence_on.set(False)
+                return
+            self.lib.set_setting("presence_enabled", "1")
+            self.presence.start()
+            cur = self.player.current
+            if cur is not None:
+                self.presence.update(cur, "paused" if self.player.paused else "playing",
+                                     self.player.position(), self.player.duration)
+            self.status.set("Discord: showing the title and artist of what you play (View menu turns it off)")
+        else:
+            self.lib.set_setting("presence_enabled", "0")
+            threading.Thread(target=self.presence.stop, daemon=True).start()  # may wait on a dead pipe
+            self._presence_shown = None
+            self.status.set("Discord: no longer showing what you play")
+
+    def _ask_client_id(self, ask_only=False):
+        """Ask for the Discord Application ID. Returns True when one is saved."""
+        current = self.presence.client_id or ""
+        value = simpledialog.askstring(
+            "Discord Application ID",
+            "To show what you play on your Discord profile you need a free Discord application:\n"
+            "1. Open https://discord.com/developers/applications and click New Application.\n"
+            "   Its name is what friends see: 'Listening to <name>'.\n"
+            "2. On General Information, copy the Application ID (a long number; it is not a secret).\n"
+            "\n"
+            "Only the title and artist are shared, and only while this is switched on.\n"
+            "Discord's desktop app must be running.", initialvalue=current, parent=self)
+        value = (value or "").strip()
+        if not value:
+            return False
+        if not (value.isdigit() and 15 <= len(value) <= 21):
+            messagebox.showerror("Discord Application ID", "That does not look like an Application ID "
+                                 "(it is only digits, about 18 of them).")
+            return False
+        self.lib.set_setting("presence_client_id", value)
+        self.presence.set_client_id(value)
+        return True
+
+    def _presence_status(self):
+        """Tell the user when the connection state changes (Discord closed, bad ID...)."""
+        if not self.presence_on.get():
+            return
+        st = self.presence.status
+        if st != self._presence_shown:
+            self._presence_shown = st
+            if st != presence.OFF:
+                self.status.set(f"Discord: {st}")
+
     def _close(self):
         try:
             self.player.close()
+            self.presence.stop()
         finally:
             self.lib.close()
             self.destroy()

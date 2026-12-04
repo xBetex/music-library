@@ -540,3 +540,176 @@ def test_download_track_falls_through_attempts_until_one_works(tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="unavailable"):
         download.download_track({**row, "title": "U"}, tmp_path, strategy=download.CookieStrategy("chrome", auto=True, extra_files=[]))
     assert len(tried) == 2   # one attempt plus the single no-artwork retry, no cookie hopping
+
+
+# --- discord rich presence -------------------------------------------------------------------------------------
+class FakeClient:
+    """Stands in for pypresence; records what Discord would have been told."""
+    log = []
+    fail_connect = None
+
+    def __init__(self, client_id):
+        self.client_id = client_id
+
+    def connect(self):
+        if FakeClient.fail_connect:
+            raise FakeClient.fail_connect
+        FakeClient.log.append(("connect", self.client_id))
+
+    def update(self, **kw):
+        FakeClient.log.append(("update", kw))
+
+    def clear(self):
+        FakeClient.log.append(("clear",))
+
+    def close(self):
+        FakeClient.log.append(("close",))
+
+
+class DiscordNotFound(Exception):
+    pass
+
+
+class InvalidID(Exception):
+    pass
+
+
+def wait_for(cond, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def updates():
+    return [e[1] for e in FakeClient.log if e[0] == "update"]
+
+
+@pytest.fixture
+def fake_discord():
+    FakeClient.log, FakeClient.fail_connect = [], None
+    return FakeClient
+
+
+def row(title="Song", artist="Band"):
+    return {"title": title, "artist": artist}
+
+
+def test_build_activity_shapes():
+    from musiclib.presence import build_activity
+
+    a = build_activity(row(), "playing", position=30.0, duration=200.0, now=1000.0)
+    assert a == {"details": "Song", "state": "Band", "start": 970, "end": 1170}
+    assert "start" not in build_activity(row(), "paused", 30, 200, 1000.0)
+    assert build_activity(row(), "paused", 30, 200, 1000.0)["state"] == "Band (paused)"
+    assert build_activity(row(), "stopped") is None and build_activity(None, "playing") is None
+    assert "end" not in build_activity(row(), "playing", 0, None, 1000.0)          # unknown length: no countdown
+    assert build_activity(row(artist=""), "playing", now=5.0)["state"] == "Unknown artist"
+    long = build_activity(row("x" * 500), "playing", now=5.0)["details"]
+    assert len(long) == 128 and long.endswith("…")
+    assert len(build_activity(row("A"), "playing", now=5.0)["details"]) == 2        # Discord minimum is 2 characters
+    assert build_activity(row(), "playing", now=5.0, large_image="cover")["large_image"] == "cover"
+    leak = str(build_activity({"title": "T", "artist": "A", "local_path": "C:/secret/x.mp3"}, "playing", now=5.0))
+    assert "secret" not in leak                                                      # no file paths ever
+
+
+def test_presence_sends_first_update_immediately_then_coalesces(fake_discord):
+    from musiclib.presence import CONNECTED, Presence
+
+    p = Presence("123", min_interval=0.3, factory=fake_discord)
+    p.start()
+    try:
+        p.update(row("One"), "playing", 0, 100)
+        assert wait_for(lambda: len(updates()) == 1) and updates()[0]["details"] == "One"
+        for t in ("Two", "Three", "Four"):          # a burst inside the rate-limit window
+            p.update(row(t), "playing", 0, 100)
+        assert wait_for(lambda: len(updates()) == 2)
+        assert updates()[1]["details"] == "Four"    # only the latest state is sent
+        time.sleep(0.4)
+        assert len(updates()) == 2 and p.status == CONNECTED
+    finally:
+        p.stop()
+    assert ("clear",) in FakeClient.log             # leaving clears the activity
+
+
+def test_presence_clear_is_immediate_and_stop_without_connection_is_quiet(fake_discord):
+    from musiclib.presence import Presence
+
+    p = Presence("123", min_interval=60.0, factory=fake_discord)
+    p.start()
+    try:
+        p.update(row(), "playing", 0, 100)
+        assert wait_for(lambda: len(updates()) == 1)
+        p.clear()                                    # playback stopped: not held back by the 60 s limit
+        assert wait_for(lambda: ("clear",) in FakeClient.log)
+    finally:
+        p.stop()
+    FakeClient.log.clear()
+    q = Presence("123", factory=fake_discord)
+    q.start()
+    q.clear()                                        # never connected: nothing to clear, no connection attempt
+    q.stop()
+    assert FakeClient.log == []
+
+
+def test_presence_when_discord_is_not_running_retries_then_recovers(fake_discord):
+    from musiclib.presence import NOT_RUNNING, Presence
+
+    FakeClient.fail_connect = DiscordNotFound()
+    p = Presence("123", min_interval=0.0, retry_interval=0.2, factory=fake_discord)
+    p.start()
+    try:
+        p.update(row(), "playing", 0, 100)
+        assert wait_for(lambda: p.status == NOT_RUNNING)
+        assert updates() == []
+        FakeClient.fail_connect = None               # the user starts Discord
+        assert wait_for(lambda: len(updates()) == 1, timeout=3)   # the pending state is delivered
+        assert p.status == "connected"
+    finally:
+        p.stop()
+
+
+def test_presence_bad_id_or_missing_library_stops_retrying(fake_discord):
+    from musiclib.presence import BAD_ID, NO_LIBRARY, Presence
+
+    FakeClient.fail_connect = InvalidID()
+    p = Presence("nope", min_interval=0.0, retry_interval=0.05, factory=fake_discord)
+    p.start()
+    try:
+        p.update(row(), "playing", 0, 10)
+        assert wait_for(lambda: p.status == BAD_ID)
+        FakeClient.log.clear()
+        time.sleep(0.3)
+        assert FakeClient.log == []                  # no retry storm against a bad ID
+    finally:
+        p.stop()
+
+    def no_library(client_id):
+        raise ImportError("pypresence")
+
+    q = Presence("123", factory=no_library)
+    q.start()
+    try:
+        q.update(row(), "playing", 0, 10)
+        assert wait_for(lambda: q.status == NO_LIBRARY)
+    finally:
+        q.stop()
+    assert Presence(None, factory=fake_discord).status == "off"
+    r = Presence(None, factory=fake_discord)         # no Application ID configured
+    r.start()
+    try:
+        r.update(row(), "playing", 0, 10)
+        assert wait_for(lambda: r.status == BAD_ID)
+    finally:
+        r.stop()
+
+
+def test_presence_ignores_updates_while_off(fake_discord):
+    from musiclib.presence import Presence
+
+    p = Presence("123", factory=fake_discord)
+    p.update(row(), "playing", 0, 10)               # not started: must not connect or queue anything
+    time.sleep(0.1)
+    assert FakeClient.log == []

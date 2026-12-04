@@ -31,6 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 art = ["pillow"]                  # cover art in the player bar
+presence = ["pypresence"]         # show the playing track on your Discord profile
 spotify-large = ["playwright"]    # only for very large public Spotify playlists
 dev = ["pytest", "ruff"]
 

@@ -21,7 +21,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
 - **Stats dashboard**: a self-contained HTML page with charts.
-- **Share**: print links for a playlist, or post it to a Discord channel through a webhook.
+- **Share**: print links for a playlist, post it to a Discord channel through a webhook, or show what you are playing on your Discord profile (Rich Presence, opt-in).
 - **Export** `.m3u`, including smart playlists.
 
 ## Install
@@ -91,6 +91,16 @@ musiclib export-m3u Fresh fresh.m3u
 
 ## Discord
 `musiclib discord-post <playlist> --dry-run` shows the messages; without `--dry-run` it sends the playlist link and one line per song through a channel webhook (song links are wrapped so Discord does not unfurl dozens of previews, and mentions are disabled). The webhook comes from `--webhook URL` (`--save-webhook` stores it), the `MUSICLIB_DISCORD_WEBHOOK` environment variable, or the app asks once. A saved webhook sits in `library.db` in plain text, so treat that file as private.
+
+## Discord "now playing" (Rich Presence)
+Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / title / artist / elapsed time** on your Discord profile. It talks to the Discord desktop app on your computer and posts nothing to any channel.
+
+- **Opt-in and off by default.** Turn it on with *View > Show what I'm playing on Discord*; the choice is remembered.
+- **One-time setup** (a free Discord application, about two minutes): open <https://discord.com/developers/applications>, click *New Application* (its name is what friends see after "Listening to"), copy the **Application ID** from *General Information* (it is not a secret) and paste it when the app asks, or set `MUSICLIB_DISCORD_CLIENT_ID`. Optionally upload an image under *Rich Presence > Art Assets* and set `MUSICLIB_DISCORD_IMAGE` to its key.
+- **Install the extra:** `pip install "musiclib[presence]"` (or `pip install pypresence`). Discord's *desktop* app must be running, and your Discord *Activity Privacy* settings must allow sharing activity.
+- **What is shared:** only the title and artist (and a timer), never file paths or links, and only while playing; paused tracks show "(paused)" without a timer. The activity is cleared when playback stops, when you switch it off and when the app closes.
+- **Behaves politely:** it runs on its own thread, so a closed Discord never freezes the player; updates are coalesced to Discord's rate limit (about one per 15 s); and it keeps retrying quietly while Discord is not running. The status bar tells you when the connection state changes.
+- **Check your setup without playing anything:** `musiclib presence-check --client-id <id> --save` shows a test activity for 15 seconds.
 
 ## Importing from older JSON files
 `musiclib import-json` accepts two shapes: `{"Playlist name": {"url": ..., "source": ..., "owner": ..., "songs": [{"artist": ..., "title": ..., "url": ...}]}}` and a list `[{"artist": ..., "title": ..., "filepath": ..., "duration": ...}]` for local files.

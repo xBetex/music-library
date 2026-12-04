@@ -85,6 +85,10 @@ def build_parser():
                    help="skip tracks played within this many days (default 7, 0 = off)")
     s.add_argument("--open", action="store_true", help="open the file / URL (counts as a play)")
     s.add_argument("--copy", action="store_true", help="copy the link/path to the clipboard")
+    s = sub.add_parser("presence-check", help="show a test 'Listening to' activity on your Discord profile for a few seconds")
+    s.add_argument("--client-id", help="Discord Application ID (else MUSICLIB_DISCORD_CLIENT_ID or the saved one)")
+    s.add_argument("--save", action="store_true", help="remember --client-id for the desktop app")
+    s.add_argument("--seconds", type=int, default=15, help="how long to show it (default 15)")
     sub.add_parser("playlists", help="list playlists")
     s = sub.add_parser("stats", help="library totals")
     s.add_argument("--full", action="store_true", help="also top artists and most played")
@@ -210,6 +214,8 @@ def _run(args, lib):
         return _discord(args, lib)
     elif c == "random":
         return _random(args, lib)
+    elif c == "presence-check":
+        return _presence_check(args, lib)
     elif c == "playlists":
         for r in lib.conn.execute(
             "SELECT p.name,p.source,COUNT(pt.track_id) n FROM playlists p "
@@ -308,6 +314,39 @@ def _random(args, lib):
     if args.open:
         pick.open_track(picked[0])
         lib.record_play(picked[0]["id"])
+    return 0
+
+
+def _presence_check(args, lib):
+    import time
+
+    from . import presence
+
+    cid = args.client_id or presence.default_client_id(lib)
+    if not cid:
+        print("no Application ID. Create a free application at https://discord.com/developers/applications,\n"
+              "copy its Application ID and pass --client-id <id> (add --save to remember it).")
+        return 1
+    if not cid.isdigit():
+        print("an Application ID is only digits")
+        return 1
+    if args.save and args.client_id:
+        lib.set_setting("presence_client_id", cid)
+    p = presence.Presence(cid, large_image=presence.default_image(lib), min_interval=0)
+    p.start()
+    try:
+        p.update({"title": "Presence check", "artist": "musiclib"}, "playing", 0, args.seconds)
+        deadline = time.time() + 10
+        while time.time() < deadline and p.status not in (presence.CONNECTED, presence.BAD_ID, presence.NO_LIBRARY):
+            time.sleep(0.1)
+        if p.status != presence.CONNECTED:
+            print("not connected:", p.status)
+            return 1
+        print(f"connected - check your Discord profile; clearing in {args.seconds} s ...")
+        time.sleep(args.seconds)
+    finally:
+        p.stop()  # clears the activity
+    print("done, activity cleared")
     return 0
 
 
