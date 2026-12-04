@@ -62,7 +62,7 @@ musiclib random --local --open            # weighted towards what you have not h
 musiclib random --forgotten -n 5          # from the playlist you neglected longest
 musiclib random --smart "local plays:0"   # from a smart playlist or an ad-hoc query
 ```
-Run `musiclib <command> --help` for every option. Other commands: `playlists`, `stats`, `prune` (forget deleted files), `export-m3u`, `links`, `update-playlist`, `tag`.
+Run `musiclib <command> --help` for every option. Other commands: `playlists`, `stats`, `prune` (forget deleted files), `relink` (merge loose files that duplicate a library track), `export-m3u`, `links`, `update-playlist`, `tag`.
 
 If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
 

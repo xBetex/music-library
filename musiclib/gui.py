@@ -225,6 +225,7 @@ class App(tk.Tk):
         m.add_separator()
         m.add_command(label="Quit", command=self._close)
         m = menu("Library")
+        m.add_command(label="Relink loose files to library tracks...", command=self.relink)
         m.add_command(label="Find duplicates (by name)", command=self.dedupe)
         m.add_command(label="Find duplicates (by audio fingerprint)", command=self.dedupe_audio)
         m.add_command(label="Fingerprint local files", command=self.fingerprint_files)
@@ -983,6 +984,20 @@ class App(tk.Tk):
         self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")
 
     # ---- duplicates, fingerprints, tags ---------------------------------------
+    def relink(self):
+        found = files.find_relinks(self.lib)
+        if not found:
+            return messagebox.showinfo("Relink", "No loose files need relinking.")
+        shown = [f"{(o['artist'] + ' - ') if o['artist'] else ''}{o['title']}   ->   {t['artist']} - {t['title']}"
+                 for o, t, _ in found[:12]]
+        more = f"\n...and {len(found) - 12} more" if len(found) > 12 else ""
+        if messagebox.askyesno("Relink", f"{len(found)} downloaded/scanned file(s) are really tracks already in "
+                               "your library but were added as separate entries. Merge them (the file, play "
+                               "count and playlists move onto the library track)?\n\n" + "\n".join(shown) + more):
+            n = files.apply_relinks(self.lib, found)
+            self.refresh()
+            self.status.set(f"Relinked {n} track(s).")
+
     def dedupe(self):
         groups = dd.find_duplicates(self.lib)
         if not groups:

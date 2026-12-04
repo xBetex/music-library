@@ -713,3 +713,59 @@ def test_presence_ignores_updates_while_off(fake_discord):
     p.update(row(), "playing", 0, 10)               # not started: must not connect or queue anything
     time.sleep(0.1)
     assert FakeClient.log == []
+
+
+# --- filenames from yt-dlp and relinking loose files ---------------------------
+_lib = lib
+
+
+def test_strip_video_id_keeps_real_words():
+    from musiclib.normalize import clean_title, split_filename, strip_video_id
+
+    assert strip_video_id("alt-J (∆) Breezeblocks [rVeMiVU77wo]") == "alt-J (∆) Breezeblocks"
+    assert strip_video_id("Song [Remastered]") == "Song [Remastered]"  # 11 letters, not an id
+    assert strip_video_id("Song [Live Album]") == "Song [Live Album]"
+    assert split_filename("Pink Floyd - Time [T13se_2A7c8]") == ("Pink Floyd", "Time")
+    assert clean_title("O Terno", "O Terno - Tic Tac") == "Tic Tac"
+    assert clean_title("O Terno", "Tic Tac") == "Tic Tac"
+
+
+def test_scan_matches_artistless_file_with_video_id(tmp_path):
+    lib = _lib()
+    from musiclib import files
+
+    lib.upsert_track("alt-J", "Breezeblocks")
+    (tmp_path / "alt-J (∆) Breezeblocks [rVeMiVU77wo].mp3").write_bytes(b"x")
+    out = files.scan_folder(lib, tmp_path)
+    # mutagen cannot read the fake file, so the name alone must be enough
+    assert out["fuzzy"] == 1 and out["orphans"] == 0
+    assert lib.conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 1
+    assert lib.conn.execute("SELECT local_path FROM tracks").fetchone()[0].endswith("[rVeMiVU77wo].mp3")
+
+
+def test_scan_does_not_match_a_different_part(tmp_path):
+    lib = _lib()
+    from musiclib import files
+
+    lib.upsert_track("Artist", "Song Part 1")
+    (tmp_path / "Artist - Song Part 2.mp3").write_bytes(b"x")
+    out = files.scan_folder(lib, tmp_path)
+    assert out["fuzzy"] == 0 and out["orphans"] == 1
+
+
+def test_relink_merges_loose_orphans():
+    lib = _lib()
+    from musiclib import files
+
+    pid = lib.upsert_playlist("Mix")
+    lib.link(pid, lib.upsert_track("alt-J", "Breezeblocks", url="https://open.spotify.com/track/1"))
+    orphan = lib.upsert_track("", "alt-J (∆) Breezeblocks [rVeMiVU77wo]", local_path="/m/alt-J (∆) Breezeblocks [rVeMiVU77wo].mp3")
+    lib.upsert_track("Artist", "Unrelated", local_path="/m/Artist - Unrelated.mp3")  # a real orphan stays
+    lib.conn.execute("UPDATE tracks SET play_count=3 WHERE id=?", (orphan,))
+    found = files.find_relinks(lib)
+    assert [(o["id"], t["title"]) for o, t, _ in found] == [(orphan, "Breezeblocks")]
+    assert files.apply_relinks(lib, found) == 1
+    row = lib.conn.execute("SELECT * FROM tracks WHERE title='Breezeblocks'").fetchone()
+    assert row["local_path"].endswith("[rVeMiVU77wo].mp3") and row["play_count"] == 3
+    assert lib.conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 2
+    assert files.find_relinks(lib) == []

@@ -40,6 +40,10 @@ def build_parser():
     s.add_argument("folder")
     s.add_argument("--no-orphans", action="store_true", help="do not add unmatched files as tracks")
     sub.add_parser("prune", help="forget local paths whose file is gone")
+    s = sub.add_parser("relink", help="find local-only tracks that are really library tracks "
+                                      "(e.g. 'alt-J (Delta) Breezeblocks [id]') and with --apply merge them")
+    s.add_argument("--threshold", type=int, default=90)
+    s.add_argument("--apply", action="store_true")
     s = sub.add_parser("dedupe", help="find (and with --apply merge) near-duplicate tracks")
     s.add_argument("--threshold", type=int, default=95)
     s.add_argument("--audio", action="store_true",
@@ -143,6 +147,15 @@ def _run(args, lib):
         print(files.scan_folder(lib, args.folder, add_orphans=not args.no_orphans))
     elif c == "prune":
         print("pruned", files.prune_missing_files(lib))
+    elif c == "relink":
+        found = files.find_relinks(lib, args.threshold)
+        for o, t, score in found:
+            print(f"{score:5.1f}  {o['artist'] or '?'} | {o['title']}")
+            print(f"       -> {t['artist']} | {t['title']}")
+        if args.apply and found:
+            print(f"relinked {files.apply_relinks(lib, found)}")
+        else:
+            print(f"{len(found)} to relink" + ("; add --apply to merge" if found else ""))
     elif c == "dedupe":
         if args.audio:
             from . import fingerprint

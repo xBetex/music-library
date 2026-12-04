@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- Fix: downloaded files named `Title [youtube-id].mp3` or `Artist (Symbol) Title [id].mp3` were added as separate,
+  artist-less tracks instead of being linked to the library track. `scan` now strips the video id and a repeated
+  `Artist - ` prefix, and files without an artist are matched against all tracks that still lack a file (with the same
+  Part/Live/remix and length guards as `dedupe`).
+- New `musiclib relink` (preview; `--apply` to merge) and *Library > Relink loose files...* repair entries that were
+  already added that way.
+
 ## 0.3.0
 - Discord Rich Presence ("Listening to ..." with title, artist and a progress timer), like the foobar2000 Discord
   plugins: off by default, toggled in View, throttled, cleared on stop/exit. `presence-check` tests the setup.
