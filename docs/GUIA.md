@@ -123,7 +123,11 @@ Baixe apenas o que você tem direito de baixar.
 ### 4.5 Fila e playlists suas
 
 - A aba **Queue** (à direita) é a fila: arraste músicas de qualquer playlist para ela.
-- **Playlists → New playlist…** cria uma playlist sua. Arraste músicas para ela, ou use o botão direito → *Add to playlist*.
+- **Playlists → New playlist…** (ou o botão **New…** na aba *Playlists*) cria uma playlist sua. A lista de músicas **continua como estava**, e a aba *Playlists* abre com a nova playlist marcada. Para colocar músicas nela, de qualquer um destes jeitos:
+  1. selecione músicas na lista principal (Ctrl/Shift para várias) e clique em **Add selected songs**;
+  2. arraste as músicas até o nome da playlist (as brancas são suas; as cinzas são importadas e não aceitam);
+  3. botão direito nas músicas → *Add to playlist*.
+- Na aba *Playlists*, botão direito numa playlist → **Open playlist** (abre) ou **Download playlist…** (baixa o que falta nela). Botão direito numa música → **Download song** (baixa só aquela). Há um filtro para achar playlists pelo nome ou dono.
 - Em playlists suas dá para mudar a ordem arrastando (ou **Alt + ↑ / Alt + ↓**). Playlists importadas do Spotify/YouTube são só leitura.
 
 ### 4.6 Atalhos que funcionam com outro programa em foco

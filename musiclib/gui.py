@@ -639,12 +639,16 @@ class App(tk.Tk):
     def _build_playlists_tab(self, parent):
         row = ttk.Frame(parent)
         row.pack(side="bottom", fill="x", pady=(4, 0))
-        for text, cmd in (("New...", self.new_playlist), ("Rename", lambda: self._pl_tab_action(self.rename_playlist)),
-                          ("Delete", lambda: self._pl_tab_action(self.delete_playlist))):
-            ttk.Button(row, text=text, style="Side.TButton", command=cmd).pack(side="left", fill="x", expand=True, padx=1)
-        ttk.Label(parent, text="Drag songs onto a playlist to add them. Double-click opens it; sort by # and drag "
-                  "rows to reorder.", style="Dim.TLabel", wraplength=PREVIEW + 60).pack(side="bottom", fill="x", pady=(4, 0))
-        ttk.Label(parent, text="YOUR PLAYLISTS", style="Section.TLabel").pack(side="top", anchor="w")
+        ttk.Button(row, text="New...", style="Side.TButton", command=self.new_playlist).pack(side="left", padx=(0, 4))
+        ttk.Button(row, text="Add selected songs", style="Accent.TButton",
+                   command=self._pl_tab_add_selected).pack(side="left", fill="x", expand=True)
+        head = ttk.Frame(parent)
+        head.pack(side="top", fill="x")
+        ttk.Label(head, text="PLAYLISTS", style="Section.TLabel").pack(side="left")
+        self.pl_filter = tk.StringVar()
+        ttk.Entry(head, textvariable=self.pl_filter, width=14).pack(side="right")
+        ttk.Label(head, text="filter", style="Dim.TLabel").pack(side="right", padx=(0, 4))
+        self.pl_filter.trace_add("write", lambda *a: self._refresh_pl_list())
         wrap = ttk.Frame(parent)
         wrap.pack(side="top", fill="both", expand=True, pady=(4, 0))
         self.pl_list = self._listbox(wrap, width=24, height=4, selectmode="browse", activestyle="none",
@@ -654,15 +658,25 @@ class App(tk.Tk):
         self.pl_list.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
         self.pl_list.bind("<Double-1>", lambda e: self._pl_tab_open())
+        self.pl_list.bind("<Button-3>", self._pl_menu)
         self._pl_names = []
+        self._pl_manual = set()
 
     def _refresh_pl_list(self):
         if not hasattr(self, "pl_list"):
             return
-        self._pl_names = self.lib.manual_playlists()
+        mine = self.lib.manual_playlists()
+        self._pl_manual = set(mine)
+        want = " ".join(self.pl_filter.get().lower().split())
+        others = sorted((n for n in self.pl_info if n not in self._pl_manual), key=str.lower)
+        self._pl_names = [n for n in list(mine) + others if want in n.lower() or want in self.pl_info.get(n, ("",))[0].lower()]
         self.pl_list.delete(0, "end")
-        for n in self._pl_names:
-            self.pl_list.insert("end", f"{n}  ·  {self.pl_info.get(n, ('', 0))[1]}")
+        for i, n in enumerate(self._pl_names):
+            owner, count = self.pl_info.get(n, ("", 0))
+            mine_ = n in self._pl_manual
+            self.pl_list.insert("end", f"{n}  ·  {count}" + ("" if mine_ or not owner else f"  ·  {owner}"))
+            if not mine_:
+                self.pl_list.itemconfigure(i, foreground=self.p["fg2"])
         cur = self._playlist_arg()
         if cur in self._pl_names:
             self.pl_list.selection_set(self._pl_names.index(cur))
@@ -675,6 +689,35 @@ class App(tk.Tk):
         name = self._pl_tab_selected()
         if name:
             self._open_playlist(name)
+
+    def _pl_menu(self, event):
+        i = self.pl_list.nearest(event.y)
+        box = self.pl_list.bbox(i) if self._pl_names else None
+        if not box or not (box[1] <= event.y <= box[1] + box[3]):
+            return
+        self.pl_list.selection_clear(0, "end")
+        self.pl_list.selection_set(i)
+        name = self._pl_names[i]
+        m = self._new_menu()
+        m.add_command(label="Open playlist", command=lambda: self._open_playlist(name))
+        m.add_command(label="Download playlist...", command=lambda: self.download_playlist(name))
+        if name in self._pl_manual:
+            m.add_separator()
+            m.add_command(label="Rename...", command=lambda: self._pl_tab_action(self.rename_playlist))
+            m.add_command(label="Delete...", command=lambda: self._pl_tab_action(self.delete_playlist))
+        else:
+            m.add_separator()
+            m.add_command(label="Open in Spotify / YouTube",
+                          command=lambda: (self._open_playlist(name), self.open_playlist_online()))
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def download_playlist(self, name):
+        """Open the playlist and offer its missing songs for download."""
+        self._open_playlist(name)
+        self.download()
 
     def _pl_tab_action(self, fn):
         name = self._pl_tab_selected()
@@ -817,7 +860,7 @@ class App(tk.Tk):
             i = self.pl_list.nearest(pos[1])
             box = self.pl_list.bbox(i)
             if box and box[1] <= pos[1] <= box[1] + box[3]:
-                return ("playlist", self._pl_names[i])
+                return ("playlist", self._pl_names[i]) if self._pl_names[i] in self._pl_manual else None
             return None
         pos = self._over(self.tree, x_root, y_root)
         if pos is not None and self._drag and self._drag["src"] == "tree":
@@ -1016,6 +1059,10 @@ class App(tk.Tk):
         m.add_separator()
         m.add_command(label="Open in Spotify / YouTube", command=self.open_song_online)
         m.add_command(label="Copy link(s)", command=self.copy_links)
+        m.add_separator()
+        todo = [r for r in rows if not r["local_path"]]
+        m.add_command(label="Download song" if len(todo) == 1 else f"Download {len(todo)} songs",
+                      state="normal" if todo else "disabled", command=lambda: self.download(rows=todo))
         try:
             m.tk_popup(event.x_root, event.y_root)
         finally:
@@ -1038,11 +1085,32 @@ class App(tk.Tk):
             self._open_playlist(name)
         else:
             self.refresh()
-        self.status.set(f"Created '{name}'" + (f" with {len(rows)} song(s)" if rows else ""))
+        self._show_in_playlists_tab(name)
+        self.status.set(f"Created '{name}' with {len(rows)} song(s)" if rows else
+                        f"Created '{name}' - select songs and press 'Add selected songs', or drag them onto it")
+
+    def _show_in_playlists_tab(self, name):
+        """Bring the Playlists tab forward with `name` highlighted, ready to receive songs."""
+        self.pl_filter.set("")
+        self._refresh_pl_list()
+        if name in self._pl_names:
+            self.pl_list.selection_clear(0, "end")
+            self.pl_list.selection_set(self._pl_names.index(name))
+            self.pl_list.see(self._pl_names.index(name))
+        self.nb.select(1)
 
     def new_playlist(self, rows=None):
-        """Empty playlist (shown right away) or one that starts with the given songs."""
-        self._create_playlist(rows, show=not rows)
+        """A new playlist. The song list stays as it is, so you can pick songs for it right away."""
+        self._create_playlist(rows)
+
+    def _pl_tab_add_selected(self):
+        name = self._pl_tab_selected()
+        if not name or name not in self._pl_manual:
+            return messagebox.showinfo("Add selected songs", "Highlight one of your own playlists (white) in the list first.")
+        rows = self._selected_rows()
+        if not rows:
+            return messagebox.showinfo("Add selected songs", "Select songs in the main list first (Ctrl/Shift for several).")
+        self.add_to_playlist(name, rows)
 
     def add_to_playlist(self, name, rows):
         try:
@@ -2035,13 +2103,16 @@ class App(tk.Tk):
         self.wait_window(win)
         return result["rows"]
 
-    def download(self):
-        rows = self._missing_rows()
-        if not rows:
-            return messagebox.showinfo("Download", "Nothing is missing for this selection.")
-        have = {str(r["id"]) for r in rows}
-        pre = [i for i in self.tree.selection() if i in have]   # songs highlighted in the main list start ticked
-        rows = self.choose_tracks(rows, pre)
+    def download(self, rows=None):
+        """Download missing songs. Without `rows` (menu / button) a chooser lists what is missing in the shown
+        playlist; with `rows` (right-click on songs) exactly those are downloaded after a confirmation."""
+        if rows is None:
+            rows = self._missing_rows()
+            if not rows:
+                return messagebox.showinfo("Download", "Nothing is missing for this selection.")
+            have = {str(r["id"]) for r in rows}
+            pre = [i for i in self.tree.selection() if i in have]   # songs highlighted in the main list start ticked
+            rows = self.choose_tracks(rows, pre)
         if not rows:
             return
         dest = self._ask_dest()

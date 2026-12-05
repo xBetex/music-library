@@ -12,6 +12,11 @@
 - App: **File > Import Spotify profile URL...** imports every playlist a profile page lists (with progress bar and Cancel).
 - App: *Download > Download missing...* now opens a list where you choose which songs to download (songs highlighted in the main
   list start selected, otherwise all do; *Select all* / *Select none*).
+- Fix: creating a playlist no longer switches to the (empty) new playlist, which hid every song. The song list stays as it
+  was, the Playlists tab comes forward with the new playlist highlighted, and **Add selected songs** puts the songs you
+  selected in the main list into it (dragging and right-click > Add to playlist still work).
+- The Playlists tab lists every playlist (yours first, imported ones in grey) with a filter box. Right-click a playlist:
+  *Open playlist*, *Download playlist...*, and for your own *Rename* / *Delete*. Right-click songs: *Download song(s)*.
 - Two different Spotify playlists with the same name are no longer merged on import; the second becomes "name (1)".
 - The preview caption is always three lines tall, so the tabs below it no longer jump when you select another song.
 
