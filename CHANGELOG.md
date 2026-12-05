@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Choose the audio output: *Player > Audio output* lists the sound devices (refreshed each time the menu opens),
+  switches without interrupting the track, remembers the choice, and falls back to the system default when a saved
+  device is gone. On Windows a device WASAPI refuses by name is retried through DirectSound.
 - Fix: downloaded files named `Title [youtube-id].mp3` or `Artist (Symbol) Title [id].mp3` were added as separate,
   artist-less tracks instead of being linked to the library track. `scan` now strips the video id and a repeated
   `Artist - ` prefix, and files without an artist are matched against all tracks that still lack a file (with the same

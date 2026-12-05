@@ -769,3 +769,57 @@ def test_relink_merges_loose_orphans():
     assert row["local_path"].endswith("[rVeMiVU77wo].mp3") and row["play_count"] == 3
     assert lib.conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 2
     assert files.find_relinks(lib) == []
+
+
+# --- audio output selection --------------------------------------------------------
+def test_player_switches_output_device_and_keeps_playing(tmp_path, monkeypatch):
+    import pygame
+
+    from musiclib.player import Player
+
+    opened = []
+    real_init = pygame.mixer.init
+
+    def fake_init(*a, devicename=None, **kw):
+        if devicename == "Broken":
+            raise pygame.error("no such device")
+        opened.append(devicename)
+        return real_init(*a, **kw)  # the dummy driver ignores the name
+
+    monkeypatch.setattr(pygame.mixer, "init", fake_init)
+    l = lib()
+    _wav(tmp_path / "a.wav", 5.0)
+    l.upsert_track("T", "a", local_path=str(tmp_path / "a.wav"), duration=5.0)
+    p = Player()
+    p.volume = 0.0
+    p.set_queue(l.tracks())
+    p.pause()
+    p.set_device("Headphones")
+    assert p.device == "Headphones" and opened[-1] == "Headphones"
+    assert p.current is not None and p.paused  # same track, still paused
+    with pytest.raises(pygame.error):
+        p.set_device("Broken")
+    assert p.device == "Headphones" and p.current is not None  # previous device restored
+    p.set_device(None)
+    assert p.device is None and opened[-1] is None
+    p.close()
+
+
+def test_player_falls_back_to_default_when_saved_device_is_gone(monkeypatch):
+    import pygame
+
+    from musiclib.player import Player
+
+    real_init = pygame.mixer.init
+
+    def fake_init(*a, devicename=None, **kw):
+        if devicename:
+            raise pygame.error("gone")
+        return real_init(*a, **kw)
+
+    monkeypatch.setattr(pygame.mixer, "init", fake_init)
+    p = Player()
+    p.device = "Unplugged DAC"
+    p._mixer()
+    assert p.device is None and p._ready
+    p.close()

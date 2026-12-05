@@ -17,7 +17,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames, exact first, then fuzzy.
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried.
-- **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts.
+- **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts, and a choice of audio output device.
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
 - **Stats dashboard**: a self-contained HTML page with charts.
@@ -67,7 +67,7 @@ Run `musiclib <command> --help` for every option. Other commands: `playlists`, `
 If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
 
 ## Desktop app
-`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips. Imports, scans, downloads and playlist updates run in the background. View > theme switches dark/light.
+`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips; *Player > Audio output* picks the speakers or headphones. Imports, scans, downloads and playlist updates run in the background. View > theme switches dark/light.
 
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.

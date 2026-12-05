@@ -57,15 +57,85 @@ class Player:
         self._ready = False
         self._order = []         # play order of queue indices when shuffled
         self._started_at = None
+        self.device = None       # name of the chosen output device, None = system default
 
     # -- mixer ---------------------------------------------------------------------
-    def _mixer(self):
+    def _init_mixer(self, device):
+        """Open the mixer on `device` (None = default). On Windows SDL's WASAPI driver refuses some
+        endpoints by name ("can't initialize audio client"), so those are retried through DirectSound."""
+        import pygame
+
+        if not device:
+            return pygame.mixer.init()
+        try:
+            return pygame.mixer.init(devicename=device)
+        except pygame.error:
+            if os.name != "nt":
+                raise
+        saved = os.environ.get("SDL_AUDIODRIVER")
+        os.environ["SDL_AUDIODRIVER"] = "directsound"
+        try:
+            pygame.mixer.init(devicename=device)
+        finally:
+            if saved is None:
+                os.environ.pop("SDL_AUDIODRIVER", None)
+            else:
+                os.environ["SDL_AUDIODRIVER"] = saved
+
+    def _mixer(self, strict=False):
         import pygame
 
         if not self._ready:
-            pygame.mixer.init()
+            try:
+                self._init_mixer(self.device)
+            except pygame.error:
+                if strict or not self.device:
+                    raise
+                self.device = None  # the saved device is gone (unplugged...): use the default
+                self._init_mixer(None)
             self._ready = True
         return pygame.mixer
+
+    def devices(self):
+        """Names of the audio output devices (opens the mixer if needed; [] if they cannot be listed)."""
+        try:
+            from pygame._sdl2 import audio as sdl_audio
+
+            self._mixer()
+            return list(sdl_audio.get_audio_device_names(False))
+        except Exception:
+            return []
+
+    def set_device(self, name):
+        """Switch output to `name` (None = system default). Playback carries on from the same spot.
+        Raises if the device cannot be opened; the previous device is restored in that case."""
+        name = name or None
+        if name == self.device:
+            return
+        previous, row = self.device, self.current
+        pos, was_paused, counted = self.position(), self.paused, self._counted
+        if self._ready:
+            import pygame
+
+            pygame.mixer.music.stop()
+            pygame.mixer.quit()
+            self._ready = False
+        self.device = name
+        try:
+            self._mixer(strict=True)
+        except Exception:
+            self.device = previous
+            if row is not None:
+                self._resume_at(pos, was_paused, counted)
+            raise
+        if row is not None:
+            self._resume_at(pos, was_paused, counted)
+
+    def _resume_at(self, pos, was_paused, counted):
+        if self._play_index(self.index, start=pos):
+            self._counted = counted
+            if was_paused:
+                self.pause()
 
     def close(self):
         if self._ready:

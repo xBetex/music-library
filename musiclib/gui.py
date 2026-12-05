@@ -64,6 +64,8 @@ class App(tk.Tk):
             self.player.volume = float(self.lib.get_setting("volume", "0.8"))
         except ValueError:
             pass
+        self.player.device = self.lib.get_setting("audio_device") or None
+        self.device_var = tk.StringVar(value=self.player.device or "")
         self._build()
         self._init_presence()
         self._build_menu()
@@ -247,6 +249,11 @@ class App(tk.Tk):
         m.add_command(label="Play / pause   (Space)", command=self.toggle_play)
         m.add_command(label="Next   (Ctrl+Right)", command=self.player.next)
         m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
+        m.add_separator()
+        self.device_menu = tk.Menu(m, tearoff=0, postcommand=self._fill_device_menu)
+        theme.style_menu(self.device_menu, self.p)
+        self._menus.append(self.device_menu)
+        m.add_cascade(label="Audio output", menu=self.device_menu)
         m = menu("View")
         m.add_command(label="Switch dark / light theme", command=self.toggle_theme)
         m.add_separator()
@@ -256,6 +263,31 @@ class App(tk.Tk):
         m.add_command(label="Stats dashboard (opens in browser)", command=self.show_stats)
         m = menu("Help")
         m.add_command(label="Smart playlist query help", command=lambda: messagebox.showinfo("Smart playlists", smart.help_text()))
+
+    def _fill_device_menu(self):
+        """Rebuilt each time it opens, so a device plugged in meanwhile shows up."""
+        dm = self.device_menu
+        dm.delete(0, "end")
+        dm.add_radiobutton(label="System default", variable=self.device_var, value="",
+                           command=lambda: self._choose_device(None))
+        names = self.player.devices() if audio.available() else []
+        if self.player.device and self.player.device not in names:
+            names.append(self.player.device)
+        for name in names:
+            dm.add_radiobutton(label=name, variable=self.device_var, value=name,
+                               command=lambda n=name: self._choose_device(n))
+        if not names:
+            dm.add_command(label="(no output devices found)", state="disabled")
+
+    def _choose_device(self, name):
+        try:
+            self.player.set_device(name)
+        except Exception as exc:
+            self.device_var.set(self.player.device or "")
+            return messagebox.showerror("Audio output", f"Could not use that output device:\n{exc}")
+        self.device_var.set(self.player.device or "")
+        self.lib.set_setting("audio_device", self.player.device or "")
+        self.status.set(f"Audio output: {self.player.device or 'system default'}")
 
     def _bind_keys(self):
         self.bind_all("<space>", self._space)
