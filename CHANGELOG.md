@@ -7,6 +7,9 @@
 - Drag and drop: drag songs onto the Queue list (at the place you drop them) or onto a playlist in the new **Playlists** tab;
   in a playlist you made, sorted by #, drag songs to a new place, or use `Alt+Up` / `Alt+Down` and the right-click
   *Move to top / bottom*. Queue entries can be dragged into a new order. Imported playlists stay read-only.
+- `musiclib import-spotify-profile <open.spotify.com/user/...>` imports every public playlist listed on a profile (a logged-out
+  profile page shows only about ten of them; the command says how many were not shown). One failing playlist does not stop the rest.
+- Two different Spotify playlists with the same name are no longer merged on import; the second becomes "name (1)".
 - The preview caption is always three lines tall, so the tabs below it no longer jump when you select another song.
 
 ## 0.5.0 - 2026-12-05

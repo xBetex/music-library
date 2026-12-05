@@ -46,6 +46,7 @@ The database is `library.db` in the current folder; choose another with `--db pa
 ```bash
 # 1. import playlists (public, no login)
 musiclib import-spotify https://open.spotify.com/playlist/<id>
+musiclib import-spotify-profile https://open.spotify.com/user/<id>   # every playlist listed on a profile (about 10 max)
 musiclib import-youtube "https://www.youtube.com/playlist?list=<id>"
 
 # 2. link the files you already have to the tracks

@@ -36,13 +36,54 @@ def import_legacy_json(lib, path) -> dict:
     return summary
 
 
+def _free_name(lib, name, url):
+    """Playlist names are unique in the library. Re-importing the same link updates its playlist, but a
+    different playlist that happens to have the same name gets "name (1)", "(2)"... instead of being merged."""
+    n, candidate = 0, name
+    while True:
+        row = lib.conn.execute("SELECT url FROM playlists WHERE name=?", (candidate,)).fetchone()
+        if row is None or not url or not row["url"] or row["url"] == url:
+            return candidate
+        n += 1
+        candidate = f"{name} ({n})"
+
+
 def import_spotify(lib, url) -> dict:
     """Import a public Spotify playlist (no API credentials needed)."""
     from .spotify_scrape import scrape_playlist_tracks
 
     pl = scrape_playlist_tracks(url)
-    n = lib.add_playlist(pl["name"], pl["tracks"], url=pl["url"], source="Spotify", owner=pl["owner"])
-    return {"playlist": pl["name"], "tracks": n, "expected": pl["total_tracks"]}
+    name = _free_name(lib, pl["name"], pl["url"])
+    n = lib.add_playlist(name, pl["tracks"], url=pl["url"], source="Spotify", owner=pl["owner"])
+    return {"playlist": name, "tracks": n, "expected": pl["total_tracks"]}
+
+
+def import_spotify_profile(lib, profile_url, on_count=None, cancel=None, log=print) -> dict:
+    """Import every public playlist listed on a Spotify profile (open.spotify.com/user/<id>).
+
+    A logged-out profile page lists only about ten playlists even when the profile has more; `listed`
+    and `total` in the result show the difference. One playlist failing does not stop the others.
+    """
+    from .spotify_scrape import scrape_profile
+
+    prof = scrape_profile(profile_url)
+    pls = prof["playlists"]
+    summary = {"profile": profile_url, "owner": prof["owner"], "total": prof["total"], "listed": len(pls),
+               "imported": [], "failed": [], "tracks": 0}
+    for n, pl in enumerate(pls, 1):
+        if cancel is not None and cancel.is_set():
+            break
+        try:
+            r = import_spotify(lib, pl["url"])
+            summary["imported"].append(r)
+            summary["tracks"] += r["tracks"]
+            log(f"{prof['owner'] or profile_url}: {r['playlist']} ({r['tracks']}/{r['expected']})")
+        except Exception as e:  # noqa: BLE001 - keep going with the other playlists
+            summary["failed"].append({"name": pl["name"], "url": pl["url"], "error": str(e)})
+            log(f"{pl['name']}: FAILED {e}")
+        if on_count:
+            on_count(n, len(pls))
+    return summary
 
 
 def _yt_entry_to_track(entry):

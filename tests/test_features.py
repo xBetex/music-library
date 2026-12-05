@@ -1175,3 +1175,47 @@ def test_player_insert_and_drag_move_in_up_next(tmp_path):
     assert p.move_up_next_to(2, 2) == 2 and len(qe) == n          # no move, no notification
     assert p.move_up_next_to(9, 0) == 9
     p.close()
+
+
+def test_import_spotify_profile_imports_each_listed_playlist_and_survives_a_failure(tmp_path, monkeypatch):
+    from musiclib import importers, spotify_scrape
+
+    lib = Library(str(tmp_path / "p.db"))
+    monkeypatch.setattr(spotify_scrape, "scrape_profile", lambda url: {
+        "owner": "Dozzy", "total": 12,
+        "playlists": [{"name": "A", "url": "u/a", "owner": "Dozzy"}, {"name": "B", "url": "u/b", "owner": "Dozzy"},
+                      {"name": "C", "url": "u/c", "owner": "Dozzy"}]})
+
+    def fake(lib_, url):
+        if url == "u/b":
+            raise RuntimeError("boom")
+        return {"playlist": url, "tracks": 2, "expected": 2}
+
+    monkeypatch.setattr(importers, "import_spotify", fake)
+    seen = []
+    r = importers.import_spotify_profile(lib, "https://open.spotify.com/user/x", on_count=lambda n, t: seen.append((n, t)),
+                                         log=lambda m: None)
+    assert (r["listed"], r["total"], r["tracks"]) == (3, 12, 4)
+    assert [f["name"] for f in r["failed"]] == ["B"] and len(r["imported"]) == 2
+    assert seen == [(1, 3), (2, 3), (3, 3)]
+
+    import threading
+    stop = threading.Event()
+    stop.set()
+    assert importers.import_spotify_profile(lib, "x", cancel=stop, log=lambda m: None)["imported"] == []
+    lib.close()
+
+
+def test_import_spotify_keeps_two_playlists_with_the_same_name_apart(tmp_path, monkeypatch):
+    from musiclib import importers, spotify_scrape
+
+    lib = Library(str(tmp_path / "s.db"))
+    pages = {"u/1": ("Mix", [{"artist": "A", "title": "One"}]), "u/2": ("Mix", [{"artist": "B", "title": "Two"}])}
+    monkeypatch.setattr(spotify_scrape, "scrape_playlist_tracks", lambda url: {
+        "name": pages[url][0], "tracks": pages[url][1], "url": url, "owner": "o", "total_tracks": 1})
+    assert importers.import_spotify(lib, "u/1")["playlist"] == "Mix"
+    assert importers.import_spotify(lib, "u/2")["playlist"] == "Mix (1)"
+    assert importers.import_spotify(lib, "u/2")["playlist"] == "Mix (1)"   # same link again: updated in place
+    assert [r["title"] for r in lib.tracks(playlist="Mix")] == ["One"]
+    assert [r["title"] for r in lib.tracks(playlist="Mix (1)")] == ["Two"]
+    lib.close()

@@ -59,6 +59,15 @@ def _extract_spotify_initial_state(html):
 
 def scrape_profile_playlists(profile_url):
     """Return public playlists listed on a Spotify user profile page."""
+    return scrape_profile(profile_url)["playlists"]
+
+
+def scrape_profile(profile_url):
+    """{"owner", "total", "playlists"} of a Spotify user profile page.
+
+    `total` is how many public playlists Spotify says the profile has; a logged-out page only embeds
+    about ten of them, so `len(playlists)` can be smaller.
+    """
     profile_url = re.sub(r"[?#].*$", "", profile_url.strip()).rstrip("/")
     if not re.fullmatch(
         r"https?://open\.spotify\.com/user/[^/]+",
@@ -69,14 +78,16 @@ def scrape_profile_playlists(profile_url):
 
     state = _extract_spotify_initial_state(_fetch_spotify_page(profile_url))
     entities = state.get("entities", {}).get("items", {})
-    playlists = []
+    playlists, owner, total = [], "", 0
 
     for entity_key, entity in entities.items():
         if not entity_key.startswith("spotify:user:"):
             continue
 
-        owner = entity.get("name", "")
-        playlist_items = entity.get("publicPlaylistsV2", {}).get("items", [])
+        owner = entity.get("name", "") or owner
+        public = entity.get("publicPlaylistsV2", {})
+        total = max(total, public.get("totalCount") or 0)
+        playlist_items = public.get("items", [])
         for item in playlist_items:
             data = item.get("data", {})
             playlist_name = data.get("name", "")
@@ -89,7 +100,7 @@ def scrape_profile_playlists(profile_url):
                     "owner": owner,
                 })
 
-    return playlists
+    return {"owner": owner, "total": max(total, len(playlists)), "playlists": playlists}
 
 
 def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):

@@ -34,6 +34,9 @@ def build_parser():
     s.add_argument("paths", nargs="+")
     s = sub.add_parser("import-spotify", help="import public Spotify playlist(s) by URL")
     s.add_argument("urls", nargs="+")
+    s = sub.add_parser("import-spotify-profile",
+                       help="import every public playlist listed on Spotify profile(s) (open.spotify.com/user/<id>)")
+    s.add_argument("urls", nargs="+")
     s = sub.add_parser("import-youtube", help="import public YouTube playlist(s) by URL")
     s.add_argument("urls", nargs="+")
     s = sub.add_parser("scan", help="link audio files in a folder to library tracks")
@@ -147,6 +150,11 @@ def _run(args, lib):
     elif c == "import-spotify":
         for u in args.urls:
             print(importers.import_spotify(lib, u))
+    elif c == "import-spotify-profile":
+        for u in args.urls:
+            r = importers.import_spotify_profile(lib, u)
+            note = f" ({r['total'] - r['listed']} not shown on the page)" if r["total"] > r["listed"] else ""
+            print(f"{u}: {len(r['imported'])} playlists, {r['tracks']} tracks, {len(r['failed'])} failed{note}")
     elif c == "import-youtube":
         for u in args.urls:
             print(importers.import_youtube(lib, u))
