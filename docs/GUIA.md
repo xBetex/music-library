@@ -13,38 +13,18 @@ O **musiclib** junta num lugar só as suas músicas: playlists do Spotify, playl
 | **Python 3.10 ou mais novo** | roda o musiclib | sim |
 | **ffmpeg** | converter o que for baixado em mp3 | só para *baixar* músicas |
 
-Tudo é gratuito. O Windows 10/11 já vem com o `winget`, que instala os dois com um comando (passo 2).
+Tudo é gratuito. Não precisa instalar nada na mão: o `Instalar.bat` (passo 2) cuida do Python, do ffmpeg e do resto.
 
 ---
 
 ## 2. Instalar
 
-### 2.1 Instalar o Python e o ffmpeg
-
-Abra o **PowerShell** (tecla Windows, digite `powershell`, Enter) e rode, um de cada vez:
-
-```powershell
-winget install Python.Python.3.12
-winget install Gyan.FFmpeg
-```
-
-Depois **feche e abra o PowerShell de novo** (é isso que faz o Windows enxergar os programas novos).
-
-Para conferir:
-
-```powershell
-python --version
-ffmpeg -version
-```
-
-Os dois precisam mostrar um número de versão. Se o `python` abrir a Microsoft Store ou disser que não foi encontrado, instale pelo site <https://www.python.org/downloads/> e **marque a caixinha "Add python.exe to PATH"** na primeira tela do instalador.
-
-### 2.2 Baixar o musiclib
+### 2.1 Baixar o musiclib
 
 **Opção A – sem Git (mais simples):**
 1. Abra <https://github.com/xBetex/music-library>
 2. Clique no botão verde **Code → Download ZIP**.
-3. Extraia o ZIP numa pasta que você vá lembrar, por exemplo `C:\musiclib`.
+3. Extraia o ZIP numa pasta que você vá lembrar, por exemplo `C:\musiclib` (não rode de dentro do ZIP).
 
 **Opção B – com Git:**
 
@@ -52,27 +32,44 @@ Os dois precisam mostrar um número de versão. Se o `python` abrir a Microsoft 
 git clone https://github.com/xBetex/music-library.git C:\musiclib
 ```
 
-### 2.3 Instalar as dependências
+### 2.2 Rodar o instalador
 
-No PowerShell, entre na pasta e instale (isso é feito **uma vez só**):
+Dentro da pasta, dê **duplo clique em `Instalar.bat`**. Ele faz tudo sozinho, uma vez só:
+
+1. procura o **Python** (se não achar, instala com o `winget`; nesse caso feche a janela e dê duplo clique em `Instalar.bat` de novo);
+2. instala as **dependências** do programa (precisa de internet; pode levar alguns minutos);
+3. instala o **ffmpeg** se não encontrar (usado só para baixar músicas);
+4. pergunta se você quer um **atalho "musiclib" na Área de Trabalho** (responda Enter para sim).
+
+No final aparece "Pronto!". Se aparecer algum erro em vermelho, confira a internet e rode `Instalar.bat` outra vez.
+
+> **Se o Windows avisar "O Windows protegeu o computador"**, clique em *Mais informações → Executar assim mesmo*. É só um script de texto; você pode abrir o `Instalar.bat` no Bloco de Notas para ver o que ele faz.
+
+### 2.3 Instalação manual (só se o instalador não funcionar)
+
+No **PowerShell**:
+
+```powershell
+winget install Python.Python.3.12
+winget install Gyan.FFmpeg
+```
+
+Feche e abra o PowerShell de novo, confira com `python --version` e `ffmpeg -version`, e então:
 
 ```powershell
 cd C:\musiclib
 pip install -e ".[art,presence]"
 ```
 
-- `art` mostra a capa do álbum no player.
-- `presence` deixa você mostrar o que está tocando no Discord (opcional; pode tirar `,presence` se não quiser).
-
-Espere terminar sem mensagens vermelhas de erro.
+Se o `python` abrir a Microsoft Store ou disser que não foi encontrado, instale pelo site <https://www.python.org/downloads/> e **marque a caixinha "Add python.exe to PATH"** na primeira tela do instalador.
 
 ---
 
 ## 3. Abrir o programa
 
-Dê **duplo clique em `MusicLibrary.bat`**, dentro da pasta `C:\musiclib`. A janela do musiclib abre.
+Dê **duplo clique em `MusicLibrary.bat`** (ou no atalho da Área de Trabalho), dentro da pasta `C:\musiclib`. A janela do musiclib abre.
 
-Dica: clique com o botão direito no `MusicLibrary.bat` → *Enviar para → Área de trabalho (criar atalho)* para ter um ícone à mão.
+Sem o atalho: clique com o botão direito no `MusicLibrary.bat` → *Enviar para → Área de trabalho (criar atalho)*.
 
 Se nada abrir, rode no PowerShell para ver o erro:
 
@@ -166,7 +163,7 @@ Em **View → Show what I'm playing on Discord**. Na primeira vez ele pede um *A
 | O download falha dizendo que o `ffmpeg` não existe | Rode `winget install Gyan.FFmpeg`, feche e reabra o programa. |
 | O YouTube pede "confirm you're not a bot" | Use o terminal: `python -m musiclib download <pasta> --cookies-from-browser firefox` (precisa estar logado no YouTube no Firefox). |
 | A importação do Spotify falha | O Spotify às vezes muda a página. Confira se a playlist é pública e tente de novo mais tarde; atualize o programa (seção 7). |
-| Uma playlist grande vem incompleta | Instale o extra: `pip install -e ".[spotify-large]"` (ele usa o Microsoft Edge, que já vem no Windows). |
+| A playlist importa incompleta (ex.: 30 de 33 músicas) | O Spotify só entrega as primeiras ~30 músicas na página; o resto é lido por um Edge invisível, via pacote `playwright`. Rode `pip install playwright` (ou `pip install -e .` de novo na pasta do programa), confirme que o **Microsoft Edge** está instalado e importe a playlist outra vez. |
 | Não abre ao clicar duas vezes no `.bat` | Rode `python -m musiclib.gui` no PowerShell dentro da pasta e leia a mensagem de erro. |
 | Quero um perfil inteiro do Spotify | **File → Import Spotify profile URL…** (ou `python -m musiclib import-spotify-profile <link>`). O Spotify mostra só cerca de 10 playlists por perfil sem login. |
 

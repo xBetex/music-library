@@ -40,9 +40,11 @@ cd music-library
 pip install -e ".[art]"     # "art" adds Pillow for cover art in the player bar
 ```
 
+On Windows you can skip all of this: download the project and double-click **`Instalar.bat`**. It finds (or installs, through winget) Python, installs the dependencies and ffmpeg, and offers a desktop shortcut; then start the app with `MusicLibrary.bat`.
+
 This installs two commands, `musiclib` (CLI) and `musiclib-gui` (desktop app). Without installing, `python -m musiclib <command>` and `python -m musiclib.gui` work from the project folder; on Windows `MusicLibrary.bat` starts the app.
 
-Optional extras: `".[spotify-large]"` (Playwright, only for very large public Spotify playlists) and `".[dev]"` (pytest, ruff). Audio fingerprints need the `fpcalc` tool from [Chromaprint](https://acoustid.org/chromaprint) on `PATH`.
+Playwright is installed with the program: Spotify gives a plain page only the first ~30 songs of a playlist, so the rest is read with a hidden Microsoft Edge window (Edge ships with Windows; without it, or without `playwright`, big playlists import incomplete, e.g. 30 of 33 songs). Optional extras: `".[dev]"` (pytest, ruff). Audio fingerprints need the `fpcalc` tool from [Chromaprint](https://acoustid.org/chromaprint) on `PATH`.
 
 The database is `library.db` in the current folder; choose another with `--db path` or the `MUSICLIB_DB` environment variable.
 

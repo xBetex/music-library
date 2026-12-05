@@ -27,12 +27,13 @@ dependencies = [
     "requests",
     "pyperclip",
     "pygame>=2.5",
+    "playwright",   # Spotify shows a plain page only the first ~30 songs of a playlist; the rest is read with Edge
 ]
 
 [project.optional-dependencies]
 art = ["pillow"]                  # cover art in the player bar
 presence = ["pypresence"]         # show the playing track on your Discord profile
-spotify-large = ["playwright"]    # only for very large public Spotify playlists
+spotify-large = []                # kept for old install commands: playwright is now installed by default
 dev = ["pytest", "ruff"]
 
 [project.scripts]

@@ -17,6 +17,12 @@
   selected in the main list into it (dragging and right-click > Add to playlist still work).
 - The Playlists tab lists every playlist (yours first, imported ones in grey) with a filter box. Right-click a playlist:
   *Open playlist*, *Download playlist...*, and for your own *Rename* / *Delete*. Right-click songs: *Download song(s)*.
+- Playlists with more than ~30 songs imported incomplete (e.g. 30 of 33) on computers without the `playwright` package, because
+  Spotify's plain page lists only the first ~30 and the rest is read with a hidden Edge window. `playwright` is now a normal
+  dependency, and the app's import message says how many songs came in and how to fix a short import.
+- `Instalar.bat`: one double-click setup for Windows (Python and ffmpeg through winget when missing, the dependencies, optional
+  desktop shortcut). `MusicLibrary.bat` now tells you to run it when the dependencies are missing, and starts the app without
+  keeping a console window open.
 - Two different Spotify playlists with the same name are no longer merged on import; the second becomes "name (1)".
 - The preview caption is always three lines tall, so the tabs below it no longer jump when you select another song.
 

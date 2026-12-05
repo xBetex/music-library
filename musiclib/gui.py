@@ -52,6 +52,17 @@ class _Job:
             self._q.put(("count", done, total))
 
 
+def _import_summary(r, kind):
+    """Readable text for the result of an import, with a hint when songs are missing."""
+    got, want = r.get("tracks") or 0, r.get("expected") or 0
+    text = f"Imported '{r.get('playlist')}': {got} of {want} songs." if want else f"Imported '{r.get('playlist')}': {got} songs."
+    if kind == "spotify" and want and got < want:
+        text += ("\n\nSpotify only hands over the first ~30 songs of a playlist on a plain page read; the rest is read "
+                 "with a hidden Edge window through the 'playwright' package.\nInstall it (pip install playwright) and "
+                 "make sure Microsoft Edge is installed, then import this playlist again.")
+    return text
+
+
 def _fmt(r):
     return f"{r['artist']} - {r['title']}" if r["artist"] else r["title"]
 
@@ -1912,7 +1923,7 @@ class App(tk.Tk):
         url = simpledialog.askstring("Import", f"Paste a public {kind.title()} playlist URL:")
         if url:
             fn = importers.import_spotify if kind == "spotify" else importers.import_youtube
-            self.run_bg(f"Importing {kind}", lambda lib, log: fn(lib, url.strip()))
+            self.run_bg(f"Importing {kind}", lambda lib, log: _import_summary(fn(lib, url.strip()), kind))
 
     def import_profile(self):
         text = simpledialog.askstring(
