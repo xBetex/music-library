@@ -98,6 +98,8 @@ Cada importação roda em segundo plano; a barra de progresso aparece embaixo. A
 
 > Para uma playlist ser importada ela precisa ser **pública**. No Spotify: playlist → `…` → *Tornar pública*.
 
+- **File → Import Spotify profile URL…**: cole o link de um *perfil* (`open.spotify.com/user/...`) para importar de uma vez as playlists públicas dele (o Spotify mostra só cerca de 10 por perfil sem login).
+
 ### 4.2 Ligar as músicas que você já tem
 
 **File → Scan folder…** e escolha a pasta onde estão seus mp3. O programa descobre qual arquivo é de qual música (pelas tags ou pelo nome `Artista - Título.mp3`). Na tabela, a coluna de arquivo local passa a mostrar o que você já tem.
@@ -105,8 +107,9 @@ Cada importação roda em segundo plano; a barra de progresso aparece embaixo. A
 ### 4.3 Baixar o que falta
 
 1. Escolha uma playlist na lista da esquerda e o filtro **Missing** (faltando).
-2. Menu **Download → Download missing…**, escolha a pasta de destino e confirme.
-3. As músicas baixam como mp3 com capa e tags. Quem falhar fica anotado: use **Download → Retry failed downloads…** depois.
+2. Menu **Download → Download missing…**: abre uma lista com as músicas que faltam. **Escolha quais baixar** (clique, Ctrl/Shift para várias, ou *Select all* / *Select none*) e clique em *Download*. As que você já tinha destacado na tabela vêm marcadas.
+3. Escolha a pasta de destino e confirme.
+4. As músicas baixam como mp3 com capa e tags. Quem falhar fica anotado: use **Download → Retry failed downloads…** depois.
 
 Baixe apenas o que você tem direito de baixar.
 
@@ -161,7 +164,7 @@ Em **View → Show what I'm playing on Discord**. Na primeira vez ele pede um *A
 | A importação do Spotify falha | O Spotify às vezes muda a página. Confira se a playlist é pública e tente de novo mais tarde; atualize o programa (seção 7). |
 | Uma playlist grande vem incompleta | Instale o extra: `pip install -e ".[spotify-large]"` (ele usa o Microsoft Edge, que já vem no Windows). |
 | Não abre ao clicar duas vezes no `.bat` | Rode `python -m musiclib.gui` no PowerShell dentro da pasta e leia a mensagem de erro. |
-| Quero um perfil inteiro do Spotify | `python -m musiclib import-spotify-profile https://open.spotify.com/user/<id>` (o Spotify mostra só cerca de 10 playlists por perfil sem login). |
+| Quero um perfil inteiro do Spotify | **File → Import Spotify profile URL…** (ou `python -m musiclib import-spotify-profile <link>`). O Spotify mostra só cerca de 10 playlists por perfil sem login. |
 
 ---
 

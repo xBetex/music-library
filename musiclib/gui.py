@@ -276,6 +276,7 @@ class App(tk.Tk):
         m = menu("File")
         m.add_command(label="Import Spotify URL...", command=lambda: self.import_url("spotify"))
         m.add_command(label="Import YouTube URL...", command=lambda: self.import_url("youtube"))
+        m.add_command(label="Import Spotify profile URL...", command=self.import_profile)
         m.add_command(label="Import old JSON...", command=self.import_json)
         m.add_separator()
         m.add_command(label="Scan folder...", command=self.scan)
@@ -1845,6 +1846,31 @@ class App(tk.Tk):
             fn = importers.import_spotify if kind == "spotify" else importers.import_youtube
             self.run_bg(f"Importing {kind}", lambda lib, log: fn(lib, url.strip()))
 
+    def import_profile(self):
+        text = simpledialog.askstring(
+            "Import Spotify profile",
+            "Paste one or more Spotify profile links (open.spotify.com/user/...), separated by spaces.\n"
+            "Every public playlist the profile page lists is imported (usually about 10 per profile):")
+        urls = [u for u in (text or "").replace(",", " ").split() if u]
+        if not urls:
+            return
+        bad = [u for u in urls if "open.spotify.com/user/" not in u]
+        if bad:
+            return messagebox.showerror("Import Spotify profile", f"Not a Spotify profile link:\n{bad[0]}")
+
+        def work(lib, job):
+            lines, cancelled = [], job.cancel.is_set
+            for u in urls:
+                if cancelled():
+                    break
+                r = importers.import_spotify_profile(lib, u, on_count=job.count, cancel=job.cancel, log=job)
+                note = f", {r['total'] - r['listed']} not shown by Spotify" if r["total"] > r["listed"] else ""
+                lines.append(f"{r['owner'] or u}: {len(r['imported'])} playlists, {r['tracks']} tracks"
+                             f"{', %d failed' % len(r['failed']) if r['failed'] else ''}{note}")
+            return "\n".join(lines)
+
+        self.run_bg("Importing profile", work, cancellable=True)
+
     def import_json(self):
         paths = filedialog.askopenfilenames(title="Old playlist JSON files", filetypes=[("JSON", "*.json")])
         if paths:
@@ -1955,14 +1981,73 @@ class App(tk.Tk):
                 return []
         return self.lib.tracks(playlist=self._playlist_arg(), local=False)
 
+    def choose_tracks(self, rows, preselect=(), title="Choose songs to download"):
+        """Modal list of `rows` where the user ticks the songs to keep; returns the chosen rows in list order,
+        or None when the dialog is cancelled. `preselect` is a set of track ids that start selected (all when empty)."""
+        win = self._toplevel(title, "680x520")
+        win.grab_set()
+        ttk.Label(win, text="Click songs to select them (Ctrl/Shift for several). Only the selected ones are downloaded.",
+                  style="Dim.TLabel", wraplength=580).pack(anchor="w", padx=12, pady=(10, 4))
+        body = ttk.Frame(win)
+        body.pack(fill="both", expand=True, padx=12, pady=4)
+        tv = ttk.Treeview(body, columns=("artist", "title"), show="headings", selectmode="extended")
+        tv.heading("artist", text="Artist")
+        tv.heading("title", text="Title")
+        tv.column("artist", width=200)
+        tv.column("title", width=360)
+        sb = ttk.Scrollbar(body, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        for r in rows:
+            tv.insert("", "end", iid=str(r["id"]), values=(r["artist"] or "", r["title"]))
+        keep = [str(i) for i in preselect if tv.exists(str(i))] or list(tv.get_children())
+        tv.selection_set(keep)
+        if keep:
+            tv.see(keep[0])
+        count = tk.StringVar()
+        result = {"rows": None}
+
+        def update(_e=None):
+            count.set(f"{len(tv.selection())} of {len(rows)} selected")
+            go.configure(state="normal" if tv.selection() else "disabled")
+
+        def ok():
+            sel = set(tv.selection())
+            result["rows"] = [r for r in rows if str(r["id"]) in sel]
+            win.destroy()
+
+        bar = ttk.Frame(win)
+        bar.pack(fill="x", padx=12, pady=(4, 10))
+        ttk.Button(bar, text="Select all", style="Side.TButton",
+                   command=lambda: (tv.selection_set(tv.get_children()), update())).pack(side="left")
+        ttk.Button(bar, text="Select none", style="Side.TButton",
+                   command=lambda: (tv.selection_set(()), update())).pack(side="left", padx=6)
+        ttk.Label(bar, textvariable=count, style="Dim.TLabel").pack(side="left", padx=10)
+        ttk.Button(bar, text="Cancel", width=9, command=win.destroy).pack(side="right")
+        go = ttk.Button(bar, text="Download", width=12, style="Accent.TButton", command=ok)
+        go.pack(side="right", padx=6)
+        tv.bind("<<TreeviewSelect>>", update)
+        win.bind("<Escape>", lambda e: win.destroy())
+        update()
+        win.choose = dict(tree=tv, ok=ok)   # lets tests drive the dialog
+        self._last_chooser = win
+        self.wait_window(win)
+        return result["rows"]
+
     def download(self):
         rows = self._missing_rows()
         if not rows:
             return messagebox.showinfo("Download", "Nothing is missing for this selection.")
+        have = {str(r["id"]) for r in rows}
+        pre = [i for i in self.tree.selection() if i in have]   # songs highlighted in the main list start ticked
+        rows = self.choose_tracks(rows, pre)
+        if not rows:
+            return
         dest = self._ask_dest()
         if not dest:
             return
-        if not messagebox.askyesno("Download", f"Download {len(rows)} missing track(s) as tagged mp3 into\n{dest}?"):
+        if not messagebox.askyesno("Download", f"Download {len(rows)} selected track(s) as tagged mp3 into\n{dest}?"):
             return
         self.run_bg("Downloading", lambda lib, job: "ok %d, failed %d%s" % (
             lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(

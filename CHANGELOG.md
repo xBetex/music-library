@@ -9,6 +9,9 @@
   *Move to top / bottom*. Queue entries can be dragged into a new order. Imported playlists stay read-only.
 - `musiclib import-spotify-profile <open.spotify.com/user/...>` imports every public playlist listed on a profile (a logged-out
   profile page shows only about ten of them; the command says how many were not shown). One failing playlist does not stop the rest.
+- App: **File > Import Spotify profile URL...** imports every playlist a profile page lists (with progress bar and Cancel).
+- App: *Download > Download missing...* now opens a list where you choose which songs to download (songs highlighted in the main
+  list start selected, otherwise all do; *Select all* / *Select none*).
 - Two different Spotify playlists with the same name are no longer merged on import; the second becomes "name (1)".
 - The preview caption is always three lines tall, so the tabs below it no longer jump when you select another song.
 
