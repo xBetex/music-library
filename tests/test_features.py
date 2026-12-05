@@ -4,6 +4,7 @@ import os
 import random
 import sqlite3
 import struct
+import threading
 import time
 import wave
 
@@ -823,3 +824,172 @@ def test_player_falls_back_to_default_when_saved_device_is_gone(monkeypatch):
     p._mixer()
     assert p.device is None and p._ready
     p.close()
+
+
+# --- playlists you make yourself ---------------------------------------------------
+def test_manual_playlists():
+    l = lib()
+    a = l.upsert_track("A", "One")
+    b = l.upsert_track("B", "Two")
+    pid = l.create_playlist("  Road   trip ", [a])
+    assert l.playlist_id("Road trip") == pid and l.is_manual("Road trip") and l.manual_playlists() == ["Road trip"]
+    assert l.add_to_playlist("Road trip", [a, b, b]) == 1            # a was already there, b counted once
+    assert {r["title"] for r in l.tracks(playlist="Road trip")} == {"One", "Two"}
+    assert l.remove_from_playlist("Road trip", [a, 9999]) == 1
+    l.rename_playlist("Road trip", "Trip")
+    assert l.playlist_id("Road trip") is None and l.playlist_id("Trip") == pid
+    for bad in ("", "   ", "Trip", "\u2605 Smart"):                  # empty, taken, clashes with the smart prefix
+        with pytest.raises(ValueError):
+            l.create_playlist(bad)
+    l.delete_playlist("Trip")
+    assert l.playlist_id("Trip") is None and l.stats()["tracks"] == 2   # songs survive
+
+
+def test_imported_playlists_cannot_be_edited():
+    l = lib()
+    l.add_playlist("Mirror", [{"artist": "A", "title": "One"}], source="Spotify", url="https://open.spotify.com/playlist/x")
+    tid = l.upsert_track("B", "Two")
+    for call in (lambda: l.add_to_playlist("Mirror", [tid]), lambda: l.remove_from_playlist("Mirror", [tid]),
+                 lambda: l.rename_playlist("Mirror", "X"), lambda: l.delete_playlist("Mirror"),
+                 lambda: l.add_to_playlist("Nope", [tid])):
+        with pytest.raises(ValueError):
+            call()
+    assert len(l.tracks(playlist="Mirror")) == 1
+
+
+# --- up next queue ------------------------------------------------------------------
+def _queue_player(tmp_path, n=5, secs=5.0):
+    from musiclib.player import Player
+
+    l = lib()
+    for i in range(n):
+        _wav(tmp_path / f"t{i}.wav", secs)
+        l.upsert_track("T", f"t{i}", local_path=str(tmp_path / f"t{i}.wav"), duration=secs)
+    rows = {r["title"]: r for r in l.tracks()}
+    events, queue_events = [], []
+    p = Player(lambda r, s: events.append((r["title"] if r else None, s)), on_queue=lambda: queue_events.append(1))
+    p.volume = 0.0
+    return p, rows, events, queue_events
+
+
+def test_up_next_plays_before_the_context_then_context_resumes(tmp_path):
+    p, rows, events, qe = _queue_player(tmp_path)
+    p.set_queue([rows["t0"], rows["t1"], rows["t2"]], 0)          # context: t0 t1 t2
+    assert p.add_last([rows["t3"], rows["t4"]]) == 2 and p.add_next([rows["t4"]]) == 1
+    assert [r["title"] for r in p.up_next] == ["t4", "t3", "t4"] and qe
+    titles = []
+    for _ in range(5):
+        assert p.next()
+        titles.append(p.current["title"])
+    assert titles == ["t4", "t3", "t4", "t1", "t2"]               # queue first, then the context after t0
+    assert p.up_next == []
+    p.close()
+
+
+def test_up_next_editing_and_jumping(tmp_path):
+    p, rows, events, qe = _queue_player(tmp_path)
+    p.set_queue([rows["t0"]], 0)
+    p.add_last([rows["t1"], rows["t2"], rows["t3"]])
+    assert p.move_up_next(0, 1) == 1 and [r["title"] for r in p.up_next] == ["t2", "t1", "t3"]
+    assert p.move_up_next(0, -1) == 0                              # cannot move past the top
+    p.remove_up_next([0])
+    assert [r["title"] for r in p.up_next] == ["t1", "t3"]
+    assert p.play_up_next(1) and p.current["title"] == "t3" and [r["title"] for r in p.up_next] == ["t1"]
+    assert p.peek_context() is None                                # t0 was the only context track
+    p.seek(1.0)                                                    # seeking keeps the queued track, not the context
+    assert p.current["title"] == "t3"
+    p.previous()
+    assert p.current["title"] == "t3"                              # previous restarts a queued track
+    p.clear_up_next()
+    assert p.up_next == [] and p.add_next([{"local_path": None, "title": "x"}]) == 0   # no file: not queueable
+    p.close()
+
+
+def test_queue_ends_playback_when_nothing_follows(tmp_path):
+    p, rows, events, qe = _queue_player(tmp_path)
+    p.add_last([rows["t0"]])
+    assert p.current is None and p.next() and p.current["title"] == "t0"   # nothing playing: next starts the queue
+    p.stop()
+    assert p.current is None
+    p.close()
+
+
+# --- album art for Discord -----------------------------------------------------------
+def test_art_lookup_spotify_then_itunes_and_rejects_other_versions(monkeypatch):
+    from musiclib import art
+
+    art.clear_cache()
+    calls = []
+
+    def fake(url, timeout):
+        calls.append(url)
+        if "oembed" in url:
+            return {"thumbnail_url": "https://i.scdn.co/image/abc"}
+        return {"results": [
+            {"artistName": "Band", "trackName": "Song (Live)", "artworkUrl100": "https://x/100x100bb.jpg", "collectionName": "Live"},
+            {"artistName": "Band", "trackName": "Song", "artworkUrl100": "https://x/100x100bb.jpg", "collectionName": "Studio"},
+        ]}
+
+    monkeypatch.setattr(art, "_get_json", fake)
+    assert art.lookup("Band", "Song", "https://open.spotify.com/track/abc123") == ("https://i.scdn.co/image/abc", None)
+    assert art.lookup("Band", "Song") == ("https://i.scdn.co/image/abc", None)            # cached
+    art.clear_cache()
+    url, album = art.lookup("Band", "Song")                                               # no Spotify link: iTunes
+    assert url == "https://x/512x512bb.jpg" and album == "Studio"                         # not the Live version
+    art.clear_cache()
+    assert art.lookup("Other Band", "Different Tune") == (None, None)   # the only hit is another song
+    art.clear_cache()
+
+
+def test_art_lookup_errors_are_not_remembered(monkeypatch):
+    from musiclib import art
+
+    art.clear_cache()
+    state = {"fail": True}
+
+    def fake(url, timeout):
+        if state["fail"]:
+            raise OSError("offline")
+        return {"results": [{"artistName": "Band", "trackName": "Song", "artworkUrl100": "https://x/100x100bb.jpg"}]}
+
+    monkeypatch.setattr(art, "_get_json", fake)
+    assert art.lookup("Band", "Song") == (None, None)                 # offline: never raises
+    state["fail"] = False
+    assert art.lookup("Band", "Song")[0] == "https://x/512x512bb.jpg"  # next try works
+    art.clear_cache()
+
+
+def test_presence_adds_cover_on_the_worker_thread_and_leaks_nothing_else(fake_discord):
+    from musiclib.presence import Presence
+
+    seen = []
+
+    def lookup(artist, title, spotify):
+        seen.append((artist, title, spotify, threading.current_thread().name))
+        return "https://img/cover.jpg", "The Album"
+
+    p = Presence("123", min_interval=0.0, factory=fake_discord, art_lookup=lookup)
+    p.start()
+    try:
+        p.update({"title": "Song", "artist": "Band", "spotify_url": "https://open.spotify.com/track/1",
+                  "local_path": "C:/secret/x.mp3"}, "playing", 0, 100)
+        assert wait_for(lambda: len(updates()) == 1)
+    finally:
+        p.stop()
+    sent = updates()[0]
+    assert sent["large_image"] == "https://img/cover.jpg" and sent["large_text"] == "The Album"
+    assert "_art" not in sent and "secret" not in str(sent)
+    assert seen == [("Band", "Song", "https://open.spotify.com/track/1", "discord-presence")]
+
+
+def test_presence_without_cover_or_lookup_is_unchanged(fake_discord):
+    from musiclib.presence import Presence
+
+    p = Presence("123", min_interval=0.0, factory=fake_discord, art_lookup=lambda *a: (None, None), large_image="logo")
+    p.start()
+    try:
+        p.update(row(), "playing", 0, 100)
+        assert wait_for(lambda: len(updates()) == 1)
+    finally:
+        p.stop()
+    assert updates()[0]["large_image"] == "logo"                      # falls back to the configured image

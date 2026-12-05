@@ -93,7 +93,14 @@ def build_parser():
     s.add_argument("--client-id", help="Discord Application ID (else MUSICLIB_DISCORD_CLIENT_ID or the saved one)")
     s.add_argument("--save", action="store_true", help="remember --client-id for the desktop app")
     s.add_argument("--seconds", type=int, default=15, help="how long to show it (default 15)")
+    s.add_argument("--art", metavar="ARTIST - TITLE", help="also test the album art lookup with this song")
     sub.add_parser("playlists", help="list playlists")
+    s = sub.add_parser("playlist-new", help="create a playlist of your own, optionally filled from a smart query")
+    s.add_argument("name")
+    s.add_argument("--from", dest="from_query", metavar="QUERY",
+                   help="fill it with the tracks matching this smart-playlist query (e.g. 'local plays:0')")
+    s = sub.add_parser("playlist-delete", help="delete a playlist you created (its songs stay in the library)")
+    s.add_argument("name")
     s = sub.add_parser("stats", help="library totals")
     s.add_argument("--full", action="store_true", help="also top artists and most played")
     s.add_argument("--html", metavar="FILE", help="write the dashboard (charts) to an HTML file")
@@ -235,6 +242,29 @@ def _run(args, lib):
             "LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id GROUP BY p.id ORDER BY p.name"
         ):
             print(f"{r['name']}  [{r['source'] or '-'}]  {r['n']} tracks")
+    elif c == "playlist-new":
+        ids = []
+        if args.from_query:
+            from . import smart
+
+            try:
+                ids = [r["id"] for r in smart.run(lib, args.from_query)]
+            except ValueError as exc:
+                print("bad query:", exc)
+                return 1
+        try:
+            lib.create_playlist(args.name, ids)
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(f"created '{args.name}' with {len(ids)} track(s)")
+    elif c == "playlist-delete":
+        try:
+            lib.delete_playlist(args.name)
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(f"deleted '{args.name}'")
     elif c == "stats":
         from . import stats
 
@@ -346,9 +376,18 @@ def _presence_check(args, lib):
     if args.save and args.client_id:
         lib.set_setting("presence_client_id", cid)
     p = presence.Presence(cid, large_image=presence.default_image(lib), min_interval=0)
+    row = {"title": "Presence check", "artist": "musiclib"}
+    if args.art:
+        from . import art
+        from .normalize import split_filename
+
+        artist, title = split_filename(args.art)
+        row = {"title": title, "artist": artist}
+        p.art_lookup = art.lookup
+        print("cover:", art.lookup(artist, title)[0] or "none found")
     p.start()
     try:
-        p.update({"title": "Presence check", "artist": "musiclib"}, "playing", 0, args.seconds)
+        p.update(row, "playing", 0, args.seconds)
         deadline = time.time() + 10
         while time.time() < deadline and p.status not in (presence.CONNECTED, presence.BAD_ID, presence.NO_LIBRARY):
             time.sleep(0.1)

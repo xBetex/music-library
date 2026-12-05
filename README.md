@@ -18,6 +18,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried.
 - **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts, and a choice of audio output device.
+- **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, and preview the cover of the selected song.
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
 - **Stats dashboard**: a self-contained HTML page with charts.
@@ -62,12 +63,12 @@ musiclib random --local --open            # weighted towards what you have not h
 musiclib random --forgotten -n 5          # from the playlist you neglected longest
 musiclib random --smart "local plays:0"   # from a smart playlist or an ad-hoc query
 ```
-Run `musiclib <command> --help` for every option. Other commands: `playlists`, `stats`, `prune` (forget deleted files), `relink` (merge loose files that duplicate a library track), `export-m3u`, `links`, `update-playlist`, `tag`.
+Run `musiclib <command> --help` for every option. Other commands: `playlists`, `playlist-new`, `playlist-delete`, `stats`, `prune` (forget deleted files), `relink` (merge loose files that duplicate a library track), `export-m3u`, `links`, `update-playlist`, `tag`.
 
 If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
 
 ## Desktop app
-`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips; *Player > Audio output* picks the speakers or headphones. Imports, scans, downloads and playlist updates run in the background. View > theme switches dark/light.
+`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips; *Player > Audio output* picks the speakers or headphones. The panel on the right previews the selected song's cover (click to enlarge) and has the **Queue** tab. Right-click songs for *Play next*, *Add to queue*, *Add to playlist* and *Remove from playlist*; the **Playlists** menu creates, renames and deletes playlists you made (imported Spotify/YouTube playlists stay read-only). Imports, scans, downloads and playlist updates run in the background. View > theme switches dark/light.
 
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.
@@ -98,7 +99,8 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - **Opt-in and off by default.** Turn it on with *View > Show what I'm playing on Discord*; the choice is remembered.
 - **One-time setup** (a free Discord application, about two minutes): open <https://discord.com/developers/applications>, click *New Application* (its name is what friends see after "Listening to"), copy the **Application ID** from *General Information* (it is not a secret) and paste it when the app asks, or set `MUSICLIB_DISCORD_CLIENT_ID`. Optionally upload an image under *Rich Presence > Art Assets* and set `MUSICLIB_DISCORD_IMAGE` to its key.
 - **Install the extra:** `pip install "musiclib[presence]"` (or `pip install pypresence`). Discord's *desktop* app must be running, and your Discord *Activity Privacy* settings must allow sharing activity.
-- **What is shared:** only the title and artist (and a timer), never file paths or links, and only while playing; paused tracks show "(paused)" without a timer. The activity is cleared when playback stops, when you switch it off and when the app closes.
+- **Album art:** Discord can only show an image from the internet, so the cover is looked up by artist and title (Spotify's public oEmbed for songs with a Spotify link, Apple's iTunes Search otherwise) and its link is passed to Discord. Nothing is uploaded. Turn it off with *View > Show album art on Discord*; try it with `musiclib presence-check --art "Artist - Title"`.
+- **What is shared:** the title and artist (and a timer, and the cover link above), never file paths or your own links, and only while playing; paused tracks show "(paused)" without a timer. The activity is cleared when playback stops, when you switch it off and when the app closes.
 - **Behaves politely:** it runs on its own thread, so a closed Discord never freezes the player; updates are coalesced to Discord's rate limit (about one per 15 s); and it keeps retrying quietly while Discord is not running. The status bar tells you when the connection state changes.
 - **Check your setup without playing anything:** `musiclib presence-check --client-id <id> --save` shows a test activity for 15 seconds.
 
@@ -120,6 +122,8 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - The Spotify importer reads the public web page, not the official API, so it can break when Spotify changes the page. No Spotify or YouTube login is needed, and creating playlists on those services is not supported.
 - Upgrading from an older `library.db`: new columns are added automatically on first start. Keep a copy of the file if it matters to you.
 - The built-in player cannot play m4a/wma/aac; those open in your system player.
+- Playlists you create have no custom order yet: the list is sorted by the column you click.
+- The queue is not saved when you close the app.
 
 ## Legal
 musiclib is a tool for organising a library you are entitled to use. Only download content you have the right to download, and respect the terms of service of YouTube, Spotify and any other service you point it at. The authors are not responsible for how it is used.

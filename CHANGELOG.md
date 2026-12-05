@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- Cover preview: the side panel shows the embedded cover of the selected song (click it to enlarge); with nothing
+  selected it shows the playing one.
+- Queue: *Play next* / *Add to queue* (right-click a song, or the Player menu) line up songs from any playlist; they play
+  before the current list, which then carries on. The Queue tab reorders, removes and can save the queue as a playlist.
+- Your own playlists: create one (empty or from the selected songs), add/remove songs from the right-click menu or the new
+  Playlists menu, rename, delete, or save the shown list / the queue as a playlist. CLI: `playlist-new [--from QUERY]`,
+  `playlist-delete`. Playlists imported from Spotify/YouTube stay read-only because they mirror the online version.
+- Discord: the card can show the album cover. Discord needs a public image link, so the cover is looked up by artist and
+  title (Spotify's public oEmbed for tracks with a Spotify link, Apple's iTunes Search otherwise). View > *Show album art
+  on Discord* turns it off. `presence-check --art "Artist - Title"` tests it.
 - Choose the audio output: *Player > Audio output* lists the sound devices (refreshed each time the menu opens),
   switches without interrupting the track, remembers the choice, and falls back to the system default when a saved
   device is gone. On Windows a device WASAPI refuses by name is retried through DirectSound.

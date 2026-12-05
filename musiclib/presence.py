@@ -9,6 +9,8 @@ Design:
 * Only the title and artist are sent, never file paths or URLs. The activity is cleared when playback
   stops, when the feature is switched off and when the app closes.
 * Needs the optional `pypresence` package; everything degrades to a status message without it.
+* Album art (optional, `art_lookup`): Discord can only show an image it can download, so a public cover URL
+  is looked up by artist/title (see art.py) on the worker thread, never on the UI thread.
 """
 import inspect
 import os
@@ -111,8 +113,9 @@ def default_factory(client_id):
 
 class Presence:
     def __init__(self, client_id=None, large_image=None, min_interval=15.0, retry_interval=30.0,
-                 factory=None, clock=time.monotonic):
+                 factory=None, clock=time.monotonic, art_lookup=None):
         self.client_id = client_id
+        self.art_lookup = art_lookup  # (artist, title, spotify_url) -> (image URL, album) or (None, None)
         self.large_image = large_image
         self.min_interval = min_interval
         self.retry_interval = retry_interval
@@ -164,7 +167,14 @@ class Presence:
 
     def update(self, row, state, position=0.0, duration=None):
         """Describe what is playing now. Safe to call on every player event."""
-        self._queue(build_activity(row, state, position, duration, time.time(), self.large_image))
+        activity = build_activity(row, state, position, duration, time.time(), self.large_image)
+        if activity is not None and self.art_lookup is not None:
+            try:
+                spotify = row["spotify_url"]
+            except (KeyError, IndexError):
+                spotify = None
+            activity["_art"] = (row["artist"], row["title"], spotify)  # resolved later, off the UI thread
+        self._queue(activity)
 
     def clear(self):
         self._queue(None)
@@ -220,11 +230,25 @@ class Presence:
             if payload is None:
                 self._client.clear()
             else:
-                self._client.update(**payload)
+                self._client.update(**self._with_art(payload))
                 self._last_sent = self._clock()
             self.status = CONNECTED
         except Exception as exc:
             self._on_error(exc, payload)
+
+    def _with_art(self, payload):
+        """The kwargs to send: the activity plus a cover URL when one can be found."""
+        send = {k: v for k, v in payload.items() if k != "_art"}
+        art, lookup = payload.get("_art"), self.art_lookup
+        if art and lookup is not None:
+            try:
+                url, album = lookup(*art)
+            except Exception:
+                url, album = None, None
+            if url:
+                send["large_image"] = url
+                send["large_text"] = fit(album or art[1] or "musiclib")
+        return send
 
     def _on_error(self, exc, payload):
         name = type(exc).__name__

@@ -147,6 +147,76 @@ class Library:
                 n += 1
         return n
 
+    # --- playlists you make yourself ---------------------------------------
+    # They have source='manual'. Imported playlists mirror Spotify/YouTube (update-playlist diffs them
+    # against the live version), so editing, renaming and deleting are limited to manual ones.
+    MANUAL = "manual"
+
+    def create_playlist(self, name, track_ids=()) -> int:
+        name = " ".join((name or "").split())
+        if not name:
+            raise ValueError("a playlist needs a name")
+        if name.startswith("★"):
+            raise ValueError("names cannot start with the star used for smart playlists")
+        if self.playlist_id(name) is not None:
+            raise ValueError(f"a playlist called '{name}' already exists")
+        with self.tx():
+            pid = self.conn.execute("INSERT INTO playlists(name,source) VALUES(?,?)", (name, self.MANUAL)).lastrowid
+            for tid in track_ids:
+                self.link(pid, tid)
+        return pid
+
+    def is_manual(self, name) -> bool:
+        row = self.conn.execute("SELECT source FROM playlists WHERE name=?", (name,)).fetchone()
+        return bool(row) and row["source"] == self.MANUAL
+
+    def _manual_id(self, name):
+        pid = self.playlist_id(name)
+        if pid is None:
+            raise ValueError(f"no playlist called '{name}'")
+        if not self.is_manual(name):
+            raise ValueError(f"'{name}' is imported from Spotify/YouTube; only playlists you created here can be edited")
+        return pid
+
+    def manual_playlists(self):
+        return [r["name"] for r in self.conn.execute(
+            "SELECT name FROM playlists WHERE source=? ORDER BY name COLLATE NOCASE", (self.MANUAL,))]
+
+    def add_to_playlist(self, name, track_ids) -> int:
+        """Returns how many tracks were newly added (ones already in it are skipped)."""
+        pid = self._manual_id(name)
+        with self.tx():
+            before = self.conn.total_changes
+            for tid in dict.fromkeys(track_ids):
+                self.link(pid, tid)
+            return self.conn.total_changes - before
+
+    def remove_from_playlist(self, name, track_ids) -> int:
+        pid = self._manual_id(name)
+        with self.tx():
+            n = 0
+            for tid in dict.fromkeys(track_ids):
+                n += self.conn.execute("DELETE FROM playlist_tracks WHERE playlist_id=? AND track_id=?",
+                                       (pid, tid)).rowcount
+        return n
+
+    def rename_playlist(self, old, new):
+        pid = self._manual_id(old)
+        new = " ".join((new or "").split())
+        if not new or new.startswith("★"):
+            raise ValueError("choose a different name")
+        other = self.playlist_id(new)
+        if other is not None and other != pid:
+            raise ValueError(f"a playlist called '{new}' already exists")
+        with self.tx():
+            self.conn.execute("UPDATE playlists SET name=? WHERE id=?", (new, pid))
+
+    def delete_playlist(self, name):
+        """Deletes the playlist only; its tracks stay in the library."""
+        pid = self._manual_id(name)
+        with self.tx():
+            self.conn.execute("DELETE FROM playlists WHERE id=?", (pid,))
+
     # --- queries ----------------------------------------------------------
     def stats(self):
         q = lambda s: self.conn.execute(s).fetchone()[0]

@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import export, files, importers, pick, presence, share, smart, stats, sync, tags, theme
+from . import art, export, files, importers, pick, presence, share, smart, stats, sync, tags, theme
 from . import player as audio
 from .db import Library
 
@@ -20,6 +20,7 @@ MAX_ROWS = 3000
 SMART = "★ "          # prefix that marks a smart playlist in the playlist dropdown
 FAILED_LOG = "failed_downloads.json"
 COVER = 56
+PREVIEW = 176      # side-panel cover preview, pixels
 
 PRESETS = [
     ("Added in the last 2 weeks", "added:<14d"),
@@ -59,7 +60,7 @@ class App(tk.Tk):
         self._sort = ("artist", False)
         self._cover_img = None
         self.player = audio.Player(on_change=self._player_changed, on_play_counted=self._play_counted,
-                                   on_unplayable=self._unplayable)
+                                   on_unplayable=self._unplayable, on_queue=self._refresh_queue)
         try:
             self.player.volume = float(self.lib.get_setting("volume", "0.8"))
         except ValueError:
@@ -72,6 +73,7 @@ class App(tk.Tk):
         self._bind_keys()
         self.refresh_playlists()
         self.refresh()
+        self._update_preview()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.after(100, self._pump)
         self.after(250, self._tick)
@@ -113,6 +115,15 @@ class App(tk.Tk):
         side.pack(side="right", fill="y")
         center = ttk.Frame(body)
         center.pack(side="left", fill="both", expand=True)
+        self._build_preview(side)
+        self.nb = notebook = ttk.Notebook(side)
+        notebook.pack(side="top", fill="both", expand=True, pady=(8, 0))
+        queue_tab = ttk.Frame(notebook, padding=(8, 6))
+        actions_page = ttk.Frame(notebook)
+        notebook.add(queue_tab, text="Queue")
+        notebook.add(actions_page, text="Actions")
+        actions = self._scrolled(actions_page)
+        self._build_queue_tab(queue_tab)
 
         cols = ("artist", "title", "plays", "local", "sources", "playlist", "owner")
         self.tree = ttk.Treeview(center, columns=cols, show="headings", selectmode="extended")
@@ -128,14 +139,15 @@ class App(tk.Tk):
         self.tree.bind("<Double-1>", lambda e: self.play_selected())
         self.tree.bind("<Return>", lambda e: self.play_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
+        self.tree.bind("<Button-3>", self._tree_menu)
         self._tree_tags()
 
         def section(text):
-            ttk.Label(side, text=text.upper(), style="Section.TLabel").pack(anchor="w", pady=(8, 2))
+            ttk.Label(actions, text=text.upper(), style="Section.TLabel").pack(anchor="w", pady=(8, 2))
 
         def button(*items, accent=False):
             """One full-width button, or several side by side."""
-            row = ttk.Frame(side)
+            row = ttk.Frame(actions)
             row.pack(fill="x", pady=1)
             for i, (text, cmd) in enumerate(items):
                 ttk.Button(row, text=text, command=cmd, style="Accent.TButton" if accent else "Side.TButton"
@@ -149,6 +161,7 @@ class App(tk.Tk):
         button(("Open in Spotify", self.open_song_online), ("Copy link(s)", self.copy_links))
         button(("Post playlist to Discord...", self.discord))
         section("Playlists")
+        button(("New playlist...", self.new_playlist), ("Add to playlist ▾", self._popup_add_menu))
         button(("Update playlist...", self.update_playlist), ("Smart playlists...", self.smart_manager))
         section("Files")
         button(("Download missing", self.download), ("Retry failed", self.retry_failed))
@@ -226,6 +239,19 @@ class App(tk.Tk):
         m.add_command(label="Export .m3u...", command=self.export_m3u)
         m.add_separator()
         m.add_command(label="Quit", command=self._close)
+        m = menu("Playlists")
+        m.add_command(label="New playlist...", command=self.new_playlist)
+        self.add_menu = tk.Menu(m, tearoff=0, postcommand=self._fill_add_menu)
+        theme.style_menu(self.add_menu, self.p)
+        self._menus.append(self.add_menu)
+        m.add_cascade(label="Add selected songs to", menu=self.add_menu)
+        m.add_command(label="Remove selected songs from this playlist", command=self.remove_from_playlist)
+        m.add_separator()
+        m.add_command(label="Rename this playlist...", command=self.rename_playlist)
+        m.add_command(label="Delete this playlist...", command=self.delete_playlist)
+        m.add_separator()
+        m.add_command(label="Save the shown list as a playlist...", command=self.save_shown_as_playlist)
+        m.add_command(label="Save the queue as a playlist...", command=self.save_queue_as_playlist)
         m = menu("Library")
         m.add_command(label="Relink loose files to library tracks...", command=self.relink)
         m.add_command(label="Find duplicates (by name)", command=self.dedupe)
@@ -250,6 +276,10 @@ class App(tk.Tk):
         m.add_command(label="Next   (Ctrl+Right)", command=self.player.next)
         m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
         m.add_separator()
+        m.add_command(label="Play selected next", command=lambda: self.queue_selected("next"))
+        m.add_command(label="Add selected to queue", command=lambda: self.queue_selected("last"))
+        m.add_command(label="Clear queue", command=self.player.clear_up_next)
+        m.add_separator()
         self.device_menu = tk.Menu(m, tearoff=0, postcommand=self._fill_device_menu)
         theme.style_menu(self.device_menu, self.p)
         self._menus.append(self.device_menu)
@@ -259,6 +289,8 @@ class App(tk.Tk):
         m.add_separator()
         m.add_checkbutton(label="Show what I'm playing on Discord", variable=self.presence_on,
                           command=self._toggle_presence)
+        m.add_checkbutton(label="Show album art on Discord (looks the cover up online)", variable=self.presence_art,
+                          command=self._toggle_presence_art)
         m.add_command(label="Discord Application ID...", command=self._ask_client_id)
         m.add_command(label="Stats dashboard (opens in browser)", command=self.show_stats)
         m = menu("Help")
@@ -328,7 +360,334 @@ class App(tk.Tk):
             theme.style_menu(m, self.p)
         self._placeholder.put(self.p["surface2"], to=(0, 0, COVER, COVER))
         self.cover.configure(bg=self.p["surface"])
+        self._preview_blank.put(self.p["surface2"], to=(0, 0, PREVIEW, PREVIEW))
+        self.preview.master.configure(bg=self.p["surface"], highlightbackground=self.p["border"])
+        self.preview.configure(bg=self.p["surface"])
+        theme.style_listbox(self.queue_list, self.p)
+        self._actions_canvas.configure(bg=self.p["bg"])
         self.status.set(f"{self.theme_name.capitalize()} theme")
+
+    def _scrolled(self, parent):
+        """A frame inside `parent` that scrolls vertically when it is taller than the window allows."""
+        canvas = tk.Canvas(parent, highlightthickness=0, borderwidth=0, bg=self.p["bg"], width=250)
+        bar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas, padding=(8, 0, 8, 6))
+        window = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+
+        def wheel(event):
+            if inner.winfo_reqheight() > canvas.winfo_height():
+                canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        self._actions_canvas = canvas
+        return inner
+
+    # ---- cover preview (selected song) -------------------------------------------
+    def _build_preview(self, side):
+        p = self.p
+        self._cover_cache = {}
+        box = tk.Frame(side, bg=p["surface"], highlightthickness=1, highlightbackground=p["border"])
+        box.pack(side="top", fill="x")
+        self._preview_blank = tk.PhotoImage(width=PREVIEW, height=PREVIEW)
+        self._preview_blank.put(p["surface2"], to=(0, 0, PREVIEW, PREVIEW))
+        self._preview_img = self._preview_blank
+        self._preview_row = None
+        self.preview = tk.Label(box, image=self._preview_blank, bg=p["surface"], borderwidth=0, cursor="hand2")
+        self.preview.pack(padx=8, pady=(8, 4))
+        self.preview.bind("<Button-1>", lambda e: self._open_big_cover())
+        self.preview_text = tk.StringVar()
+        self._preview_caption = ttk.Label(box, textvariable=self.preview_text, style="CardDim.TLabel",
+                                          anchor="center", justify="center", wraplength=PREVIEW)
+        self._preview_caption.pack(fill="x", padx=8, pady=(0, 8))
+
+    def _cover_bytes(self, path):
+        if path not in self._cover_cache:
+            if len(self._cover_cache) > 64:
+                self._cover_cache.clear()
+            self._cover_cache[path] = tags.read_cover(path)
+        return self._cover_cache[path]
+
+    def _cover_image(self, path, size):
+        """(PhotoImage or None, why not). The picture is the cover embedded in the local file."""
+        if not path:
+            return None, "No local file yet, so no cover to show"
+        data = self._cover_bytes(path)
+        if not data:
+            return None, "No cover art in this file"
+        try:
+            from PIL import Image, ImageOps, ImageTk
+        except ImportError:
+            return None, "Install Pillow (pip install pillow) to see covers"
+        try:
+            return ImageTk.PhotoImage(ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGB"), (size, size))), ""
+        except Exception:
+            return None, "The cover in this file could not be read"
+
+    def _update_preview(self):
+        """Shows the selected song's cover; with no single selection, the one that is playing."""
+        sel = self._selected_rows() if len(self.tree.selection()) == 1 else []
+        row = sel[0] if sel else self.player.current
+        self._preview_row = row
+        if row is None:
+            img, text = None, "Select a song to preview its cover"
+        else:
+            img, why = self._cover_image(row["local_path"], PREVIEW)
+            text = f"{row['title']}\n{row['artist'] or 'Unknown artist'}" + ("" if img else f"\n{why}")
+        self._preview_img = img or self._preview_blank
+        self.preview.configure(image=self._preview_img)
+        self.preview_text.set(text)
+
+    def _open_big_cover(self):
+        row = self._preview_row
+        if row is None:
+            return
+        img, why = self._cover_image(row["local_path"], 520)
+        if img is None:
+            return messagebox.showinfo("Cover", why)
+        win = self._toplevel(_fmt(row), "540x540")
+        lab = tk.Label(win, image=img, bg=self.p["bg"], borderwidth=0)
+        lab.image = img
+        lab.pack(expand=True)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.focus_set()
+
+    # ---- queue ("up next", can mix songs from any playlist) ---------------------------
+    def _build_queue_tab(self, parent):
+        # bottom-up so the buttons keep their space and only the list shrinks in a short window
+        ttk.Button(parent, text="Save queue as playlist...", style="Side.TButton",
+                   command=self.save_queue_as_playlist).pack(side="bottom", fill="x", pady=(4, 0))
+        row = ttk.Frame(parent)
+        row.pack(side="bottom", fill="x", pady=(4, 0))
+        for text, cmd, w in (("▲", lambda: self._queue_move(-1), 3), ("▼", lambda: self._queue_move(1), 3),
+                             ("Remove", self._queue_remove, 7), ("Clear", lambda: self.player.clear_up_next(), 6)):
+            ttk.Button(row, text=text, style="Side.TButton", width=w, command=cmd).pack(side="left", fill="x",
+                                                                                         expand=True, padx=1)
+        self.queue_then = tk.StringVar()
+        ttk.Label(parent, textvariable=self.queue_then, style="Dim.TLabel", wraplength=PREVIEW).pack(side="bottom", fill="x")
+        self.queue_title = tk.StringVar()
+        ttk.Label(parent, textvariable=self.queue_title, style="Section.TLabel").pack(side="top", anchor="w")
+        wrap = ttk.Frame(parent)
+        wrap.pack(side="top", fill="both", expand=True, pady=(4, 4))
+        self.queue_list = self._listbox(wrap, width=30, height=4, selectmode="extended", activestyle="none",
+                                        exportselection=False)
+        sb = ttk.Scrollbar(wrap, command=self.queue_list.yview)
+        self.queue_list.configure(yscrollcommand=sb.set)
+        self.queue_list.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.queue_list.bind("<Double-1>", lambda e: self._queue_play())
+        self.queue_list.bind("<Delete>", lambda e: self._queue_remove())
+        self._refresh_queue()
+
+    def _refresh_queue(self):
+        if not hasattr(self, "queue_list"):
+            return
+        n = len(self.player.up_next)
+        self.queue_title.set(f"UP NEXT · {n} SONG{'S' if n != 1 else ''}" if n else "UP NEXT · EMPTY")
+        keep = set(self.queue_list.curselection())
+        self.queue_list.delete(0, "end")
+        for i, r in enumerate(self.player.up_next, 1):
+            self.queue_list.insert("end", f"{i}. {_fmt(r)}")
+        for i in keep:
+            if i < n:
+                self.queue_list.selection_set(i)
+        nxt = self.player.peek_context()
+        if nxt is not None and self.player.current is not None:
+            self.queue_then.set(f"Then: {_fmt(nxt)}")
+        else:
+            self.queue_then.set("" if n else "Right-click a song: Play next / Add to queue")
+
+    def _queue_sel(self):
+        return list(self.queue_list.curselection())
+
+    def _queue_play(self):
+        sel = self._queue_sel()
+        if sel:
+            self.player.play_up_next(sel[0])
+
+    def _queue_remove(self):
+        self.player.remove_up_next(self._queue_sel())
+
+    def _queue_move(self, delta):
+        sel = self._queue_sel()
+        if len(sel) == 1:
+            j = self.player.move_up_next(sel[0], delta)
+            self.queue_list.selection_clear(0, "end")
+            self.queue_list.selection_set(j)
+
+    def _queue_add(self, rows, where):
+        if not audio.available():
+            return messagebox.showinfo("Player", "pygame is not installed (pip install pygame).")
+        rows = list(rows)
+        playable = [r for r in rows if r["local_path"] and audio.is_playable(r["local_path"])]
+        if not playable:
+            return messagebox.showinfo("Queue", "None of the selected songs can be played here: they have no local "
+                                       "file (or an m4a/wma/aac file, which the built-in player cannot play).")
+        add = self.player.add_next if where == "next" else self.player.add_last
+        add(playable)
+        skipped = len(rows) - len(playable)
+        self.status.set(f"Queued {len(playable)} song(s)" + (f" ({skipped} without a playable file skipped)" if skipped else ""))
+        if self.player.current is None:
+            self.player.next()  # nothing was playing: start with the queue
+
+    def queue_selected(self, where="last"):
+        rows = self._selected_rows()
+        if rows:
+            self._queue_add(rows, where)
+
+    def save_queue_as_playlist(self):
+        rows = list(self.player.up_next)
+        if not rows:
+            return messagebox.showinfo("Queue", "The queue is empty.")
+        self._create_playlist(rows)
+
+    # ---- playlists you make yourself ----------------------------------------------------
+    def _new_menu(self, parent=None):
+        m = tk.Menu(parent or self, tearoff=0)
+        theme.style_menu(m, self.p)
+        return m
+
+    def _add_menu(self, parent, rows):
+        m = self._new_menu(parent)
+        names = self.lib.manual_playlists()
+        for n in names:
+            m.add_command(label=n, command=lambda n=n: self.add_to_playlist(n, rows))
+        if names:
+            m.add_separator()
+        m.add_command(label="New playlist...", command=lambda: self.new_playlist(rows))
+        return m
+
+    def _fill_add_menu(self):
+        dm = self.add_menu
+        dm.delete(0, "end")
+        rows = self._selected_rows()
+        if not rows:
+            return dm.add_command(label="(select songs first)", state="disabled")
+        for n in self.lib.manual_playlists():
+            dm.add_command(label=n, command=lambda n=n: self.add_to_playlist(n, rows))
+        dm.add_separator()
+        dm.add_command(label="New playlist...", command=lambda: self.new_playlist(rows))
+
+    def _popup_add_menu(self):
+        rows = self._selected_rows()
+        if not rows:
+            return messagebox.showinfo("Add to playlist", "Select one or more songs first.")
+        m = self._add_menu(self, rows)
+        try:
+            m.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        finally:
+            m.grab_release()
+
+    def _tree_menu(self, event):
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return
+        if iid not in self.tree.selection():
+            self.tree.selection_set(iid)
+        rows = self._selected_rows()
+        m = self._new_menu()
+        m.add_command(label="Play", command=self.play_selected)
+        m.add_command(label="Play next", command=lambda: self._queue_add(rows, "next"))
+        m.add_command(label="Add to queue", command=lambda: self._queue_add(rows, "last"))
+        m.add_separator()
+        m.add_cascade(label="Add to playlist", menu=self._add_menu(m, rows))
+        pl = self._playlist_arg()
+        if pl and self.lib.is_manual(pl):
+            m.add_command(label=f"Remove from '{pl}'", command=lambda: self.remove_from_playlist(rows))
+        m.add_separator()
+        m.add_command(label="Open in Spotify / YouTube", command=self.open_song_online)
+        m.add_command(label="Copy link(s)", command=self.copy_links)
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def _ask_name(self, title, initial=""):
+        name = simpledialog.askstring(title, "Name:", initialvalue=initial, parent=self)
+        return None if name is None else " ".join(name.split())
+
+    def _create_playlist(self, rows=None, show=False):
+        name = self._ask_name("New playlist")
+        if name is None:
+            return
+        try:
+            self.lib.create_playlist(name, [r["id"] for r in rows or []])
+        except ValueError as exc:
+            return messagebox.showerror("New playlist", str(exc))
+        self.refresh_playlists()
+        if show:
+            self.owner.set("(all)")
+            self._update_playlist_values()
+            self.playlist.set(name)
+        self.refresh()
+        self.status.set(f"Created '{name}'" + (f" with {len(rows)} song(s)" if rows else ""))
+
+    def new_playlist(self, rows=None):
+        """Empty playlist (shown right away) or one that starts with the given songs."""
+        self._create_playlist(rows, show=not rows)
+
+    def add_to_playlist(self, name, rows):
+        try:
+            n = self.lib.add_to_playlist(name, [r["id"] for r in rows])
+        except ValueError as exc:
+            return messagebox.showerror("Add to playlist", str(exc))
+        self.refresh_playlists()
+        self.refresh()
+        dup = len(rows) - n
+        self.status.set(f"Added {n} song(s) to '{name}'" + (f" ({dup} already in it)" if dup else ""))
+
+    def _my_playlist(self, action):
+        pl = self._playlist_arg()
+        if pl and self.lib.is_manual(pl):
+            return pl
+        messagebox.showinfo(action, "Pick one of your own playlists in the Playlist box first.\n\nPlaylists imported "
+                            "from Spotify or YouTube mirror the online version, so they cannot be edited here.")
+        return None
+
+    def remove_from_playlist(self, rows=None):
+        pl = self._my_playlist("Remove from playlist")
+        rows = rows if rows is not None else self._selected_rows()
+        if not pl or not rows:
+            return
+        n = self.lib.remove_from_playlist(pl, [r["id"] for r in rows])
+        self.refresh_playlists()
+        self.refresh()
+        self.status.set(f"Removed {n} song(s) from '{pl}' (they stay in your library)")
+
+    def rename_playlist(self):
+        pl = self._my_playlist("Rename playlist")
+        if not pl:
+            return
+        new = self._ask_name("Rename playlist", pl)
+        if not new or new == pl:
+            return
+        try:
+            self.lib.rename_playlist(pl, new)
+        except ValueError as exc:
+            return messagebox.showerror("Rename playlist", str(exc))
+        self.refresh_playlists()
+        self.playlist.set(new)
+        self.refresh()
+
+    def delete_playlist(self):
+        pl = self._my_playlist("Delete playlist")
+        if not pl:
+            return
+        n = self.pl_info.get(pl, ("", 0))[1]
+        if messagebox.askyesno("Delete playlist", f"Delete the playlist '{pl}'?\n\nIts {n} song(s) stay in your library."):
+            self.lib.delete_playlist(pl)
+            self.refresh_playlists()
+            self.refresh()
+
+    def save_shown_as_playlist(self):
+        if not self._shown:
+            return messagebox.showinfo("Save as playlist", "The list is empty.")
+        self._create_playlist(list(self._shown))
 
     # ---- data -------------------------------------------------------------
     def _smart_name(self):
@@ -411,6 +770,7 @@ class App(tk.Tk):
         return sorted(rows, key=key, reverse=rev)
 
     def refresh(self):
+        selected = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
         rows = self._sorted(self._rows())
         self._shown = rows[:MAX_ROWS]
@@ -427,6 +787,9 @@ class App(tk.Tk):
                              values=(r["artist"], r["title"], r["play_count"] or "", "yes" if r["local_path"] else "",
                                      src, first[0] + more, first[1]))
         self._mark_playing(self.player.current)
+        keep = [i for i in selected if self.tree.exists(i)]
+        if keep:
+            self.tree.selection_set(keep)
         s = self.lib.stats()
         extra = f" (showing first {MAX_ROWS})" if len(rows) > MAX_ROWS else ""
         self.status.set(f"{len(rows)} shown{extra} | {s['tracks']} tracks, {s['playlists']} playlists, "
@@ -443,6 +806,7 @@ class App(tk.Tk):
         return m
 
     def show_detail(self):
+        self._update_preview()
         sel = self.tree.selection()
         if len(sel) != 1:
             self.detail.set("")
@@ -537,6 +901,8 @@ class App(tk.Tk):
             self._set_cover(None)
             self._mark_playing(None)
             self.presence.clear()
+            self._update_preview()
+            self._refresh_queue()
             return
         self.now_title.set(row["title"])
         self.now_artist.set(row["artist"] or "Unknown artist")
@@ -548,18 +914,11 @@ class App(tk.Tk):
             self._set_cover(row["local_path"])
             self._mark_playing(row)
         self.presence.update(row, state, self.player.position(), self.player.duration)
+        self._update_preview()
+        self._refresh_queue()
 
     def _set_cover(self, path):
-        img = None
-        data = tags.read_cover(path) if path else None
-        if data:
-            try:
-                from PIL import Image, ImageOps, ImageTk
-
-                im = ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGB"), (COVER, COVER))
-                img = ImageTk.PhotoImage(im)
-            except Exception:
-                img = None
+        img = self._cover_image(path, COVER)[0] if path else None
         self._cover_img = img or self._placeholder
         self.cover.configure(image=self._cover_img)
 
@@ -674,8 +1033,21 @@ class App(tk.Tk):
         self._presence_shown = None
         on = self.lib.get_setting("presence_enabled") == "1" and bool(self.presence.client_id)
         self.presence_on = tk.BooleanVar(value=on)
+        self.presence_art = tk.BooleanVar(value=self.lib.get_setting("presence_art", "1") == "1")
+        self.presence.art_lookup = art.lookup if self.presence_art.get() else None
         if on:
             self.presence.start()
+
+    def _toggle_presence_art(self):
+        on = self.presence_art.get()
+        self.lib.set_setting("presence_art", "1" if on else "0")
+        self.presence.art_lookup = art.lookup if on else None
+        cur = self.player.current
+        if cur is not None and self.presence_on.get():  # show/hide the picture on the current track right away
+            self.presence.update(cur, "paused" if self.player.paused else "playing",
+                                 self.player.position(), self.player.duration)
+        self.status.set("Discord: the cover of the playing song is looked up by artist and title (Spotify/Apple, "
+                        "public)" if on else "Discord: no album art, nothing is looked up")
 
     def _toggle_presence(self):
         if self.presence_on.get():

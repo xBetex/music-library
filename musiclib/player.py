@@ -38,13 +38,21 @@ def _length(path):
 
 
 class Player:
-    def __init__(self, on_change=None, on_play_counted=None, on_unplayable=None):
+    def __init__(self, on_change=None, on_play_counted=None, on_unplayable=None, on_queue=None):
         """on_change(row|None, state)  - track or play/pause state changed
         on_play_counted(row)           - a listen reached the play-count threshold
-        on_unplayable(row, reason)     - a queued track was skipped"""
+        on_unplayable(row, reason)     - a queued track was skipped
+        on_queue()                     - the "up next" list changed
+
+        Two lists feed playback: `queue` is the context (a playlist, the shown list...) and `up_next`
+        is what the user lined up by hand, possibly from several playlists. Up next always goes first;
+        when it runs dry the context carries on after the last context track that played."""
         self.on_change = on_change or (lambda *a: None)
         self.on_play_counted = on_play_counted or (lambda r: None)
         self.on_unplayable = on_unplayable or (lambda r, why: None)
+        self.on_queue = on_queue or (lambda: None)
+        self.up_next = []
+        self._extra = None       # the up-next track playing now (it is not part of `queue`)
         self.queue = []          # list of sqlite rows / dicts with local_path
         self.index = -1
         self.shuffle = False
@@ -132,7 +140,8 @@ class Player:
             self._resume_at(pos, was_paused, counted)
 
     def _resume_at(self, pos, was_paused, counted):
-        if self._play_index(self.index, start=pos):
+        row = self._extra
+        if (self._play_extra(row, pos) if row is not None else self._play_index(self.index, start=pos)):
             self._counted = counted
             if was_paused:
                 self.pause()
@@ -148,7 +157,76 @@ class Player:
     # -- queue ---------------------------------------------------------------------
     @property
     def current(self):
+        if self._extra is not None:
+            return self._extra
         return self.queue[self.index] if 0 <= self.index < len(self.queue) else None
+
+    # -- up next ---------------------------------------------------------------------
+    def add_next(self, rows):
+        """Play these right after the current track (in the given order). Returns how many were added;
+        tracks without a local file cannot be queued."""
+        rows = [r for r in rows if r["local_path"]]
+        self.up_next[0:0] = rows
+        self.on_queue()
+        return len(rows)
+
+    def add_last(self, rows):
+        """Append to the end of up next. Returns how many were added."""
+        rows = [r for r in rows if r["local_path"]]
+        self.up_next.extend(rows)
+        self.on_queue()
+        return len(rows)
+
+    def remove_up_next(self, indexes):
+        for i in sorted(set(indexes), reverse=True):
+            if 0 <= i < len(self.up_next):
+                del self.up_next[i]
+        self.on_queue()
+
+    def move_up_next(self, i, delta):
+        """Move one entry up (-1) or down (+1). Returns its new index."""
+        j = i + delta
+        if not (0 <= i < len(self.up_next) and 0 <= j < len(self.up_next)):
+            return i
+        self.up_next[i], self.up_next[j] = self.up_next[j], self.up_next[i]
+        self.on_queue()
+        return j
+
+    def peek_context(self):
+        """The track that will play after up next runs out, if any."""
+        if self.index < 0 or not self.queue:
+            return None
+        nxt = self._next_index(self.index, auto=True)
+        return self.queue[nxt] if nxt is not None else None
+
+    def clear_up_next(self):
+        self.up_next.clear()
+        self.on_queue()
+
+    def play_up_next(self, i):
+        """Jump to an entry of up next (it leaves the list)."""
+        if not 0 <= i < len(self.up_next):
+            return False
+        row = self.up_next.pop(i)
+        self.on_queue()
+        return self._play_extra(row)
+
+    def _play_extra(self, row, start=0.0):
+        if self._start(row, start):
+            self._extra = row
+            self.on_change(row, "playing")
+            return True
+        return False
+
+    def _advance_extra(self):
+        """Start the first playable up-next track. False when the list is empty (or none could play)."""
+        started = False
+        changed = bool(self.up_next)
+        while self.up_next and not started:
+            started = self._play_extra(self.up_next.pop(0))
+        if changed:
+            self.on_queue()
+        return started
 
     def set_queue(self, rows, start=0):
         """Replace the queue (only tracks that have a local file) and start at `start`
@@ -193,35 +271,39 @@ class Player:
             return -1
 
     # -- transport -------------------------------------------------------------------
+    def _start(self, row, start=0.0):
+        """Load and play one file. False (after telling on_unplayable) if it cannot be played."""
+        path = row["local_path"]
+        if not is_playable(path):
+            reason = "file not found" if not os.path.exists(path or "") else \
+                f"{Path(path).suffix or 'this'} format is not supported by the built-in player"
+            self.on_unplayable(row, reason)
+            return False
+        try:
+            m = self._mixer()
+            m.music.load(path)
+            m.music.set_volume(self.volume)
+            m.music.play(start=start)
+        except Exception as exc:  # corrupt file / no audio device
+            self.on_unplayable(row, str(exc))
+            return False
+        self.paused = False
+        self._offset = start
+        self._counted = False
+        self.duration = row["duration"] if row["duration"] else _length(path)
+        self._started_at = time.time()
+        return True
+
     def _play_index(self, idx, start=0.0):
         """Play queue[idx]; skips forward over unplayable files. Returns True if something plays."""
         tried = 0
         while 0 <= idx < len(self.queue) and tried <= len(self.queue):
             row = self.queue[idx]
-            path = row["local_path"]
-            if is_playable(path):
-                try:
-                    m = self._mixer()
-                    m.music.load(path)
-                    m.music.set_volume(self.volume)
-                    m.music.play(start=start)
-                except Exception as exc:  # corrupt file / no audio device
-                    self.on_unplayable(row, str(exc))
-                else:
-                    self.index = idx
-                    self.paused = False
-                    self._offset = start
-                    self._counted = False
-                    self.duration = row["duration"] if row["duration"] else _length(path)
-                    if self.duration is None:
-                        self.duration = _length(path)
-                    self._started_at = time.time()
-                    self.on_change(row, "playing")
-                    return True
-            else:
-                reason = "file not found" if not os.path.exists(path or "") else \
-                    f"{Path(path).suffix or 'this'} format is not supported by the built-in player"
-                self.on_unplayable(row, reason)
+            if self._start(row, start):
+                self.index = idx
+                self._extra = None
+                self.on_change(row, "playing")
+                return True
             tried += 1
             nxt = self._next_index(idx, auto=True)
             if nxt is None or nxt == idx:
@@ -243,6 +325,8 @@ class Player:
         return None
 
     def next(self):
+        if self._advance_extra():
+            return True
         nxt = self._next_index(self.index, auto=False)
         if nxt is not None:
             return self._play_index(nxt)
@@ -250,7 +334,7 @@ class Player:
 
     def previous(self):
         """Restart the track if it is past 3 s, otherwise go to the one before."""
-        if self.position() > 3.0:
+        if self.position() > 3.0 or self._extra is not None:
             return self.seek(0)
         pos = self._pos_in_order()
         if pos > 0:
@@ -282,6 +366,7 @@ class Player:
             self._mixer().music.stop()
         had = self.current is not None
         self.paused = False
+        self._extra = None
         self.index = -1
         self.duration = None
         self._offset = 0.0
@@ -297,7 +382,7 @@ class Player:
             seconds = min(seconds, max(self.duration - 0.5, 0.0))
         was_paused = self.paused
         counted = self._counted
-        ok = self._play_index(self.index, start=seconds)
+        ok = self._play_extra(row, seconds) if self._extra is not None else self._play_index(self.index, start=seconds)
         self._counted = counted  # seeking must not let one listen count twice
         if ok and was_paused:
             self.pause()
@@ -327,6 +412,8 @@ class Player:
             self._counted = True
             self.on_play_counted(row)
         if not self._mixer().music.get_busy():
+            if self._advance_extra():
+                return
             nxt = self._next_index(self.index, auto=True)
             if nxt is None:
                 self.stop()
