@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import art, export, files, importers, pick, presence, share, smart, stats, sync, tags, theme
+from . import art, export, files, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme
 from . import player as audio
 from .db import Library
 
@@ -94,6 +94,7 @@ class App(tk.Tk):
         self.device_var = tk.StringVar(value=self.player.device or "")
         self._build()
         self._init_presence()
+        self._init_hotkeys()
         self._build_menu()
         self._bind_keys()
         self.refresh_playlists()
@@ -314,6 +315,9 @@ class App(tk.Tk):
         m.add_command(label="Next   (Ctrl+Right)", command=self.player.next)
         m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
         m.add_separator()
+        m.add_checkbutton(label="Global hotkeys: Ctrl+Alt + Up play/pause, Left/Right previous/next, Down random",
+                          variable=self.hotkeys_on, command=self._toggle_hotkeys)
+        m.add_separator()
         m.add_command(label="Play selected next", command=lambda: self.queue_selected("next"))
         m.add_command(label="Add selected to queue", command=lambda: self.queue_selected("last"))
         m.add_command(label="Clear queue", command=self.player.clear_up_next)
@@ -363,6 +367,41 @@ class App(tk.Tk):
         self.bind_all("<space>", self._space)
         self.bind_all("<Control-Right>", lambda e: self.player.next())
         self.bind_all("<Control-Left>", lambda e: self.player.previous())
+        # the same Ctrl+Alt+arrows as the global hotkeys, for when those are off or unavailable
+        for key, action in (("Up", "play_pause"), ("Right", "next"), ("Left", "previous"), ("Down", "random")):
+            self.bind_all(f"<Control-Alt-{key}>", lambda e, a=action: self._hotkey(a))
+
+    # ---- global hotkeys (Ctrl+Alt + arrows, work while another window has focus) ----------
+    def _init_hotkeys(self):
+        self.hotkeys = hotkeys.GlobalHotkeys(lambda action: self.q.put(("hotkey", action)))
+        self.hotkeys_on = tk.BooleanVar(value=self.lib.get_setting("global_hotkeys", "1") == "1")
+        if self.hotkeys_on.get():
+            self._start_hotkeys()
+
+    def _start_hotkeys(self):
+        if not hotkeys.supported():
+            return self.status.set("Global hotkeys need Windows; Ctrl+Alt+arrows still work while this window has focus")
+        self.hotkeys.start()
+        if self.hotkeys.failed:
+            self.status.set("Hotkeys not available (another program uses them): " + ", ".join(self.hotkeys.failed))
+
+    def _toggle_hotkeys(self):
+        on = self.hotkeys_on.get()
+        self.lib.set_setting("global_hotkeys", "1" if on else "0")
+        if on:
+            self._start_hotkeys()
+            if not self.hotkeys.failed and hotkeys.supported():
+                self.status.set("Global hotkeys on: Ctrl+Alt+Up play/pause, Right next, Left previous, Down random")
+        else:
+            self.hotkeys.stop()
+            self.status.set("Global hotkeys off (the same keys still work while this window has focus)")
+
+    def _hotkey(self, action):
+        handlers = {"play_pause": self.toggle_play, "next": self.player.next, "previous": self.player.previous,
+                    "random": self.random_pick}
+        if action in handlers:
+            handlers[action]()
+            self.status.set(f"Hotkey: {hotkeys.ACTION_LABELS[action]}")
 
     def _space(self, event):
         if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
@@ -944,6 +983,8 @@ class App(tk.Tk):
                     self.status.set(rest[0][:200])
                 elif kind == "count":
                     self._progress_count(*rest)
+                elif kind == "hotkey":
+                    self._hotkey(rest[0])
                 else:
                     cancelled = self._job is not None and self._job.cancel.is_set()
                     self.busy = False
@@ -1189,6 +1230,7 @@ class App(tk.Tk):
 
     def _close(self):
         try:
+            self.hotkeys.stop()
             self.player.close()
             self.presence.stop()
         finally:

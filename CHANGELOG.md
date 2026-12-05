@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Global hotkeys on Windows: `Ctrl+Alt+Up` play/pause, `Ctrl+Alt+Right` next, `Ctrl+Alt+Left` previous, `Ctrl+Alt+Down`
+  random pick, working while another window has focus. Combinations another program owns are reported and skipped;
+  *Player > Global hotkeys* turns them off, and the same keys then work while the window has focus.
 - Progress bar in the status bar for scans, downloads, retries, fingerprinting and tag writing: `done/total`, an estimate of
   the time left, and a Cancel button (downloads already running finish, the rest never start, cancelled tracks are not
   logged as failures). Imports show a moving bar.

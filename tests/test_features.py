@@ -1045,3 +1045,41 @@ def test_scan_reports_counts_and_can_be_cancelled(tmp_path):
     out = files.scan_folder(l2, tmp_path, cancel=cancel, on_count=lambda d, t: cancel.set() if d == 2 else None)
     assert out["cancelled"] is True and 0 < out["orphans"] < 5
     assert l2.stats()["tracks"] == out["orphans"]                       # what was done is kept
+
+
+# --- global hotkeys --------------------------------------------------------------------
+def test_hotkeys_table_matches_the_documented_keys():
+    from musiclib import hotkeys
+
+    assert {a: k for a, k, _ in hotkeys.KEYS} == {"play_pause": "Up", "next": "Right", "previous": "Left", "random": "Down"}
+    assert len({vk for _, _, vk in hotkeys.KEYS}) == 4
+    assert hotkeys.combo("Up") == "Ctrl+Alt+Up"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="RegisterHotKey is a Windows API")
+def test_hotkeys_register_dispatch_and_release():
+    import ctypes
+
+    from musiclib import hotkeys
+
+    got = []
+    h = hotkeys.GlobalHotkeys(got.append)
+    h.start()
+    try:
+        assert len(h.registered) + len(h.failed) == 4          # every key is either active or reported as taken
+        ctypes.windll.user32.PostThreadMessageW(h._thread_id, hotkeys.WM_HOTKEY, 2, 0)   # what Windows posts for id 2
+        if "Ctrl+Alt+Right" in h.registered:
+            assert wait_for(lambda: got == ["next"])
+        ctypes.windll.user32.PostThreadMessageW(h._thread_id, hotkeys.WM_HOTKEY, 99, 0)  # unknown id: ignored
+    finally:
+        h.stop()
+    assert not h.running and h.registered == []
+
+
+def test_hotkeys_do_nothing_where_unsupported(monkeypatch):
+    from musiclib import hotkeys
+
+    monkeypatch.setattr(hotkeys, "supported", lambda: False)
+    h = hotkeys.GlobalHotkeys(lambda a: None)
+    assert h.start() is False and not h.running
+    h.stop()
