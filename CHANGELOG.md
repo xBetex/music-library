@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-12-05
 - Global hotkeys on Windows: `Ctrl+Alt+Up` play/pause, `Ctrl+Alt+Right` next, `Ctrl+Alt+Left` previous, `Ctrl+Alt+Down`
   random pick, working while another window has focus. Combinations another program owns are reported and skipped;
   *Player > Global hotkeys* turns them off, and the same keys then work while the window has focus.
