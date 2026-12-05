@@ -59,8 +59,12 @@ def build_parser():
     s.add_argument("--playlist")
     s = sub.add_parser("download", help="download missing tracks as tagged mp3 (yt-dlp + ffmpeg)")
     s.add_argument("dest")
-    s.add_argument("--playlist")
+    s.add_argument("--playlist", action="append",
+                   help="only this playlist; give it several times to download several, each into its own folder")
+    s.add_argument("--folders", action="store_true", help="put each playlist in its own folder under dest")
     s.add_argument("--limit", type=int)
+    s.add_argument("--yes", action="store_true",
+                   help=f"do not stop for a download of more than {dl.LARGE_DOWNLOAD} songs")
     _add_download_opts(s)
     s = sub.add_parser("retry-failed", help="retry the tracks listed in failed_downloads.json")
     s.add_argument("dest")
@@ -200,8 +204,19 @@ def _run(args, lib):
             print(_fmt(r))
         print(f"{len(rows)} missing")
     elif c == "download":
-        ok, failed = dl.download_missing(lib, args.dest, args.playlist, args.limit, args.workers, args.failed_log,
-                                         **_dl_kwargs(args))
+        pls = args.playlist or []
+        if len(pls) > 1 or (args.folders and pls):
+            plan = dl.plan_playlists(lib, pls)
+            total = sum(len(v) for v in plan.values())
+            print(f"{total} missing song(s) in {len(pls)} playlist(s), one folder each under {args.dest}")
+            if total > dl.LARGE_DOWNLOAD and not args.yes:
+                print(f"That is more than {dl.LARGE_DOWNLOAD} songs; add --yes to go ahead.")
+                return 1
+            ok, failed = dl.download_playlists(lib, args.dest, pls, workers=args.workers, failed_log=args.failed_log,
+                                               **_dl_kwargs(args))
+        else:
+            ok, failed = dl.download_missing(lib, args.dest, pls[0] if pls else None, args.limit, args.workers,
+                                             args.failed_log, **_dl_kwargs(args))
         print(f"downloaded {ok}, failed {len(failed)}" + (f" (see {args.failed_log}; `retry-failed` tries again)" if failed else ""))
         return 1 if failed and not ok else 0
     elif c == "retry-failed":

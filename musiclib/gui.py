@@ -304,6 +304,8 @@ class App(tk.Tk):
         m.add_separator()
         m.add_command(label="Rename this playlist...", command=self.rename_playlist)
         m.add_command(label="Delete this playlist...", command=self.delete_playlist)
+        m.add_command(label="Download the playlists highlighted in the Playlists tab...",
+                      command=lambda: self.download_playlists(self._pl_tab_selected_all()))
         m.add_separator()
         m.add_command(label="Save the shown list as a playlist...", command=self.save_shown_as_playlist)
         m.add_command(label="Save the queue as a playlist...", command=self.save_queue_as_playlist)
@@ -662,7 +664,7 @@ class App(tk.Tk):
         self.pl_filter.trace_add("write", lambda *a: self._refresh_pl_list())
         wrap = ttk.Frame(parent)
         wrap.pack(side="top", fill="both", expand=True, pady=(4, 0))
-        self.pl_list = self._listbox(wrap, width=24, height=4, selectmode="browse", activestyle="none",
+        self.pl_list = self._listbox(wrap, width=24, height=4, selectmode="extended", activestyle="none",
                                      exportselection=False)
         sb = ttk.Scrollbar(wrap, command=self.pl_list.yview)
         self.pl_list.configure(yscrollcommand=sb.set)
@@ -696,6 +698,9 @@ class App(tk.Tk):
         sel = self.pl_list.curselection()
         return self._pl_names[sel[0]] if sel else None
 
+    def _pl_tab_selected_all(self):
+        return [self._pl_names[i] for i in self.pl_list.curselection() if i < len(self._pl_names)]
+
     def _pl_tab_open(self):
         name = self._pl_tab_selected()
         if name:
@@ -706,10 +711,20 @@ class App(tk.Tk):
         box = self.pl_list.bbox(i) if self._pl_names else None
         if not box or not (box[1] <= event.y <= box[1] + box[3]):
             return
-        self.pl_list.selection_clear(0, "end")
-        self.pl_list.selection_set(i)
+        if i not in self.pl_list.curselection():
+            self.pl_list.selection_clear(0, "end")
+            self.pl_list.selection_set(i)
+        picked = self._pl_tab_selected_all()
         name = self._pl_names[i]
         m = self._new_menu()
+        if len(picked) > 1:
+            m.add_command(label=f"Download {len(picked)} playlists (one folder each)...",
+                          command=lambda: self.download_playlists(picked))
+            try:
+                m.tk_popup(event.x_root, event.y_root)
+            finally:
+                m.grab_release()
+            return
         m.add_command(label="Open playlist", command=lambda: self._open_playlist(name))
         m.add_command(label="Download playlist...", command=lambda: self.download_playlist(name))
         if name in self._pl_manual:
@@ -1115,9 +1130,10 @@ class App(tk.Tk):
         self._create_playlist(rows)
 
     def _pl_tab_add_selected(self):
-        name = self._pl_tab_selected()
+        sel = self._pl_tab_selected_all()
+        name = sel[0] if len(sel) == 1 else None
         if not name or name not in self._pl_manual:
-            return messagebox.showinfo("Add selected songs", "Highlight one of your own playlists (white) in the list first.")
+            return messagebox.showinfo("Add selected songs", "Highlight exactly one of your own playlists (white) in the list first.")
         rows = self._selected_rows()
         if not rows:
             return messagebox.showinfo("Add selected songs", "Select songs in the main list first (Ctrl/Shift for several).")
@@ -2060,26 +2076,31 @@ class App(tk.Tk):
                 return []
         return self.lib.tracks(playlist=self._playlist_arg(), local=False)
 
-    def choose_tracks(self, rows, preselect=(), title="Choose songs to download"):
+    def choose_tracks(self, rows, preselect=(), title="Choose songs to download", groups=None, header=None):
         """Modal list of `rows` where the user ticks the songs to keep; returns the chosen rows in list order,
-        or None when the dialog is cancelled. `preselect` is a set of track ids that start selected (all when empty)."""
+        or None when the dialog is cancelled. `preselect` is a set of track ids that start selected (all when empty).
+        `groups` ({track id: playlist name}) adds a Playlist column; `header` replaces the instruction line."""
         win = self._toplevel(title, "680x520")
         win.grab_set()
-        ttk.Label(win, text="Click songs to select them (Ctrl/Shift for several). Only the selected ones are downloaded.",
-                  style="Dim.TLabel", wraplength=580).pack(anchor="w", padx=12, pady=(10, 4))
+        ttk.Label(win, text=(header + " " if header else "") + "Click songs to select them (Ctrl/Shift for several). "
+                  "Only the selected ones are downloaded.", style="Dim.TLabel", wraplength=640).pack(anchor="w", padx=12, pady=(10, 4))
         body = ttk.Frame(win)
         body.pack(fill="both", expand=True, padx=12, pady=4)
-        tv = ttk.Treeview(body, columns=("artist", "title"), show="headings", selectmode="extended")
+        cols = ("artist", "title", "playlist") if groups else ("artist", "title")
+        tv = ttk.Treeview(body, columns=cols, show="headings", selectmode="extended")
         tv.heading("artist", text="Artist")
         tv.heading("title", text="Title")
-        tv.column("artist", width=200)
-        tv.column("title", width=360)
+        tv.column("artist", width=170 if groups else 200)
+        tv.column("title", width=270 if groups else 360)
+        if groups:
+            tv.heading("playlist", text="Folder / playlist")
+            tv.column("playlist", width=190)
         sb = ttk.Scrollbar(body, orient="vertical", command=tv.yview)
         tv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         tv.pack(side="left", fill="both", expand=True)
         for r in rows:
-            tv.insert("", "end", iid=str(r["id"]), values=(r["artist"] or "", r["title"]))
+            tv.insert("", "end", iid=str(r["id"]), values=(r["artist"] or "", r["title"]) + ((groups.get(r["id"], ""),) if groups else ()))
         keep = [str(i) for i in preselect if tv.exists(str(i))] or list(tv.get_children())
         tv.selection_set(keep)
         if keep:
@@ -2129,12 +2150,54 @@ class App(tk.Tk):
         dest = self._ask_dest()
         if not dest:
             return
-        if not messagebox.askyesno("Download", f"Download {len(rows)} selected track(s) as tagged mp3 into\n{dest}?"):
+        if not self._confirm_download(len(rows), dest):
             return
         self.run_bg("Downloading", lambda lib, job: "ok %d, failed %d%s" % (
             lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
             dl.download_missing(lib, dest, progress=job, failed_log=FAILED_LOG, rows=rows,
                                 on_count=job.count, cancel=job.cancel)), cancellable=True)
+
+    def _confirm_download(self, n, dest, folders=0):
+        """Ask before downloading `n` songs; a big batch gets a stronger warning that defaults to No."""
+        where = f"into {folders} folders (one per playlist) under\n{dest}" if folders else f"into\n{dest}"
+        if n <= dl.LARGE_DOWNLOAD:
+            return messagebox.askyesno("Download", f"Download {n} selected track(s) as tagged mp3 {where}?")
+        gb = n * 6 / 1024
+        return messagebox.askyesno(
+            "Large download",
+            f"This will download {n} songs {where}.\n\n"
+            f"That can take hours and roughly {gb:.0f} GB of disk space (about 6 MB per song). You can Cancel from the "
+            f"status bar at any time; what has finished is kept and the rest can be resumed later.\n\nStart it?",
+            icon="warning", default="no")
+
+    def download_playlists(self, names):
+        """Mass download: the missing songs of several playlists, each playlist in its own folder."""
+        names = list(names)
+        if not names:
+            return messagebox.showinfo("Download playlists", "Highlight playlists in the Playlists tab first "
+                                       "(Ctrl/Shift-click for several).")
+        plan = dl.plan_playlists(self.lib, names)
+        rows = [r for n in names for r in plan[n]]
+        if not rows:
+            return messagebox.showinfo("Download playlists", "Nothing is missing in these playlists.")
+        groups = {r["id"]: n for n in names for r in plan[n]}
+        used = len({n for n in names if plan[n]})
+        rows = self.choose_tracks(rows, title="Download playlists", groups=groups,
+                                  header=f"{len(rows)} missing songs in {used} playlist(s); each playlist gets its own "
+                                         "folder (a song that is in two of them is downloaded once, into the first).")
+        if not rows:
+            return
+        dest = self._ask_dest()
+        if not dest:
+            return
+        chosen = {r["id"] for r in rows}
+        folders = len({n for n in names if any(r["id"] in chosen for r in plan[n])})
+        if not self._confirm_download(len(rows), dest, folders):
+            return
+        self.run_bg("Downloading playlists", lambda lib, job: "ok %d, failed %d%s" % (
+            lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
+            dl.download_playlists(lib, dest, names, rows=rows, progress=job, failed_log=FAILED_LOG,
+                                  on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def retry_failed(self):
         entries = dl.load_failed(FAILED_LOG)

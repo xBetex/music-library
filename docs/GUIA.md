@@ -110,6 +110,14 @@ Cada importação roda em segundo plano; a barra de progresso aparece embaixo. A
 
 Baixe apenas o que você tem direito de baixar.
 
+### Baixar várias playlists de uma vez
+
+1. Abra a aba **Playlists** (à direita) e selecione várias playlists com **Ctrl** ou **Shift** + clique. O campo *filter* ajuda a achar playlists.
+2. Clique com o botão direito numa delas → **Download N playlists (one folder each)…**.
+3. A lista mostra tudo o que falta, com a pasta de cada música. Desmarque o que não quiser e clique em **Download**.
+4. Escolha a pasta de destino. **Cada playlist vai para a sua própria pasta**, com um arquivo `.m3u` dentro. Uma música que está em duas playlists é baixada uma vez só, na primeira.
+5. Se forem **mais de 500 músicas**, o programa avisa o total e o espaço aproximado em disco, e a resposta padrão é *Não*. Dá para **cancelar** pela barra de status; o que já foi baixado fica.
+
 ### 4.4 Ouvir
 
 - **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.

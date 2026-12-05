@@ -1219,3 +1219,31 @@ def test_import_spotify_keeps_two_playlists_with_the_same_name_apart(tmp_path, m
     assert [r["title"] for r in lib.tracks(playlist="Mix")] == ["One"]
     assert [r["title"] for r in lib.tracks(playlist="Mix (1)")] == ["Two"]
     lib.close()
+
+
+def test_download_playlists_puts_each_playlist_in_its_own_folder(tmp_path, monkeypatch):
+    l = lib()
+    l.add_playlist("Rock: Best", [{"artist": "A", "title": "Shared"}, {"artist": "A", "title": "OnlyRock"}])
+    l.add_playlist("rock best", [{"artist": "B", "title": "Shared2"}, {"artist": "A", "title": "Shared"}])
+    seen = []
+
+    def fake(row, dest, cookies_from_browser=None, cookies_file=None, strategy=None, embed_art=True, strict_match=True):
+        seen.append((row["title"], dest.name))
+        p = dest / f"{row['title']}.mp3"
+        p.write_bytes(b"x")
+        return str(p)
+
+    monkeypatch.setattr(download, "download_track", fake)
+    plan = download.plan_playlists(l, ["Rock: Best", "rock best"])
+    assert [r["title"] for r in plan["Rock: Best"]] == ["Shared", "OnlyRock"]
+    assert [r["title"] for r in plan["rock best"]] == ["Shared2"]       # Shared is taken once, by the first playlist
+    ok, failed = download.download_playlists(l, tmp_path, ["Rock: Best", "rock best"], progress=lambda m: None)
+    assert ok == 3 and not failed and len(seen) == 3
+    assert sorted(seen) == [("OnlyRock", "Rock Best"), ("Shared", "Rock Best"), ("Shared2", "rock best (2)")]
+    # a clean-up that makes two names equal gets a suffix; each folder has an .m3u of everything the playlist has
+    assert (tmp_path / "Rock Best" / "Rock Best.m3u").read_text(encoding="utf-8").count(".mp3") == 2
+    assert (tmp_path / "rock best (2)" / "rock best (2).m3u").read_text(encoding="utf-8").count(".mp3") == 2
+    # only the chosen songs, and nothing to do the second time
+    only = [r for r in l.tracks(playlist="Rock: Best") if r["title"] == "OnlyRock"]
+    assert download.plan_playlists(l, ["Rock: Best"], rows=only) == {"Rock: Best": []}
+    assert download.download_playlists(l, tmp_path, ["Rock: Best"], progress=lambda m: None)[0] == 0

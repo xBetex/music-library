@@ -23,6 +23,12 @@
 - `Instalar.bat`: one double-click setup for Windows (Python and ffmpeg through winget when missing, the dependencies, optional
   desktop shortcut). `MusicLibrary.bat` now tells you to run it when the dependencies are missing, and starts the app without
   keeping a console window open.
+- Mass download: highlight several playlists in the Playlists tab (Ctrl/Shift) and right-click > *Download N playlists*.
+  The chooser lists every missing song with the playlist it goes to; each playlist gets its **own folder** under the
+  destination (a song in two of them is downloaded once, into the first) and an `<playlist>.m3u` in that folder.
+  Command line: `musiclib download <dest> --playlist A --playlist B` (or `--folders` for one playlist).
+- Size guard: more than 500 songs in one go asks again with the total, an estimate of the disk space, and defaults to No
+  (command line: add `--yes`).
 - Two different Spotify playlists with the same name are no longer merged on import; the second becomes "name (1)".
 - The preview caption is always three lines tall, so the tabs below it no longer jump when you select another song.
 

@@ -7,6 +7,8 @@ from pathlib import Path
 from . import resolver, tags
 from .normalize import safe_filename, track_key
 
+LARGE_DOWNLOAD = 500   # more songs than this ask for an explicit OK (app) or --yes (command line)
+
 # Errors that another cookie setup can fix: bot check, undecryptable/locked browser cookies, and the
 # HTTP 403 YouTube returns when a (stale or logged-in) cookie set is rejected.
 _COOKIE_PROBLEM_MARKERS = ("dpapi", "sign in to confirm", "not a bot", "cookies", "cookie",
@@ -164,14 +166,18 @@ def _update_failed_log(failed_log, attempted_keys, failures):
 
 
 def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
-                   auto_cookies, embed_art, strict_match, on_count=None, cancel=None):
+                   auto_cookies, embed_art, strict_match, on_count=None, cancel=None, dest_for=None):
+    """`dest_for` maps track id -> folder for rows that do not go to `dest` itself."""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
+    dest_for = dest_for or {}
+    for folder in set(dest_for.values()):
+        Path(folder).mkdir(parents=True, exist_ok=True)
     strategy = CookieStrategy(cookies_from_browser, cookies_file, auto=auto_cookies)
     ok, failed, attempted = 0, [], set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(download_track, r, dest, strategy=strategy, embed_art=embed_art,
-                               strict_match=strict_match): r for r in rows}
+        futures = {pool.submit(download_track, r, Path(dest_for.get(r["id"], dest)), strategy=strategy,
+                               embed_art=embed_art, strict_match=strict_match): r for r in rows}
         for fut in as_completed(futures):
             if fut.cancelled():
                 continue  # cancelled before it started: not attempted, not failed
@@ -208,6 +214,66 @@ def download_missing(lib, dest, playlist=None, limit=None, workers=4, failed_log
         rows = rows[:limit]
     return _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
                           auto_cookies, embed_art, strict_match, on_count, cancel)
+
+
+def playlist_folders(playlists):
+    """{playlist name: folder name}, one per playlist; two names that clean up to the same text get " (2)"..."""
+    out, used = {}, set()
+    for name in playlists:
+        base = safe_filename(name) or "playlist"
+        folder, n = base, 1
+        while folder.lower() in used:
+            n += 1
+            folder = f"{base} ({n})"
+        used.add(folder.lower())
+        out[name] = folder
+    return out
+
+
+def plan_playlists(lib, playlists, rows=None):
+    """Which missing songs go in which playlist's folder: {playlist name: [rows]}. A song that is in several of
+    the playlists is taken once, by the first of them in the order given. `rows` limits it to chosen songs."""
+    want = None if rows is None else {r["id"] for r in rows}
+    plan, taken = {}, set()
+    for name in playlists:
+        mine = []
+        for r in lib.tracks(playlist=name, local=False):
+            if r["id"] in taken or (want is not None and r["id"] not in want):
+                continue
+            taken.add(r["id"])
+            mine.append(r)
+        plan[name] = mine
+    return plan
+
+
+def download_playlists(lib, dest, playlists, rows=None, workers=4, failed_log=None, progress=print,
+                       cookies_from_browser=None, cookies_file=None, auto_cookies=True, embed_art=True,
+                       strict_match=True, on_count=None, cancel=None, write_m3u=True):
+    """Download the missing songs of several playlists, each playlist into its own folder `dest/<name>/`.
+    A song that belongs to more than one of them is downloaded once, into the first one; every folder also gets
+    `<name>.m3u` listing all the playlist's songs that exist on disk (absolute paths, so the shared ones work).
+    `rows` limits the download to chosen songs. Returns (ok, failed list)."""
+    plan = plan_playlists(lib, playlists, rows)
+    folders = playlist_folders(playlists)
+    dest = Path(dest)
+    dest_for, todo = {}, []
+    for name, mine in plan.items():
+        for r in mine:
+            dest_for[r["id"]] = dest / folders[name]
+            todo.append(r)
+    ok, failed = _download_rows(lib, todo, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
+                                auto_cookies, embed_art, strict_match, on_count, cancel, dest_for=dest_for)
+    if write_m3u:
+        from .export import export_m3u
+
+        for name in playlists:
+            try:
+                folder = dest / folders[name]
+                folder.mkdir(parents=True, exist_ok=True)
+                export_m3u(lib, name, folder / f"{folders[name]}.m3u")
+            except OSError as exc:
+                progress(f"[warn] could not write the .m3u of {name}: {exc}")
+    return ok, failed
 
 
 def retry_failed(lib, dest, failed_log="failed_downloads.json", workers=4, progress=print,
