@@ -1,0 +1,202 @@
+# musiclib – guia de instalação e uso (Windows)
+
+O **musiclib** junta num lugar só as suas músicas: playlists do Spotify, playlists do YouTube e as pastas de mp3 que você já tem no computador. Ele tem um player embutido, baixa o que estiver faltando, acha músicas duplicadas e muito mais. É grátis e não precisa de login no Spotify nem no YouTube.
+
+> Este guia é para quem **só quer usar** o programa. Para a lista completa de recursos, veja o [README](../README.md).
+
+---
+
+## 1. O que você precisa
+
+| Programa | Para quê | Obrigatório? |
+|---|---|---|
+| **Python 3.10 ou mais novo** | roda o musiclib | sim |
+| **ffmpeg** | converter o que for baixado em mp3 | só para *baixar* músicas |
+
+Tudo é gratuito. O Windows 10/11 já vem com o `winget`, que instala os dois com um comando (passo 2).
+
+---
+
+## 2. Instalar
+
+### 2.1 Instalar o Python e o ffmpeg
+
+Abra o **PowerShell** (tecla Windows, digite `powershell`, Enter) e rode, um de cada vez:
+
+```powershell
+winget install Python.Python.3.12
+winget install Gyan.FFmpeg
+```
+
+Depois **feche e abra o PowerShell de novo** (é isso que faz o Windows enxergar os programas novos).
+
+Para conferir:
+
+```powershell
+python --version
+ffmpeg -version
+```
+
+Os dois precisam mostrar um número de versão. Se o `python` abrir a Microsoft Store ou disser que não foi encontrado, instale pelo site <https://www.python.org/downloads/> e **marque a caixinha "Add python.exe to PATH"** na primeira tela do instalador.
+
+### 2.2 Baixar o musiclib
+
+**Opção A – sem Git (mais simples):**
+1. Abra <https://github.com/xBetex/music-library>
+2. Clique no botão verde **Code → Download ZIP**.
+3. Extraia o ZIP numa pasta que você vá lembrar, por exemplo `C:\musiclib`.
+
+**Opção B – com Git:**
+
+```powershell
+git clone https://github.com/xBetex/music-library.git C:\musiclib
+```
+
+### 2.3 Instalar as dependências
+
+No PowerShell, entre na pasta e instale (isso é feito **uma vez só**):
+
+```powershell
+cd C:\musiclib
+pip install -e ".[art,presence]"
+```
+
+- `art` mostra a capa do álbum no player.
+- `presence` deixa você mostrar o que está tocando no Discord (opcional; pode tirar `,presence` se não quiser).
+
+Espere terminar sem mensagens vermelhas de erro.
+
+---
+
+## 3. Abrir o programa
+
+Dê **duplo clique em `MusicLibrary.bat`**, dentro da pasta `C:\musiclib`. A janela do musiclib abre.
+
+Dica: clique com o botão direito no `MusicLibrary.bat` → *Enviar para → Área de trabalho (criar atalho)* para ter um ícone à mão.
+
+Se nada abrir, rode no PowerShell para ver o erro:
+
+```powershell
+cd C:\musiclib
+python -m musiclib.gui
+```
+
+Os seus dados ficam no arquivo **`library.db`**, dentro da pasta do programa. Ele é criado sozinho na primeira vez. **Faça cópia desse arquivo de vez em quando**: é a sua biblioteca inteira.
+
+---
+
+## 4. Primeiros passos
+
+Os nomes dos menus estão em inglês, como no programa.
+
+### 4.1 Trazer suas playlists
+
+- **File → Import Spotify URL…** e cole o link de uma playlist *pública* do Spotify (`https://open.spotify.com/playlist/...`).
+- **File → Import YouTube URL…** para playlists do YouTube.
+
+Cada importação roda em segundo plano; a barra de progresso aparece embaixo. As playlists entram na lista e as músicas aparecem na tabela.
+
+> Para uma playlist ser importada ela precisa ser **pública**. No Spotify: playlist → `…` → *Tornar pública*.
+
+### 4.2 Ligar as músicas que você já tem
+
+**File → Scan folder…** e escolha a pasta onde estão seus mp3. O programa descobre qual arquivo é de qual música (pelas tags ou pelo nome `Artista - Título.mp3`). Na tabela, a coluna de arquivo local passa a mostrar o que você já tem.
+
+### 4.3 Baixar o que falta
+
+1. Escolha uma playlist na lista da esquerda e o filtro **Missing** (faltando).
+2. Menu **Download → Download missing…**, escolha a pasta de destino e confirme.
+3. As músicas baixam como mp3 com capa e tags. Quem falhar fica anotado: use **Download → Retry failed downloads…** depois.
+
+Baixe apenas o que você tem direito de baixar.
+
+### 4.4 Ouvir
+
+- **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.
+- **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.
+- Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
+- Botão direito numa música: *Play next*, *Add to queue*, *Add to playlist*…
+
+### 4.5 Fila e playlists suas
+
+- A aba **Queue** (à direita) é a fila: arraste músicas de qualquer playlist para ela.
+- **Playlists → New playlist…** cria uma playlist sua. Arraste músicas para ela, ou use o botão direito → *Add to playlist*.
+- Em playlists suas dá para mudar a ordem arrastando (ou **Alt + ↑ / Alt + ↓**). Playlists importadas do Spotify/YouTube são só leitura.
+
+### 4.6 Atalhos que funcionam com outro programa em foco
+
+| Teclas | Ação |
+|---|---|
+| `Ctrl + Alt + ↑` | tocar / pausar |
+| `Ctrl + Alt + →` | próxima |
+| `Ctrl + Alt + ←` | anterior |
+| `Ctrl + Alt + ↓` | música aleatória |
+
+Dá para desligar em **Player → Global hotkeys**.
+
+---
+
+## 5. Outras coisas úteis
+
+- **Library → Find duplicates (by name)**: mostra músicas repetidas e pergunta antes de juntar.
+- **Library → Relink loose files…**: junta arquivos soltos que são, na verdade, músicas que já estão na biblioteca.
+- **Online → Update playlist from Spotify/YouTube…**: atualiza uma playlist importada com as novidades.
+- **View → Stats dashboard (opens in browser)**: abre uma página com gráficos da sua biblioteca.
+- **File → Export .m3u…**: exporta a playlist para outros players.
+- **View → Switch dark / light theme**: tema claro/escuro.
+
+### Mostrar o que está tocando no Discord (opcional)
+
+Em **View → Show what I'm playing on Discord**. Na primeira vez ele pede um *Application ID*: crie um aplicativo grátis em <https://discord.com/developers/applications> (o nome que você der aparece como "Ouvindo ..."), copie o **Application ID** e cole. O Discord (programa de computador) precisa estar aberto. Detalhes no [README](../README.md#discord-now-playing-rich-presence).
+
+---
+
+## 6. Problemas comuns
+
+| Problema | O que fazer |
+|---|---|
+| `python` não é reconhecido | Feche e reabra o PowerShell. Se continuar, reinstale o Python marcando **Add python.exe to PATH**. |
+| O download falha dizendo que o `ffmpeg` não existe | Rode `winget install Gyan.FFmpeg`, feche e reabra o programa. |
+| O YouTube pede "confirm you're not a bot" | Use o terminal: `python -m musiclib download <pasta> --cookies-from-browser firefox` (precisa estar logado no YouTube no Firefox). |
+| A importação do Spotify falha | O Spotify às vezes muda a página. Confira se a playlist é pública e tente de novo mais tarde; atualize o programa (seção 7). |
+| Uma playlist grande vem incompleta | Instale o extra: `pip install -e ".[spotify-large]"` (ele usa o Microsoft Edge, que já vem no Windows). |
+| Não abre ao clicar duas vezes no `.bat` | Rode `python -m musiclib.gui` no PowerShell dentro da pasta e leia a mensagem de erro. |
+| Quero um perfil inteiro do Spotify | `python -m musiclib import-spotify-profile https://open.spotify.com/user/<id>` (o Spotify mostra só cerca de 10 playlists por perfil sem login). |
+
+---
+
+## 7. Atualizar o programa
+
+- Se baixou o ZIP: baixe o ZIP novo e extraia **por cima** da pasta, mantendo o seu `library.db`.
+- Se usou o Git:
+
+```powershell
+cd C:\musiclib
+git pull
+pip install -e ".[art,presence]"
+```
+
+A sua biblioteca é atualizada automaticamente na primeira vez que abrir. Mesmo assim, guarde uma cópia do `library.db` antes.
+
+---
+
+## 8. Usar pelo terminal (opcional)
+
+Tudo que o programa faz também existe em comandos. Alguns exemplos (dentro da pasta `C:\musiclib`):
+
+```powershell
+python -m musiclib import-spotify https://open.spotify.com/playlist/<id>
+python -m musiclib scan "D:\Musicas"
+python -m musiclib missing --playlist "Minha playlist"
+python -m musiclib download "D:\Musicas\novas" --playlist "Minha playlist" --limit 20
+python -m musiclib random --local --open
+python -m musiclib --help
+```
+
+---
+
+## 9. Privacidade e aviso legal
+
+- O programa funciona **no seu computador**; nada é enviado para o autor. Ele só acessa o Spotify, o YouTube e (para a capa no Discord) o Spotify/iTunes quando você pede.
+- O `library.db` guarda tudo (inclusive o endereço do webhook do Discord, se você usar). Não compartilhe esse arquivo.
+- Use o musiclib para organizar música que você tem direito de usar e respeite os termos de serviço do YouTube e do Spotify.

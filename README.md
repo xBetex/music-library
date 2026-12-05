@@ -4,6 +4,8 @@ One local music library for people whose music is scattered across Spotify playl
 
 Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by normalised artist + title, hold their Spotify URL, YouTube URL and local file path together; playlists point at tracks. On top of that you get a command line and a desktop app with a built-in player.
 
+🇧🇷 **Em português:** [guia de instalação e uso passo a passo](docs/GUIA.md) (para compartilhar com amigos).
+
 ![Desktop app, dark theme](docs/screenshot-dark.png)
 
 <details><summary>Light theme</summary>
@@ -28,6 +30,8 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Export** `.m3u`, including smart playlists.
 
 ## Install
+*Instalação e uso em português, passo a passo, para quem não programa: [docs/GUIA.md](docs/GUIA.md).*
+
 Requires Python 3.10+ (with Tkinter for the desktop app) and [ffmpeg](https://ffmpeg.org/) on `PATH` for downloads.
 
 ```bash
