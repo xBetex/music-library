@@ -124,6 +124,7 @@ Baixe apenas o que você tem direito de baixar.
 - **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
 - Botão direito numa música: *Play next*, *Add to queue*, *Add to playlist*…
+- A aba **History** (à direita) é o seu **histórico**: tudo o que você ouviu, da mais recente para a mais antiga. Duplo clique toca de novo; botão direito: *Play next*, *Add to queue* ou *Show in the song list*. *Clear history…* apaga o histórico (a contagem de reproduções de cada música continua). No terminal: `python -m musiclib history` (e `--days 30 --top` para as mais ouvidas do mês).
 
 ### 4.5 Fila e playlists suas
 

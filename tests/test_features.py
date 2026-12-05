@@ -1247,3 +1247,104 @@ def test_download_playlists_puts_each_playlist_in_its_own_folder(tmp_path, monke
     only = [r for r in l.tracks(playlist="Rock: Best") if r["title"] == "OnlyRock"]
     assert download.plan_playlists(l, ["Rock: Best"], rows=only) == {"Rock: Best": []}
     assert download.download_playlists(l, tmp_path, ["Rock: Best"], progress=lambda m: None)[0] == 0
+
+
+# --- play history -------------------------------------------------------------------------
+def test_play_log_records_each_listen_newest_first():
+    from musiclib import history
+
+    l = lib()
+    a = l.upsert_track("X", "One")
+    b = l.upsert_track("Y", "Two")
+    l.record_play(a, when=1000.0)
+    l.record_play(b, when=2000.0)
+    l.record_play(a, when=3000.0)
+    rows = l.history()
+    assert [(r["title"], r["played_at"]) for r in rows] == [("One", 3000.0), ("Two", 2000.0), ("One", 1000.0)]
+    assert l.tracks()[0]["play_count"] == 2 and l.history_count() == 3
+    assert [r["title"] for r in l.history(limit=1)] == ["One"]
+    assert [r["played_at"] for r in l.history(since=1500.0, until=2500.0)] == [2000.0]
+    assert history.lines(rows[:1], now=3000.0) == [history.when_label(3000.0, 3000.0) + "  X - One"]
+
+
+def test_history_survives_merge_and_clears_without_touching_counts():
+    l = lib()
+    a = l.upsert_track("X", "Song")
+    b = l.upsert_track("X", "Songg")
+    l.record_play(a, when=100.0)
+    l.record_play(b, when=500.0)
+    with l.tx():
+        l.merge_tracks(a, b)
+    assert [r["played_at"] for r in l.history()] == [500.0, 100.0]
+    assert {r["id"] for r in l.history()} == {a}
+    assert l.clear_history() == 2 and l.history_count() == 0
+    assert l.tracks()[0]["play_count"] == 2          # per-song totals are kept
+
+
+def test_deleting_a_track_drops_its_history():
+    l = lib()
+    a = l.upsert_track("X", "Gone")
+    l.record_play(a)
+    with l.tx():
+        l.conn.execute("DELETE FROM tracks WHERE id=?", (a,))
+    assert l.history_count() == 0
+
+
+def test_old_database_gets_its_last_listens_as_history(tmp_path):
+    path = tmp_path / "pre.db"
+    l = Library(path)
+    a = l.upsert_track("X", "Heard")
+    l.upsert_track("X", "Never")
+    l.record_play(a, when=1234.0)
+    l.conn.execute("DROP TABLE plays")        # a database from before the play log
+    l.conn.commit()
+    l.close()
+    l = Library(path)
+    assert [(r["title"], r["played_at"]) for r in l.history()] == [("Heard", 1234.0)]
+    l.close()
+    l = Library(path)                          # reopening must not add the entry again
+    assert l.history_count() == 1
+    l.close()
+
+
+def test_when_label_buckets():
+    from musiclib import history
+
+    now = time.mktime((2026, 12, 5, 15, 0, 0, 0, 0, -1))
+    at = lambda d, h: time.mktime((2026, 12, d, h, 30, 0, 0, 0, -1))
+    assert history.when_label(at(5, 9), now) == "today 09:30"
+    assert history.when_label(at(4, 23), now) == "yesterday 23:30"
+    assert history.when_label(at(1, 8), now).endswith(" 08:30") and "-" not in history.when_label(at(1, 8), now)
+    assert history.when_label(at(2, 8) - 40 * DAY, now).startswith("2026-")
+
+
+def test_history_top_since():
+    from musiclib import history
+
+    l = lib()
+    a = l.upsert_track("X", "Old")
+    b = l.upsert_track("Y", "Hot")
+    now = time.time()
+    l.record_play(a, when=now - 60 * DAY)
+    l.record_play(b, when=now - DAY)
+    l.record_play(b, when=now - 2 * DAY)
+    assert history.top_since(l, 7) == [("Y - Hot", 2)]
+    assert history.top_since(l, 90)[0] == ("Y - Hot", 2) and len(history.top_since(l, 90)) == 2
+
+
+def test_cli_history(tmp_path, capsys):
+    from musiclib import cli
+
+    db = str(tmp_path / "h.db")
+    l = Library(db)
+    a = l.upsert_track("Artist", "Tune")
+    l.record_play(a)
+    l.close()
+    assert cli.main(["--db", db, "history"]) == 0
+    assert "Artist - Tune" in capsys.readouterr().out
+    assert cli.main(["--db", db, "history", "--days", "7", "--top"]) == 0
+    assert "1x  Artist - Tune" in capsys.readouterr().out.replace("   ", "")
+    assert cli.main(["--db", db, "history", "--clear"]) == 1       # asks for --yes
+    assert Library(db).history_count() == 1
+    assert cli.main(["--db", db, "history", "--clear", "--yes"]) == 0
+    assert Library(db).history_count() == 0

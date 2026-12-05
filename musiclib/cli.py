@@ -112,6 +112,12 @@ def build_parser():
     s.add_argument("--full", action="store_true", help="also top artists and most played")
     s.add_argument("--html", metavar="FILE", help="write the dashboard (charts) to an HTML file")
     s.add_argument("--open", action="store_true", help="with --html: open it in the browser")
+    s = sub.add_parser("history", help="what you listened to, newest first")
+    s.add_argument("-n", type=int, default=30, help="how many plays to show (default 30, 0 = all)")
+    s.add_argument("--days", type=float, metavar="N", help="only the last N days")
+    s.add_argument("--top", action="store_true", help="with --days: the most played songs of that period instead")
+    s.add_argument("--clear", action="store_true", help="empty the history (play counts are kept); needs --yes")
+    s.add_argument("--yes", action="store_true", help="confirm --clear")
     s = sub.add_parser("smart-save", help="save a smart playlist (a query that stays up to date)")
     s.add_argument("name")
     s.add_argument("query")
@@ -288,6 +294,30 @@ def _run(args, lib):
             print(exc)
             return 1
         print(f"deleted '{args.name}'")
+    elif c == "history":
+        import time
+
+        from . import history
+
+        if args.clear:
+            if not args.yes:
+                print(f"this deletes the whole history ({lib.history_count()} plays); add --yes to confirm")
+                return 1
+            print(f"cleared {lib.clear_history()} plays")
+            return 0
+        if args.top:
+            if not args.days:
+                print("--top needs --days N")
+                return 1
+            for name, n in history.top_since(lib, args.days):
+                print(f"{n:4d}x  {name}")
+            return 0
+        since = time.time() - args.days * 86400 if args.days else None
+        rows = lib.history(limit=args.n, since=since)
+        if not rows:
+            print("no plays yet" if since is None else "no plays in that period")
+        for line in history.lines(rows):
+            print(line)
     elif c == "stats":
         from . import stats
 

@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-12-05
+- **Play history**: every listen is now logged with its date and time (new `plays` table; existing databases are upgraded
+  automatically and each song's last known listen becomes its first entry). The app has a **History** tab next to Queue and
+  Playlists, newest first: double-click plays a song again, right-click gives *Play next*, *Add to queue* and *Show in the
+  song list*, and *Clear history...* empties the log without touching the play counts. Command line:
+  `musiclib history [-n N] [--days N]`, `musiclib history --days 30 --top` for the most played songs of a period, and
+  `musiclib history --clear --yes`. Merging duplicate songs moves their history to the song that is kept.
 - Playlist order: every playlist now remembers the order of its songs (existing databases are upgraded automatically; imported
   playlists keep the order of the online playlist). A **#** column shows it and opening a playlist sorts by it; playing,
   `export-m3u`, link lists and Discord posts follow it. "Save queue as playlist" keeps the queue's order.

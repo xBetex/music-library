@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS playlist_tracks(
     PRIMARY KEY(playlist_id, track_id)
 );
 CREATE INDEX IF NOT EXISTS idx_pt_track ON playlist_tracks(track_id);
+CREATE TABLE IF NOT EXISTS plays(
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    played_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_plays_time ON plays(played_at);
+CREATE INDEX IF NOT EXISTS idx_plays_track ON plays(track_id);
 CREATE TABLE IF NOT EXISTS smart_playlists(
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -72,8 +79,15 @@ class Library:
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
+        fresh_log = not self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='plays'").fetchone()
         self.conn.executescript(SCHEMA)
         self._migrate()
+        if fresh_log:
+            # databases from before the play log: keep each song's last known listen as its first entry
+            with self.tx():
+                self.conn.execute("INSERT INTO plays(track_id,played_at) "
+                                  "SELECT id,last_played FROM tracks WHERE last_played IS NOT NULL")
 
     def _migrate(self):
         have = {r["name"] for r in self.conn.execute("PRAGMA table_info(tracks)")}
@@ -299,6 +313,7 @@ class Library:
         d = self.conn.execute("SELECT * FROM tracks WHERE id=?", (drop_id,)).fetchone()
         links = [(r[0], r[1]) for r in self.conn.execute(
             "SELECT playlist_id, position FROM playlist_tracks WHERE track_id=?", (drop_id,))]
+        self.conn.execute("UPDATE plays SET track_id=? WHERE track_id=?", (keep_id, drop_id))  # before the cascade
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
         for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint"):
             if k[col] is None and d[col] is not None:
@@ -317,10 +332,37 @@ class Library:
 
     # --- listening history -------------------------------------------------
     def record_play(self, track_id, when=None):
+        when = when or time.time()
         with self.tx():
             self.conn.execute(
-                "UPDATE tracks SET play_count=play_count+1, last_played=? WHERE id=?",
-                (when or time.time(), track_id))
+                "UPDATE tracks SET play_count=play_count+1, last_played=? WHERE id=?", (when, track_id))
+            self.conn.execute("INSERT INTO plays(track_id,played_at) VALUES(?,?)", (track_id, when))
+
+    def history(self, limit=200, since=None, until=None):
+        """Plays, newest first: rows with the track's columns plus play_id and played_at."""
+        sql = ("SELECT p.id AS play_id, p.played_at, t.* FROM plays p JOIN tracks t ON t.id=p.track_id")
+        where, args = [], []
+        if since is not None:
+            where.append("p.played_at>=?")
+            args.append(since)
+        if until is not None:
+            where.append("p.played_at<?")
+            args.append(until)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY p.played_at DESC, p.id DESC"
+        if limit:
+            sql += " LIMIT ?"
+            args.append(limit)
+        return self.conn.execute(sql, args).fetchall()
+
+    def history_count(self):
+        return self.conn.execute("SELECT COUNT(*) FROM plays").fetchone()[0]
+
+    def clear_history(self):
+        """Empty the play log. Per-song play counts and last-played dates are kept."""
+        with self.tx():
+            return self.conn.execute("DELETE FROM plays").rowcount
 
     # --- smart playlists (saved queries, see smart.py) ---------------------
     def save_smart(self, name, query):

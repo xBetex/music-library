@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import art, export, files, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme
+from . import art, export, files, history, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme
 from . import player as audio
 from .db import Library
 
@@ -170,13 +170,16 @@ class App(tk.Tk):
         notebook.pack(side="top", fill="both", expand=True, pady=(8, 0))
         queue_tab = ttk.Frame(notebook, padding=(8, 6))
         playlists_tab = ttk.Frame(notebook, padding=(8, 6))
+        history_tab = ttk.Frame(notebook, padding=(8, 6))
         actions_page = ttk.Frame(notebook)
         notebook.add(queue_tab, text="Queue")
         notebook.add(playlists_tab, text="Playlists")
+        notebook.add(history_tab, text="History")
         notebook.add(actions_page, text="Actions")
         actions = self._scrolled(actions_page)
         self._build_queue_tab(queue_tab)
         self._build_playlists_tab(playlists_tab)
+        self._build_history_tab(history_tab)
 
         cols = ("order", "artist", "title", "plays", "local", "sources", "playlist", "owner")
         self.tree = ttk.Treeview(center, columns=cols, show="headings", selectmode="extended")
@@ -647,6 +650,88 @@ class App(tk.Tk):
         if not rows:
             return messagebox.showinfo("Queue", "The queue is empty.")
         self._create_playlist(rows)
+
+    # ---- history tab (what was played, newest first) -----------------------------------------
+    HISTORY_ROWS = 300
+
+    def _build_history_tab(self, parent):
+        row = ttk.Frame(parent)
+        row.pack(side="bottom", fill="x", pady=(4, 0))
+        ttk.Button(row, text="Clear history...", style="Side.TButton", command=self.clear_history).pack(side="left", fill="x", expand=True)
+        self.history_title = tk.StringVar()
+        ttk.Label(parent, textvariable=self.history_title, style="Section.TLabel").pack(side="top", anchor="w")
+        wrap = ttk.Frame(parent)
+        wrap.pack(side="top", fill="both", expand=True, pady=(4, 0))
+        self.history_list = self._listbox(wrap, width=24, height=4, selectmode="extended", activestyle="none",
+                                          exportselection=False)
+        sb = ttk.Scrollbar(wrap, command=self.history_list.yview)
+        self.history_list.configure(yscrollcommand=sb.set)
+        self.history_list.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.history_list.bind("<Double-1>", lambda e: self._history_play())
+        self.history_list.bind("<Button-3>", self._history_menu)
+        self._history_rows = []
+        self._refresh_history()
+
+    def _refresh_history(self):
+        if not hasattr(self, "history_list"):
+            return
+        self._history_rows = self.lib.history(limit=self.HISTORY_ROWS)
+        total = self.lib.history_count()
+        self.history_title.set(f"HISTORY · {total} PLAY{'S' if total != 1 else ''}" if total else "HISTORY · EMPTY")
+        self.history_list.delete(0, "end")
+        for line in history.lines(self._history_rows):
+            self.history_list.insert("end", line)
+
+    def _history_sel(self):
+        return [self._history_rows[i] for i in self.history_list.curselection() if i < len(self._history_rows)]
+
+    def _history_play(self):
+        rows = self._history_sel()
+        if not rows:
+            return
+        r = rows[0]
+        if r["local_path"] and audio.is_playable(r["local_path"]):
+            self._start_queue([r], 0)
+        else:
+            self._open(r, count=True)
+
+    def _history_menu(self, event):
+        i = self.history_list.nearest(event.y)
+        if i < 0 or i >= len(self._history_rows):
+            return
+        if i not in self.history_list.curselection():
+            self.history_list.selection_clear(0, "end")
+            self.history_list.selection_set(i)
+        rows = self._history_sel()
+        playable = [r for r in rows if r["local_path"] and audio.is_playable(r["local_path"])]
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="Play", command=self._history_play)
+        if playable:
+            m.add_command(label="Play next", command=lambda: self._queue_add(playable, "next"))
+            m.add_command(label="Add to queue", command=lambda: self._queue_add(playable, "last"))
+        m.add_command(label="Show in the song list", command=lambda: self._show_song(rows[0]))
+        try:
+            m.tk_popup(event.x_root, event.y_root)
+        finally:
+            m.grab_release()
+
+    def _show_song(self, r):
+        self.search.set(r["title"])
+        self.show.set("all")
+        self.playlist.set("(all)")
+        self.owner.set("(all)")
+        self.refresh()
+
+    def clear_history(self):
+        n = self.lib.history_count()
+        if not n:
+            return messagebox.showinfo("History", "The history is already empty.")
+        if messagebox.askyesno("Clear history", f"Delete all {n} entries of the play history?\n\n"
+                               "The play count and last-played date of each song stay as they are.",
+                               default="no"):
+            self.lib.clear_history()
+            self._refresh_history()
 
     # ---- playlists tab (drop target for songs) ---------------------------------------------
     def _build_playlists_tab(self, parent):
@@ -1505,6 +1590,7 @@ class App(tk.Tk):
         if self.tree.exists(iid):
             n = self.lib.conn.execute("SELECT play_count FROM tracks WHERE id=?", (row["id"],)).fetchone()[0]
             self.tree.set(iid, "plays", n)
+        self._refresh_history()
 
     def _unplayable(self, row, reason):
         self.status.set(f"Skipped '{_fmt(row)}': {reason}")
