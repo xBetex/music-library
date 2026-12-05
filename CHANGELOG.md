@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-05
 - Cover preview: the side panel shows the embedded cover of the selected song (click it to enlarge); with nothing
   selected it shows the playing one.
 - Queue: *Play next* / *Add to queue* (right-click a song, or the Player menu) line up songs from any playlist; they play
