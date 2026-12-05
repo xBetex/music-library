@@ -177,6 +177,29 @@ class Player:
         self.on_queue()
         return len(rows)
 
+    def insert_up_next(self, index, rows):
+        """Put these in up next at `index` (clamped). Returns how many were added."""
+        rows = [r for r in rows if r["local_path"]]
+        index = max(0, min(index, len(self.up_next)))
+        self.up_next[index:index] = rows
+        self.on_queue()
+        return len(rows)
+
+    def move_up_next_to(self, src, dst):
+        """Drag-and-drop move: take entry `src` and put it in front of what is now at `dst`
+        (dst == len(up_next) means the end). Returns its new index."""
+        n = len(self.up_next)
+        if not (0 <= src < n):
+            return src
+        dst = max(0, min(dst, n))
+        row = self.up_next.pop(src)
+        if dst > src:
+            dst -= 1
+        self.up_next.insert(dst, row)
+        if dst != src:
+            self.on_queue()
+        return dst
+
     def remove_up_next(self, indexes):
         for i in sorted(set(indexes), reverse=True):
             if 0 <= i < len(self.up_next):

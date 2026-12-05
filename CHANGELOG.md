@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- Playlist order: every playlist now remembers the order of its songs (existing databases are upgraded automatically; imported
+  playlists keep the order of the online playlist). A **#** column shows it and opening a playlist sorts by it; playing,
+  `export-m3u`, link lists and Discord posts follow it. "Save queue as playlist" keeps the queue's order.
+- Drag and drop: drag songs onto the Queue list (at the place you drop them) or onto a playlist in the new **Playlists** tab;
+  in a playlist you made, sorted by #, drag songs to a new place, or use `Alt+Up` / `Alt+Down` and the right-click
+  *Move to top / bottom*. Queue entries can be dragged into a new order. Imported playlists stay read-only.
+- The preview caption is always three lines tall, so the tabs below it no longer jump when you select another song.
+
 ## 0.5.0 - 2026-12-05
 - Global hotkeys on Windows: `Ctrl+Alt+Up` play/pause, `Ctrl+Alt+Right` next, `Ctrl+Alt+Left` previous, `Ctrl+Alt+Down`
   random pick, working while another window has focus. Combinations another program owns are reported and skipped;

@@ -1083,3 +1083,95 @@ def test_hotkeys_do_nothing_where_unsupported(monkeypatch):
     h = hotkeys.GlobalHotkeys(lambda a: None)
     assert h.start() is False and not h.running
     h.stop()
+
+
+# --- playlist order -----------------------------------------------------------------------
+def _ordered_playlist(n=5):
+    l = lib()
+    ids = [l.upsert_track("A", f"s{i}") for i in range(n)]
+    l.create_playlist("Mix", ids)
+    return l, ids
+
+
+def test_playlist_keeps_the_order_songs_were_added_in():
+    l, ids = _ordered_playlist()
+    assert l.playlist_order("Mix") == ids
+    assert [r["title"] for r in l.tracks(playlist="Mix")] == [f"s{i}" for i in range(5)]   # not sorted by name
+    assert [r["position"] for r in l.tracks(playlist="Mix")] == [1, 2, 3, 4, 5]
+    late = l.upsert_track("A", "late")
+    l.add_to_playlist("Mix", [late, ids[0]])                         # already there: keeps its place
+    assert l.playlist_order("Mix") == ids + [late]
+    l.remove_from_playlist("Mix", [ids[1]])
+    assert l.playlist_order("Mix") == [ids[0]] + ids[2:] + [late]
+
+
+def test_move_in_playlist():
+    l, ids = _ordered_playlist()
+    a, b, c, d, e = ids
+    assert l.move_in_playlist("Mix", [c], a) is True and l.playlist_order("Mix") == [c, a, b, d, e]
+    assert l.move_in_playlist("Mix", [b, d], None) and l.playlist_order("Mix") == [c, a, e, b, d]   # to the end
+    l2, (a, b, c, d, e) = _ordered_playlist()
+    assert l2.move_in_playlist("Mix", [e, c], b) and l2.playlist_order("Mix") == [a, c, e, b, d]    # block keeps its order
+    assert l2.move_in_playlist("Mix", [a], a) is False             # dropped on itself: nothing to do
+    assert l2.move_in_playlist("Mix", [c, e], c) is False          # in front of itself: still in place
+    assert l2.move_in_playlist("Mix", [999], a) is False           # unknown track
+    assert l2.playlist_order("Mix") == [a, c, e, b, d]
+    assert sorted(r["position"] for r in l2.tracks(playlist="Mix")) == [1, 2, 3, 4, 5]
+
+
+def test_imported_playlists_cannot_be_reordered_and_keep_their_online_order():
+    l = lib()
+    l.add_playlist("Mirror", [{"artist": "Z", "title": "first"}, {"artist": "A", "title": "second"}], source="Spotify")
+    assert [r["title"] for r in l.tracks(playlist="Mirror")] == ["first", "second"]   # online order, not A-Z
+    with pytest.raises(ValueError):
+        l.move_in_playlist("Mirror", [1], None)
+
+
+def test_merging_duplicates_keeps_the_place_in_the_playlist():
+    l, ids = _ordered_playlist(3)                                   # Mix: s0 s1 s2
+    dup = l.upsert_track("A", "dup")
+    l.add_to_playlist("Mix", [dup])                                 # Mix: s0 s1 s2 dup
+    l.move_in_playlist("Mix", [dup], ids[1])                        # Mix: s0 dup s1 s2
+    keep = l.upsert_track("A", "keep")                              # not in Mix yet
+    l.merge_tracks(keep, dup)
+    assert l.playlist_order("Mix") == [ids[0], keep, ids[1], ids[2]]   # the kept track took dup's place
+    twin = l.upsert_track("A", "twin")
+    l.add_to_playlist("Mix", [twin])
+    l.merge_tracks(ids[0], twin)                                    # already in the playlist: keeps its own place
+    assert l.playlist_order("Mix") == [ids[0], keep, ids[1], ids[2]]
+
+
+def test_old_database_gets_playlist_positions_in_insertion_order(tmp_path):
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE tracks(id INTEGER PRIMARY KEY, artist TEXT NOT NULL, title TEXT NOT NULL, key TEXT NOT NULL UNIQUE,
+            spotify_url TEXT, youtube_url TEXT, local_path TEXT, duration REAL);
+        CREATE TABLE playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, url TEXT, source TEXT, owner TEXT);
+        CREATE TABLE playlist_tracks(playlist_id INTEGER NOT NULL, track_id INTEGER NOT NULL, PRIMARY KEY(playlist_id, track_id));
+        INSERT INTO tracks(id,artist,title,key) VALUES (1,'a','z','a|z'),(2,'a','y','a|y'),(3,'a','x','a|x');
+        INSERT INTO playlists(id,name) VALUES (1,'P'),(2,'Q');
+        INSERT INTO playlist_tracks VALUES (1,3),(2,1),(1,1),(1,2);
+    """)
+    con.commit()
+    con.close()
+    l = Library(str(path))
+    assert l.playlist_order("P") == [3, 1, 2] and l.playlist_order("Q") == [1]
+    assert l.conn.execute("SELECT COUNT(*) FROM playlist_tracks WHERE position IS NULL").fetchone()[0] == 0
+    l.close()
+    assert Library(str(path)).playlist_order("P") == [3, 1, 2]       # reopening changes nothing
+
+
+def test_player_insert_and_drag_move_in_up_next(tmp_path):
+    p, rows, events, qe = _queue_player(tmp_path)
+    p.add_last([rows["t0"], rows["t1"]])
+    assert p.insert_up_next(1, [rows["t2"], rows["t3"]]) == 2
+    assert [r["title"] for r in p.up_next] == ["t0", "t2", "t3", "t1"]
+    assert p.insert_up_next(99, [rows["t4"]]) == 1 and p.up_next[-1]["title"] == "t4"   # clamped to the end
+    assert p.move_up_next_to(0, 4) == 3                           # first entry dropped in front of the last
+    assert [r["title"] for r in p.up_next] == ["t2", "t3", "t1", "t0", "t4"]
+    assert p.move_up_next_to(4, 0) == 0 and p.up_next[0]["title"] == "t4"
+    n = len(qe)
+    assert p.move_up_next_to(2, 2) == 2 and len(qe) == n          # no move, no notification
+    assert p.move_up_next_to(9, 0) == 9
+    p.close()

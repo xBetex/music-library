@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS playlists(
 CREATE TABLE IF NOT EXISTS playlist_tracks(
     playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    position INTEGER,
     PRIMARY KEY(playlist_id, track_id)
 );
 CREATE INDEX IF NOT EXISTS idx_pt_track ON playlist_tracks(track_id);
@@ -79,6 +80,17 @@ class Library:
         for col, decl in _TRACK_MIGRATIONS.items():
             if col not in have:
                 self.conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
+        # playlist order: older databases get the position column; their existing order is the order
+        # the songs were added in (for imported playlists that is the order of the online playlist)
+        links = {r["name"] for r in self.conn.execute("PRAGMA table_info(playlist_tracks)")}
+        if "position" not in links:
+            self.conn.execute("ALTER TABLE playlist_tracks ADD COLUMN position INTEGER")
+        todo = {r[0] for r in self.conn.execute("SELECT DISTINCT playlist_id FROM playlist_tracks WHERE position IS NULL")}
+        for pid in todo:
+            rows = self.conn.execute(
+                "SELECT rowid FROM playlist_tracks WHERE playlist_id=? ORDER BY rowid", (pid,)).fetchall()
+            self.conn.executemany("UPDATE playlist_tracks SET position=? WHERE rowid=?",
+                                  [(n, r[0]) for n, r in enumerate(rows, 1)])
         self.conn.commit()
 
     @contextmanager
@@ -130,9 +142,11 @@ class Library:
         ).lastrowid
 
     def link(self, playlist_id, track_id):
+        """Put a track at the end of a playlist (nothing happens if it is already in it)."""
         self.conn.execute(
-            "INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id) VALUES(?,?)", (playlist_id, track_id)
-        )
+            "INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position) "
+            "SELECT ?,?,COALESCE(MAX(position),0)+1 FROM playlist_tracks WHERE playlist_id=?",
+            (playlist_id, track_id, playlist_id))
 
     def add_playlist(self, name, tracks, url=None, source=None, owner=None) -> int:
         """tracks: iterable of dicts with artist/title/url. Returns number of tracks linked."""
@@ -200,6 +214,34 @@ class Library:
                                        (pid, tid)).rowcount
         return n
 
+    def playlist_order(self, name):
+        """Track ids of a playlist, in playlist order."""
+        return [r[0] for r in self.conn.execute(
+            "SELECT pt.track_id FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id "
+            "WHERE p.name=? ORDER BY pt.position, pt.rowid", (name,))]
+
+    def move_in_playlist(self, name, track_ids, before_id=None):
+        """Move tracks (keeping their relative order) in front of `before_id`, or to the end when it is
+        None. Only for playlists you created. Returns True if the order changed."""
+        pid = self._manual_id(name)
+        order = self.playlist_order(name)
+        moving_set = set(track_ids) & set(order)
+        if not moving_set:
+            return False
+        moving = [t for t in order if t in moving_set]
+        if before_id in moving_set:  # dropped onto itself: in front of the next track that stays put
+            later = order[order.index(before_id) + 1:]
+            before_id = next((t for t in later if t not in moving_set), None)
+        rest = [t for t in order if t not in moving_set]
+        at = rest.index(before_id) if before_id in rest else len(rest)
+        new = rest[:at] + moving + rest[at:]
+        if new == order:
+            return False
+        with self.tx():
+            self.conn.executemany("UPDATE playlist_tracks SET position=? WHERE playlist_id=? AND track_id=?",
+                                  [(n, pid, t) for n, t in enumerate(new, 1)])
+        return True
+
     def rename_playlist(self, old, new):
         pid = self._manual_id(old)
         new = " ".join((new or "").split())
@@ -237,6 +279,8 @@ class Library:
         args = []
         where = []
         if playlist:
+            # a playlist's tracks come in playlist order, with that order in the `position` column
+            sql = "SELECT t.*, pt.position AS position FROM tracks t"
             sql += " JOIN playlist_tracks pt ON pt.track_id=t.id JOIN playlists p ON p.id=pt.playlist_id"
             where.append("p.name=?")
             args.append(playlist)
@@ -246,14 +290,15 @@ class Library:
             where.append("t.local_path IS NULL")
         if where:
             sql += " WHERE " + " AND ".join(where)
-        return self.conn.execute(sql + " ORDER BY t.artist, t.title", args).fetchall()
+        order = "pt.position, pt.rowid" if playlist else "t.artist, t.title"
+        return self.conn.execute(sql + " ORDER BY " + order, args).fetchall()
 
     def merge_tracks(self, keep_id, drop_id):
         """Merge drop into keep: urls/local path fill gaps, playlist links move."""
         k = self.conn.execute("SELECT * FROM tracks WHERE id=?", (keep_id,)).fetchone()
         d = self.conn.execute("SELECT * FROM tracks WHERE id=?", (drop_id,)).fetchone()
-        links = [r[0] for r in self.conn.execute(
-            "SELECT playlist_id FROM playlist_tracks WHERE track_id=?", (drop_id,))]
+        links = [(r[0], r[1]) for r in self.conn.execute(
+            "SELECT playlist_id, position FROM playlist_tracks WHERE track_id=?", (drop_id,))]
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
         for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint"):
             if k[col] is None and d[col] is not None:
@@ -266,8 +311,9 @@ class Library:
             (d["play_count"] or 0, d["last_played"] or 0, d["added_at"] or 0, d["added_at"] or 0, keep_id))
         self.conn.execute("UPDATE tracks SET last_played=NULL WHERE id=? AND last_played=0", (keep_id,))
         self.conn.execute("UPDATE tracks SET added_at=NULL WHERE id=? AND added_at=0", (keep_id,))
-        for pid in links:
-            self.link(pid, keep_id)
+        for pid, pos in links:  # the kept track takes the dropped one's place in each playlist
+            self.conn.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position) VALUES(?,?,?)",
+                              (pid, keep_id, pos))
 
     # --- listening history -------------------------------------------------
     def record_play(self, track_id, when=None):

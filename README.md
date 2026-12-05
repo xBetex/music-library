@@ -20,7 +20,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried.
 - **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts, and a choice of audio output device.
 - **Global hotkeys** (Windows): `Ctrl+Alt` + arrows play/pause, skip and pick a random song while another window has focus.
-- **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, and preview the cover of the selected song.
+- **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, keep them in any order, drag and drop songs between the list, the queue and your playlists, and preview the cover of the selected song.
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
 - **Stats dashboard**: a self-contained HTML page with charts.
@@ -70,7 +70,7 @@ Run `musiclib <command> --help` for every option. Other commands: `playlists`, `
 If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
 
 ## Desktop app
-`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips (and system-wide hotkeys, see below); *Player > Audio output* picks the speakers or headphones. The panel on the right previews the selected song's cover (click to enlarge) and has the **Queue** tab. Right-click songs for *Play next*, *Add to queue*, *Add to playlist* and *Remove from playlist*; the **Playlists** menu creates, renames and deletes playlists you made (imported Spotify/YouTube playlists stay read-only). Imports, scans, downloads and playlist updates run in the background: the status bar shows a progress bar with the count and an estimate of the time left, and scans, downloads, fingerprinting and tag writing have a **Cancel** button (downloads already running finish first, nothing is lost). View > theme switches dark/light.
+`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips (and system-wide hotkeys, see below); *Player > Audio output* picks the speakers or headphones. The panel on the right previews the selected song's cover (click to enlarge) and has the **Queue** tab. Right-click songs for *Play next*, *Add to queue*, *Add to playlist* and *Remove from playlist*; the **Playlists** menu and tab create, rename and delete playlists you made (imported Spotify/YouTube playlists stay read-only). Playlists have an order: the **#** column shows it and sorting by **#** is the default when you open one. **Drag and drop**: drag songs (one or several) onto the Queue list to line them up, onto a playlist in the Playlists tab to add them, or, in a playlist you made sorted by #, to a new place in the list (a line shows where they land; `Alt+Up` / `Alt+Down` move the selection one place and the right-click menu has *Move to top / bottom*). Entries in the queue can be dragged into a new order too. Imports, scans, downloads and playlist updates run in the background: the status bar shows a progress bar with the count and an estimate of the time left, and scans, downloads, fingerprinting and tag writing have a **Cancel** button (downloads already running finish first, nothing is lost). View > theme switches dark/light.
 
 ### Keyboard shortcuts
 | Keys | Action |
@@ -79,6 +79,7 @@ If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser fire
 | `Ctrl+Alt+Right` / `Ctrl+Alt+Left` | next / previous |
 | `Ctrl+Alt+Down` | random pick (from the current filter, weighted towards what you have not heard lately) |
 | `Space`, `Ctrl+Right`, `Ctrl+Left` | play/pause, next, previous while the window has focus |
+| `Alt+Up` / `Alt+Down` | move the selected songs one place in a playlist you made |
 
 On Windows the four `Ctrl+Alt` combinations are **global**: they work while another program has focus, so you can control the player from a game or a browser. If another program already uses one of them, the app says which in the status bar and the others still work. *Player > Global hotkeys* switches them off (they then only work while the window has focus). On other systems the keys work only while the window has focus.
 
@@ -134,7 +135,6 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - The Spotify importer reads the public web page, not the official API, so it can break when Spotify changes the page. No Spotify or YouTube login is needed, and creating playlists on those services is not supported.
 - Upgrading from an older `library.db`: new columns are added automatically on first start. Keep a copy of the file if it matters to you.
 - The built-in player cannot play m4a/wma/aac; those open in your system player.
-- Playlists you create have no custom order yet: the list is sorted by the column you click.
 - The queue is not saved when you close the app.
 - Global hotkeys take `Ctrl+Alt`+arrows away from other programs while musiclib runs (editors use them for multi-cursor editing, some graphics drivers for screen rotation); switch them off under *Player* if that bothers you.
 
