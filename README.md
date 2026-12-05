@@ -14,15 +14,16 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 
 ## Features
 - **Import** public Spotify playlists (no login, no API key) and YouTube playlists (yt-dlp); keep them in sync with `update-playlist`.
-- **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames, exact first, then fuzzy.
+- **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames (a trailing yt-dlp `[video id]` is ignored), exact first, then fuzzy; `relink` merges loose files that were added as separate tracks.
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
+- **Progress you can see**: scans, downloads, fingerprinting and tagging show a progress bar with time left in the app, and can be cancelled.
 - **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried.
 - **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts, and a choice of audio output device.
 - **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, and preview the cover of the selected song.
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
 - **Stats dashboard**: a self-contained HTML page with charts.
-- **Share**: print links for a playlist, post it to a Discord channel through a webhook, or show what you are playing on your Discord profile (Rich Presence, opt-in).
+- **Share**: print links for a playlist, post it to a Discord channel through a webhook, or show what you are playing, with the album cover, on your Discord profile (Rich Presence, opt-in).
 - **Export** `.m3u`, including smart playlists.
 
 ## Install
@@ -68,7 +69,7 @@ Run `musiclib <command> --help` for every option. Other commands: `playlists`, `
 If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
 
 ## Desktop app
-`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips; *Player > Audio output* picks the speakers or headphones. The panel on the right previews the selected song's cover (click to enlarge) and has the **Queue** tab. Right-click songs for *Play next*, *Add to queue*, *Add to playlist* and *Remove from playlist*; the **Playlists** menu creates, renames and deletes playlists you made (imported Spotify/YouTube playlists stay read-only). Imports, scans, downloads and playlist updates run in the background. View > theme switches dark/light.
+`musiclib-gui` (or double-click `MusicLibrary.bat`). Filter by owner, playlist (or ★ smart playlist) and All/Local/Missing; click a column header to sort; search by song, playlist or owner. Double-click a track to play it; tracks with no local file open their Spotify/YouTube link. Space plays/pauses, Ctrl+Left/Right skips; *Player > Audio output* picks the speakers or headphones. The panel on the right previews the selected song's cover (click to enlarge) and has the **Queue** tab. Right-click songs for *Play next*, *Add to queue*, *Add to playlist* and *Remove from playlist*; the **Playlists** menu creates, renames and deletes playlists you made (imported Spotify/YouTube playlists stay read-only). Imports, scans, downloads and playlist updates run in the background: the status bar shows a progress bar with the count and an estimate of the time left, and scans, downloads, fingerprinting and tag writing have a **Cancel** button (downloads already running finish first, nothing is lost). View > theme switches dark/light.
 
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.

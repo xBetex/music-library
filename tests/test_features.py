@@ -993,3 +993,55 @@ def test_presence_without_cover_or_lookup_is_unchanged(fake_discord):
     finally:
         p.stop()
     assert updates()[0]["large_image"] == "logo"                      # falls back to the configured image
+
+
+# --- progress and cancelling --------------------------------------------------------
+def test_download_reports_counts_and_cancel_skips_the_rest(monkeypatch, tmp_path):
+    l = lib()
+    for i in range(6):
+        l.upsert_track("A", f"s{i}")
+    cancel = threading.Event()
+    counts = []
+
+    def fake_download(row, dest, **kw):
+        time.sleep(0.05)  # real downloads take a while; later tracks must still be waiting when cancel is set
+        if row["title"] == "s1":
+            raise RuntimeError("boom")
+        return str(tmp_path / f"{row['title']}.mp3")
+
+    monkeypatch.setattr(download, "download_track", fake_download)
+
+    def on_count(done, total):
+        counts.append((done, total))
+        if done == 2:
+            cancel.set()
+
+    log = tmp_path / "failed.json"
+    ok, failed = download.download_missing(l, tmp_path, workers=1, failed_log=str(log), progress=lambda m: None,
+                                           on_count=on_count, cancel=cancel)
+    assert counts[0] == (1, 6) and counts[-1][0] < 6       # stopped before the end
+    assert ok + len(failed) == counts[-1][0] and len(failed) == 1
+    assert [e["title"] for e in download.load_failed(log)] == ["s1"]   # cancelled tracks are not logged as failures
+
+
+def test_download_without_progress_arguments_still_works(monkeypatch, tmp_path):
+    l = lib()
+    l.upsert_track("A", "x")
+    monkeypatch.setattr(download, "download_track", lambda row, dest, **kw: str(tmp_path / "x.mp3"))
+    assert download.download_missing(l, tmp_path, workers=1, progress=lambda m: None) == (1, [])
+
+
+def test_scan_reports_counts_and_can_be_cancelled(tmp_path):
+    from musiclib import files
+
+    for i in range(5):
+        (tmp_path / f"Artist - Song {i}.mp3").write_bytes(b"x")
+    l = lib()
+    counts = []
+    out = files.scan_folder(l, tmp_path, on_count=lambda d, t: counts.append((d, t)))
+    assert out["orphans"] == 5 and counts[0] == (0, 5) and len(counts) == 5
+    cancel = threading.Event()
+    l2 = lib()
+    out = files.scan_folder(l2, tmp_path, cancel=cancel, on_count=lambda d, t: cancel.set() if d == 2 else None)
+    assert out["cancelled"] is True and 0 < out["orphans"] < 5
+    assert l2.stats()["tracks"] == out["orphans"]                       # what was done is kept

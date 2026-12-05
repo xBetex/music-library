@@ -4,6 +4,7 @@ import os
 import queue
 import tempfile
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -32,8 +33,32 @@ PRESETS = [
 ]
 
 
+class _Job:
+    """What a background task gets to report back: call it with a message, `.count(done, total)` for
+    progress, and watch `.cancel` (an Event the Cancel button sets). Safe to use from the worker thread."""
+
+    def __init__(self, q):
+        self._q = q
+        self.cancel = threading.Event()
+        self._last = 0.0
+
+    def __call__(self, message):
+        self._q.put(("log", message))
+
+    def count(self, done, total):
+        now = time.monotonic()
+        if done >= total or now - self._last >= 0.1:  # a scan of 20,000 files must not flood the UI
+            self._last = now
+            self._q.put(("count", done, total))
+
+
 def _fmt(r):
     return f"{r['artist']} - {r['title']}" if r["artist"] else r["title"]
+
+
+def _eta(sec):
+    sec = int(sec)
+    return f"{sec // 3600}h {sec % 3600 // 60}m" if sec >= 3600 else f"{sec // 60}m {sec % 60:02d}s" if sec >= 60 else f"{sec}s"
 
 
 def _mmss(sec):
@@ -83,7 +108,20 @@ class App(tk.Tk):
         # bottom first so it keeps its space when the window shrinks
         self._build_player_bar()
         self.status = tk.StringVar()
-        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(side="bottom", fill="x")
+        statusbar = ttk.Frame(self, style="Status.TFrame")
+        statusbar.pack(side="bottom", fill="x")
+        ttk.Label(statusbar, textvariable=self.status, style="Status.TLabel", anchor="w").pack(
+            side="left", fill="x", expand=True)
+        # progress of the running background task; only packed while one is running
+        self.progress_box = ttk.Frame(statusbar, style="Status.TFrame")
+        self.progress_text = tk.StringVar()
+        ttk.Label(self.progress_box, textvariable=self.progress_text, style="Status.TLabel").pack(side="left", padx=(0, 6))
+        self.progress = ttk.Progressbar(self.progress_box, length=180, mode="determinate")
+        self.progress.pack(side="left", padx=(0, 8))
+        self.cancel_btn = ttk.Button(self.progress_box, text="Cancel", style="Side.TButton", width=8,
+                                     command=self._cancel_job)
+        self.cancel_btn.pack(side="left", padx=(0, 6), pady=1)
+        self._job = None
         self.detail = tk.StringVar()
         ttk.Label(self, textvariable=self.detail, style="Dim.TLabel", anchor="w", wraplength=1100,
                   padding=(10, 4)).pack(side="bottom", fill="x")
@@ -469,7 +507,7 @@ class App(tk.Tk):
             ttk.Button(row, text=text, style="Side.TButton", width=w, command=cmd).pack(side="left", fill="x",
                                                                                          expand=True, padx=1)
         self.queue_then = tk.StringVar()
-        ttk.Label(parent, textvariable=self.queue_then, style="Dim.TLabel", wraplength=PREVIEW).pack(side="bottom", fill="x")
+        ttk.Label(parent, textvariable=self.queue_then, style="Dim.TLabel", wraplength=PREVIEW + 60).pack(side="bottom", fill="x")
         self.queue_title = tk.StringVar()
         ttk.Label(parent, textvariable=self.queue_title, style="Section.TLabel").pack(side="top", anchor="w")
         wrap = ttk.Frame(parent)
@@ -498,7 +536,8 @@ class App(tk.Tk):
                 self.queue_list.selection_set(i)
         nxt = self.player.peek_context()
         if nxt is not None and self.player.current is not None:
-            self.queue_then.set(f"Then: {_fmt(nxt)}")
+            text = f"{'After queue' if n else 'Next'}: {_fmt(nxt)}"
+            self.queue_then.set(text if len(text) <= 34 else text[:33] + "…")
         else:
             self.queue_then.set("" if n else "Right-click a song: Play next / Add to queue")
 
@@ -835,18 +874,22 @@ class App(tk.Tk):
         return out
 
     # ---- background work --------------------------------------------------
-    def run_bg(self, label, fn, on_done=None):
-        """Run fn(lib, log) in a thread with its own DB connection; result shown when done."""
+    def run_bg(self, label, fn, on_done=None, cancellable=False):
+        """Run fn(lib, job) in a thread with its own DB connection; result shown when done.
+        `job(message)` updates the status line, `job.count(done, total)` the progress bar (without it the
+        bar just shows activity) and `job.cancel` is set when the user presses Cancel (if `cancellable`)."""
         if self.busy:
             messagebox.showinfo("Busy", "Another task is still running.")
             return
         self.busy = True
         self.status.set(label + " ...")
+        job = self._job = _Job(self.q)
+        self._progress_start(label, cancellable)
 
         def work():
             lib = Library(self.db_path)
             try:
-                self.q.put(("done", label, fn(lib, lambda m: self.q.put(("log", m))), on_done))
+                self.q.put(("done", label, fn(lib, job), on_done))
             except Exception as exc:
                 self.q.put(("error", label, str(exc), None))
             finally:
@@ -854,20 +897,64 @@ class App(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
+    # ---- progress bar in the status bar -----------------------------------------
+    def _progress_start(self, label, cancellable):
+        self._progress_label = label
+        self._progress_t0 = time.monotonic()
+        self.progress_text.set(label)
+        self.progress.configure(mode="indeterminate")
+        self.progress.start(12)
+        self.cancel_btn.configure(state="normal")
+        if cancellable:
+            self.cancel_btn.pack(side="left", padx=(0, 6), pady=1)
+        else:
+            self.cancel_btn.pack_forget()
+        self.progress_box.pack(side="right")
+
+    def _progress_count(self, done, total):
+        if total <= 0:
+            return
+        if str(self.progress.cget("mode")) != "determinate":
+            self.progress.stop()
+            self.progress.configure(mode="determinate")
+        self.progress.configure(maximum=total, value=done)
+        eta = ""
+        elapsed = time.monotonic() - self._progress_t0
+        if done >= 3 and elapsed > 3 and done < total:
+            eta = f" · about {_eta(elapsed / done * (total - done))} left"
+        cancelling = self._job is not None and self._job.cancel.is_set()
+        self.progress_text.set(f"{'Cancelling... ' if cancelling else ''}{self._progress_label}: {done}/{total}{eta}")
+
+    def _progress_end(self):
+        self.progress.stop()
+        self.progress_box.pack_forget()
+        self.progress_text.set("")
+
+    def _cancel_job(self):
+        if self._job is not None and not self._job.cancel.is_set():
+            self._job.cancel.set()
+            self.cancel_btn.configure(state="disabled")
+            self.progress_text.set("Cancelling... (tracks already in progress finish first)")
+
     def _pump(self):
         try:
             while True:
                 kind, *rest = self.q.get_nowait()
                 if kind == "log":
                     self.status.set(rest[0][:200])
+                elif kind == "count":
+                    self._progress_count(*rest)
                 else:
+                    cancelled = self._job is not None and self._job.cancel.is_set()
                     self.busy = False
+                    self._progress_end()
                     self.refresh_playlists()
                     self.refresh()
                     if kind == "done" and rest[2]:
                         rest[2](rest[1])
                     else:
-                        (messagebox.showerror if kind == "error" else messagebox.showinfo)(rest[0], str(rest[1]))
+                        text = str(rest[1]) + ("\n\n(Cancelled before it finished.)" if cancelled and kind == "done" else "")
+                        (messagebox.showerror if kind == "error" else messagebox.showinfo)(rest[0], text)
         except queue.Empty:
             pass
         self.after(100, self._pump)
@@ -1382,7 +1469,8 @@ class App(tk.Tk):
     def scan(self):
         folder = filedialog.askdirectory(title="Music folder to scan")
         if folder:
-            self.run_bg("Scanning (can take minutes)", lambda lib, log: files.scan_folder(lib, folder))
+            self.run_bg("Scanning", lambda lib, job: files.scan_folder(lib, folder, on_count=job.count, cancel=job.cancel),
+                        cancellable=True)
 
     def prune(self):
         self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")
@@ -1430,7 +1518,8 @@ class App(tk.Tk):
         if not fingerprint.fpcalc_path():
             return self._need_fpcalc()
         self.run_bg("Fingerprinting local files (can take a long time)",
-                    lambda lib, log: "Fingerprinted %d, failed %d" % fingerprint.fingerprint_library(lib, progress=log))
+                    lambda lib, job: "Fingerprinted %d, failed %d" % fingerprint.fingerprint_library(
+                        lib, progress=job, on_count=job.count, cancel=job.cancel), cancellable=True)
 
     def _dedupe_dialog(self, groups, how, show_path=False):
         win = self._toplevel(f"{len(groups)} duplicate groups ({how})", "960x520")
@@ -1462,8 +1551,9 @@ class App(tk.Tk):
             return messagebox.showinfo("Tags", "All local files already have artist and title tags.")
         if messagebox.askyesno("Write tags", f"{n} file(s) have an empty artist/title tag.\n"
                                              "Fill them in from the library (existing tags are kept)?"):
-            self.run_bg("Writing tags", lambda lib, log: "Tagged %d file(s)." % len(
-                tags.tag_library(lib, pl, apply=True, progress=log)[1]))
+            self.run_bg("Writing tags", lambda lib, job: "Tagged %d file(s)." % len(
+                tags.tag_library(lib, pl, apply=True, progress=job, on_count=job.count, cancel=job.cancel)[1]),
+                cancellable=True)
 
     # ---- downloads --------------------------------------------------------------
     def _ask_dest(self):
@@ -1490,9 +1580,10 @@ class App(tk.Tk):
             return
         if not messagebox.askyesno("Download", f"Download {len(rows)} missing track(s) as tagged mp3 into\n{dest}?"):
             return
-        self.run_bg("Downloading", lambda lib, log: "ok %d, failed %d%s" % (
+        self.run_bg("Downloading", lambda lib, job: "ok %d, failed %d%s" % (
             lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
-            dl.download_missing(lib, dest, progress=log, failed_log=FAILED_LOG, rows=rows)))
+            dl.download_missing(lib, dest, progress=job, failed_log=FAILED_LOG, rows=rows,
+                                on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def retry_failed(self):
         entries = dl.load_failed(FAILED_LOG)
@@ -1501,8 +1592,9 @@ class App(tk.Tk):
         dest = self._ask_dest()
         if not dest:
             return
-        self.run_bg(f"Retrying {len(entries)} failed download(s)", lambda lib, log: "ok %d, still failing %d" % (
-            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, FAILED_LOG, progress=log)))
+        self.run_bg("Retrying downloads", lambda lib, job: "ok %d, still failing %d" % (
+            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, FAILED_LOG, progress=job,
+                                                         on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def export_m3u(self):
         pl = self._smart_name() or self._playlist_arg()

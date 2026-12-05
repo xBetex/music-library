@@ -76,14 +76,20 @@ class _Pending:
                     break
 
 
-def scan_folder(lib, root, fuzzy=90, add_orphans=True) -> dict:
-    """Link audio files under root to library tracks. Unmatched files become local-only tracks."""
+def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None) -> dict:
+    """Link audio files under root to library tracks. Unmatched files become local-only tracks.
+    on_count(done, total) reports progress; set `cancel` (an Event) to stop early (what was done is kept)."""
     root = Path(root)
     files = [Path(d) / f for d, _, fs in os.walk(root) for f in fs if Path(f).suffix.lower() in AUDIO_EXT]
     pending = _Pending(lib.conn.execute("SELECT id,artist,title,duration FROM tracks WHERE local_path IS NULL"))
     summary = {"files": len(files), "matched": 0, "fuzzy": 0, "orphans": 0}
     with lib.tx():
-        for p in files:
+        for n, p in enumerate(files, 1):
+            if cancel is not None and cancel.is_set():
+                summary["cancelled"] = True
+                break
+            if on_count:
+                on_count(n - 1, len(files))
             artist, title, dur = read_tags(p)
             if not title:
                 continue

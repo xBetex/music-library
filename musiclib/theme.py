@@ -40,6 +40,9 @@ def apply(root, name="dark"):
     st.configure("CardDim.TLabel", background=p["surface"], foreground=p["fg2"])
     st.configure("Title.TLabel", background=p["surface"], foreground=p["fg"], font=FONT_BOLD)
     st.configure("Section.TLabel", background=p["bg"], foreground=p["fg2"], font=("Segoe UI", 8, "bold"))
+    st.configure("Status.TFrame", background=p["surface2"])
+    st.configure("Horizontal.TProgressbar", background=p["accent"], troughcolor=p["surface"],
+                 bordercolor=p["surface2"], lightcolor=p["accent"], darkcolor=p["accent"], thickness=10)
     st.configure("Status.TLabel", background=p["surface2"], foreground=p["fg2"], padding=(8, 3))
 
     st.configure("TButton", background=p["surface2"], foreground=p["fg"], bordercolor=p["surface2"],

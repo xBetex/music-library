@@ -40,7 +40,7 @@ def write_tags(path, artist, title, overwrite=False):
     return written
 
 
-def tag_library(lib, playlist=None, overwrite=False, apply=False, progress=None):
+def tag_library(lib, playlist=None, overwrite=False, apply=False, progress=None, on_count=None, cancel=None):
     """Compare each local file's tags with the library. Returns (to_change, changed) lists of
     (track row, fields). With apply=False nothing is written (preview)."""
     import mutagen
@@ -67,7 +67,11 @@ def tag_library(lib, playlist=None, overwrite=False, apply=False, progress=None)
             todo.append((r, fields))
     changed = []
     if apply:
-        for r, fields in todo:
+        for n, (r, fields) in enumerate(todo):
+            if cancel is not None and cancel.is_set():
+                break
+            if on_count:
+                on_count(n, len(todo))
             try:
                 done = write_tags(r["local_path"], r["artist"], r["title"], overwrite=overwrite)
             except Exception as exc:  # unreadable/locked file: report and carry on

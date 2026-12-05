@@ -164,16 +164,19 @@ def _update_failed_log(failed_log, attempted_keys, failures):
 
 
 def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
-                   auto_cookies, embed_art, strict_match):
+                   auto_cookies, embed_art, strict_match, on_count=None, cancel=None):
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     strategy = CookieStrategy(cookies_from_browser, cookies_file, auto=auto_cookies)
-    ok, failed = 0, []
+    ok, failed, attempted = 0, [], set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(download_track, r, dest, strategy=strategy, embed_art=embed_art,
                                strict_match=strict_match): r for r in rows}
         for fut in as_completed(futures):
+            if fut.cancelled():
+                continue  # cancelled before it started: not attempted, not failed
             r = futures[fut]
+            attempted.add(r["key"])
             try:
                 path = fut.result()
                 with lib.tx():
@@ -183,14 +186,20 @@ def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_
             except Exception as e:  # keep going; report at the end
                 failed.append({"artist": r["artist"], "title": r["title"], "error": str(e)[:200]})
                 progress(f"[fail] {r['artist']} - {r['title']}: {str(e)[:80]}")
-    _update_failed_log(failed_log, {r["key"] for r in rows}, failed)
+            if on_count:
+                on_count(ok + len(failed), len(rows))
+            if cancel is not None and cancel.is_set():
+                for f in futures:  # downloads already running finish; the rest never start
+                    f.cancel()
+    _update_failed_log(failed_log, attempted, failed)
     return ok, failed
 
 
 def download_missing(lib, dest, playlist=None, limit=None, workers=4, failed_log=None, progress=print,
                      cookies_from_browser=None, cookies_file=None, auto_cookies=True, embed_art=True,
-                     strict_match=True, rows=None):
+                     strict_match=True, rows=None, on_count=None, cancel=None):
     """Download every track without a local file (or just `rows`, e.g. a smart playlist's).
+    on_count(done, total) reports progress; set `cancel` (an Event) to stop starting new downloads.
     Returns (ok, failed list)."""
     if rows is None:
         rows = lib.tracks(playlist=playlist, local=False)
@@ -198,12 +207,12 @@ def download_missing(lib, dest, playlist=None, limit=None, workers=4, failed_log
     if limit:
         rows = rows[:limit]
     return _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
-                          auto_cookies, embed_art, strict_match)
+                          auto_cookies, embed_art, strict_match, on_count, cancel)
 
 
 def retry_failed(lib, dest, failed_log="failed_downloads.json", workers=4, progress=print,
                  cookies_from_browser=None, cookies_file=None, auto_cookies=True, embed_art=True,
-                 strict_match=True):
+                 strict_match=True, on_count=None, cancel=None):
     """Retry every track listed in the failure log that still has no local file.
     Returns (ok, failed list, skipped) - skipped = log entries no longer relevant."""
     rows, skipped = [], 0
@@ -219,5 +228,5 @@ def retry_failed(lib, dest, failed_log="failed_downloads.json", workers=4, progr
                                         for e in load_failed(failed_log)}, [])
         return 0, [], skipped
     ok, failed = _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser,
-                                cookies_file, auto_cookies, embed_art, strict_match)
+                                cookies_file, auto_cookies, embed_art, strict_match, on_count, cancel)
     return ok, failed, skipped

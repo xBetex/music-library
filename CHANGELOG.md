@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Progress bar in the status bar for scans, downloads, retries, fingerprinting and tag writing: `done/total`, an estimate of
+  the time left, and a Cancel button (downloads already running finish, the rest never start, cancelled tracks are not
+  logged as failures). Imports show a moving bar.
+
 ## 0.4.0 - 2026-12-05
 - Cover preview: the side panel shows the embedded cover of the selected song (click it to enlarge); with nothing
   selected it shows the playing one.

@@ -63,7 +63,7 @@ def similarity(a, b, max_offset=8, min_overlap=60):
     return best
 
 
-def fingerprint_library(lib, progress=None, limit=None):
+def fingerprint_library(lib, progress=None, limit=None, on_count=None, cancel=None):
     """Compute and store fingerprints for local files that lack one. Returns (done, failed)."""
     exe = fpcalc_path()
     if not exe:
@@ -75,7 +75,11 @@ def fingerprint_library(lib, progress=None, limit=None):
     if limit:
         rows = rows[:limit]
     done = failed = 0
-    for r in rows:
+    for n, r in enumerate(rows):
+        if cancel is not None and cancel.is_set():
+            break
+        if on_count:
+            on_count(n, len(rows))
         if not Path(r["local_path"]).exists():
             continue
         try:
