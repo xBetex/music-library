@@ -45,6 +45,9 @@ musiclib-gui = "musiclib.gui:main"
 [tool.setuptools]
 packages = ["musiclib"]
 
+[tool.setuptools.package-data]
+musiclib = ["assets/*"]
+
 [tool.setuptools.dynamic]
 version = { attr = "musiclib.__version__" }
 

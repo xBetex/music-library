@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 - 2026-12-08
+- **App icon and tray** (Windows): the window, dialogs and taskbar now show the musiclib icon (two beamed notes) instead of
+  the Python feather, and the app puts an icon in the notification area. The **close button hides the window to the tray**
+  and the music keeps playing; left-click the tray icon to show or hide the window, right-click for *Play / pause*, *Next*,
+  *Previous*, *Random pick* and *Quit* (the tooltip shows the song). *View > Close button hides the window to the tray* turns
+  that off, and *File > Quit* always quits. The icon is drawn by `tools/make_icon.py`.
+
 ## 0.6.0 - 2026-12-05
 - **Play history**: every listen is now logged with its date and time (new `plays` table; existing databases are upgraded
   automatically and each song's last known listen becomes its first entry). The app has a **History** tab next to Queue and

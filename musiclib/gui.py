@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import art, export, files, history, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme
+from . import art, export, files, history, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme, tray
 from . import player as audio
 from .db import Library
 
@@ -79,8 +79,10 @@ def _mmss(sec):
 
 class App(tk.Tk):
     def __init__(self, db_path=DB_PATH):
+        tray.set_app_id()
         super().__init__()
         self.title("Music Library")
+        self._set_icon()
         self.geometry("1280x780")
         self.minsize(1000, 640)
         self.db_path = db_path
@@ -106,12 +108,13 @@ class App(tk.Tk):
         self._build()
         self._init_presence()
         self._init_hotkeys()
+        self._init_tray()
         self._build_menu()
         self._bind_keys()
         self.refresh_playlists()
         self.refresh()
         self._update_preview()
-        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.protocol("WM_DELETE_WINDOW", self._on_window_close)
         self.after(100, self._pump)
         self.after(250, self._tick)
 
@@ -356,6 +359,9 @@ class App(tk.Tk):
                           command=self._toggle_presence_art)
         m.add_command(label="Discord Application ID...", command=self._ask_client_id)
         m.add_command(label="Stats dashboard (opens in browser)", command=self.show_stats)
+        m.add_separator()
+        m.add_checkbutton(label="Close button hides the window to the tray (music keeps playing)",
+                          variable=self.close_to_tray, command=self._toggle_close_to_tray)
         m = menu("Help")
         m.add_command(label="Smart playlist query help", command=lambda: messagebox.showinfo("Smart playlists", smart.help_text()))
 
@@ -391,6 +397,67 @@ class App(tk.Tk):
         # the same Ctrl+Alt+arrows as the global hotkeys, for when those are off or unavailable
         for key, action in (("Up", "play_pause"), ("Right", "next"), ("Left", "previous"), ("Down", "random")):
             self.bind_all(f"<Control-Alt-{key}>", lambda e, a=action: self._hotkey(a))
+
+    # ---- window icon and system tray (the close button hides the window; the tray icon brings it back) ----
+    def _set_icon(self):
+        try:
+            if os.name == "nt":
+                self.iconbitmap(default=str(tray.ICON_PATH))
+            else:
+                self._icon_img = tk.PhotoImage(file=str(tray.ICON_PATH.with_suffix(".png")))
+                self.iconphoto(True, self._icon_img)
+        except tk.TclError:
+            pass
+
+    def _init_tray(self):
+        self.tray = tray.Tray(lambda action: self.q.put(("tray", action)))
+        self.close_to_tray = tk.BooleanVar(value=self.lib.get_setting("close_to_tray", "1") == "1")
+        self._tray_told = False
+        self.tray.start()
+
+    def _toggle_close_to_tray(self):
+        self.lib.set_setting("close_to_tray", "1" if self.close_to_tray.get() else "0")
+
+    def _on_window_close(self):
+        if self.close_to_tray.get() and self.tray.running:
+            self.hide_window()
+        else:
+            self._close()
+
+    def hide_window(self):
+        self.withdraw()
+        if not self._tray_told:
+            self._tray_told = True
+            self.tray.notify("musiclib is still running", "The music keeps playing. Click the tray icon to open the "
+                             "window again, or right-click it to quit.")
+
+    def show_window(self):
+        self.deiconify()
+        self.state("normal")
+        self.lift()
+        self.focus_force()
+
+    def toggle_window(self):
+        if self.state() == "withdrawn" or self.state() == "iconic" or not self.winfo_viewable():
+            self.show_window()
+        else:
+            self.hide_window()
+
+    def _tray_action(self, action):
+        if action == "toggle_window":
+            self.toggle_window()
+        elif action == "quit":
+            self._close()
+        else:
+            self._hotkey(action)
+
+    def _tray_tooltip(self, row, state):
+        if not getattr(self, "tray", None):
+            return
+        text = "musiclib"
+        if row is not None:
+            text = ("" if state == "playing" else "(paused) ") + _fmt(row)
+        self.tray.set_tooltip(text[:120])
 
     # ---- global hotkeys (Ctrl+Alt + arrows, work while another window has focus) ----------
     def _init_hotkeys(self):
@@ -1508,6 +1575,8 @@ class App(tk.Tk):
                     self._progress_count(*rest)
                 elif kind == "hotkey":
                     self._hotkey(rest[0])
+                elif kind == "tray":
+                    self._tray_action(rest[0])
                 else:
                     cancelled = self._job is not None and self._job.cancel.is_set()
                     self.busy = False
@@ -1542,6 +1611,7 @@ class App(tk.Tk):
             self.player.seek(self.seek_var.get())
 
     def _player_changed(self, row, state):
+        self._tray_tooltip(row, state)
         if row is None:
             self.now_title.set("Nothing playing")
             self.now_artist.set("Double-click a track, or press Random pick")
@@ -1755,6 +1825,7 @@ class App(tk.Tk):
     def _close(self):
         try:
             self.hotkeys.stop()
+            self.tray.stop()
             self.player.close()
             self.presence.stop()
         finally:

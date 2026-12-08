@@ -1348,3 +1348,44 @@ def test_cli_history(tmp_path, capsys):
     assert Library(db).history_count() == 1
     assert cli.main(["--db", db, "history", "--clear", "--yes"]) == 0
     assert Library(db).history_count() == 0
+
+
+# --- icon and tray ------------------------------------------------------------------------
+def test_app_icon_is_a_multi_size_ico_and_png():
+    from musiclib import tray
+
+    data = tray.ICON_PATH.read_bytes()                       # ICONDIR: 0, 1, count; then 16 bytes per image (width first)
+    count = struct.unpack_from("<HHH", data)[2]
+    assert struct.unpack_from("<HH", data) == (0, 1)
+    widths = {data[6 + 16 * i] or 256 for i in range(count)}   # a stored width of 0 means 256
+    assert {16, 32, 256} <= widths
+    assert tray.ICON_PATH.with_suffix(".png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the tray icon is Windows only")
+def test_tray_icon_starts_reports_clicks_and_stops():
+    import ctypes
+
+    from musiclib import tray
+
+    got = []
+    t = tray.Tray(got.append)
+    assert t.start() and t.running
+    t.set_tooltip("musiclib - test")
+    post = ctypes.windll.user32.PostMessageW
+    post.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    post(t.hwnd, tray.WM_TRAY, 1, tray.WM_LBUTTONUP)          # a left click on the icon
+    deadline = time.time() + 3
+    while not got and time.time() < deadline:
+        time.sleep(0.02)
+    assert got == ["toggle_window"]
+    t.stop()
+    assert not t.running
+
+
+def test_tray_menu_actions_are_player_actions():
+    from musiclib import hotkeys, tray
+
+    actions = [m[0] for m in tray.MENU if m]
+    assert {"toggle_window", "quit"} <= set(actions)
+    assert set(actions) - {"toggle_window", "quit"} <= set(hotkeys.ACTION_LABELS)
