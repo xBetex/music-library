@@ -147,6 +147,14 @@ def main(argv=None):
         lib.close()
 
 
+def _too_large(total, args):
+    """The size guard: more than LARGE_DOWNLOAD songs needs --yes. True (after saying so) when it stops here."""
+    if total > dl.LARGE_DOWNLOAD and not args.yes:
+        print(f"{total} songs is more than {dl.LARGE_DOWNLOAD} (about {total * 6 / 1024:.0f} GB); add --yes to go ahead.")
+        return True
+    return False
+
+
 def _dl_kwargs(args):
     return dict(cookies_from_browser=args.cookies_from_browser, cookies_file=args.cookies,
                 auto_cookies=not args.no_auto_cookies, embed_art=not args.no_art, strict_match=not args.loose)
@@ -166,8 +174,14 @@ def _run(args, lib):
             note = f" ({r['total'] - r['listed']} not shown on the page)" if r["total"] > r["listed"] else ""
             print(f"{u}: {len(r['imported'])} playlists, {r['tracks']} tracks, {len(r['failed'])} failed{note}")
     elif c == "import-youtube":
+        bad = 0
         for u in args.urls:
-            print(importers.import_youtube(lib, u))
+            try:
+                print(importers.import_youtube(lib, u))
+            except ValueError as exc:  # unreadable or not a playlist: say why and go on with the others
+                print(exc)
+                bad += 1
+        return 1 if bad else 0
     elif c == "scan":
         print(files.scan_folder(lib, args.folder, add_orphans=not args.no_orphans))
     elif c == "prune":
@@ -215,12 +229,16 @@ def _run(args, lib):
             plan = dl.plan_playlists(lib, pls)
             total = sum(len(v) for v in plan.values())
             print(f"{total} missing song(s) in {len(pls)} playlist(s), one folder each under {args.dest}")
-            if total > dl.LARGE_DOWNLOAD and not args.yes:
-                print(f"That is more than {dl.LARGE_DOWNLOAD} songs; add --yes to go ahead.")
+            if _too_large(total, args):
                 return 1
             ok, failed = dl.download_playlists(lib, args.dest, pls, workers=args.workers, failed_log=args.failed_log,
                                                **_dl_kwargs(args))
         else:
+            total = len(lib.tracks(playlist=pls[0] if pls else None, local=False))
+            if args.limit:
+                total = min(total, args.limit)
+            if _too_large(total, args):
+                return 1
             ok, failed = dl.download_missing(lib, args.dest, pls[0] if pls else None, args.limit, args.workers,
                                              args.failed_log, **_dl_kwargs(args))
         print(f"downloaded {ok}, failed {len(failed)}" + (f" (see {args.failed_log}; `retry-failed` tries again)" if failed else ""))
@@ -245,7 +263,11 @@ def _run(args, lib):
         if not row or not row["url"]:
             print("playlist not found or has no URL")
             return 1
-        name, owner, remote = sync.fetch_remote(row["url"], row["source"])
+        try:
+            name, owner, remote = sync.fetch_remote(row["url"], row["source"])
+        except ValueError as exc:
+            print(exc)
+            return 1
         d = sync.diff_playlist(lib, args.playlist, remote)
         print(f"online {d['remote_total']} | library {d['library_total']} | new {len(d['new'])} | gone {len(d['gone'])}")
         for t in d["new"]:

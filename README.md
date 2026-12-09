@@ -144,6 +144,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - Dedupe is conservative but not perfect (e.g. *Purple Pills*/*Purple Hills*); always review before `--apply`.
 - The Spotify importer reads the public web page, not the official API, so it can break when Spotify changes the page. No Spotify or YouTube login is needed, and creating playlists on those services is not supported.
 - Upgrading from an older `library.db`: new columns are added automatically on first start. Keep a copy of the file if it matters to you.
+- While the app or a command runs, `library.db-wal` and `library.db-shm` sit next to the database (SQLite's write-ahead log); they go away when it closes. Copy `library.db` for a backup when musiclib is closed, and keep the database on a local disk rather than a network share.
 - The built-in player cannot play m4a/wma/aac; those open in your system player.
 - The queue is not saved when you close the app.
 - Global hotkeys take `Ctrl+Alt`+arrows away from other programs while musiclib runs (editors use them for multi-cursor editing, some graphics drivers for screen rotation); switch them off under *Player* if that bothers you.

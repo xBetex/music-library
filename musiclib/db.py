@@ -50,6 +50,12 @@ CREATE TABLE IF NOT EXISTS settings(
     key TEXT PRIMARY KEY,
     value TEXT
 );
+-- keys of tracks that were merged into another one: importing that spelling again finds the kept track
+CREATE TABLE IF NOT EXISTS track_aliases(
+    key TEXT PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_alias_track ON track_aliases(track_id);
 """
 
 # Columns added after the first release; existing databases get them via ALTER TABLE.
@@ -79,6 +85,12 @@ class Library:
         self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
+        if self.path != ":memory:":
+            # write-ahead log: the app can read (and briefly write) while a background task is saving
+            try:
+                self.conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.DatabaseError:
+                pass  # e.g. a read-only folder: the default journal still works
         fresh_log = not self.conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='plays'").fetchone()
         self.conn.executescript(SCHEMA)
@@ -124,16 +136,15 @@ class Library:
         if not title:
             raise ValueError("title required")
         key = track_key(artist, title)
-        row = self.conn.execute("SELECT id FROM tracks WHERE key=?", (key,)).fetchone()
+        tid = self.track_id_for_key(key)
         col = _url_column(url)
-        if row is None:
+        if tid is None:
             cur = self.conn.execute(
                 "INSERT INTO tracks(artist,title,key,local_path,duration,added_at) VALUES(?,?,?,?,?,?)",
                 (artist, title, key, local_path, duration, time.time()),
             )
             tid = cur.lastrowid
         else:
-            tid = row["id"]
             if local_path:
                 self.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (local_path, tid))
             if duration:  # a real file's length beats an online estimate; otherwise only fill gaps
@@ -142,6 +153,17 @@ class Library:
         if col:
             self.conn.execute(f"UPDATE tracks SET {col}=COALESCE({col}, ?) WHERE id=?", (url, tid))
         return tid
+
+    def track_id_for_key(self, key):
+        """Id of the track a normalised key belongs to: its own key, or the key of a duplicate that was merged
+        into it (so merged songs stay merged when a playlist is imported or updated again). None if unknown."""
+        row = self.conn.execute("SELECT id FROM tracks WHERE key=?", (key,)).fetchone()
+        if row is None:
+            row = self.conn.execute("SELECT track_id FROM track_aliases WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def track_id(self, artist, title):
+        return self.track_id_for_key(track_key(artist or "", title or ""))
 
     def upsert_playlist(self, name, url=None, source=None, owner=None) -> int:
         row = self.conn.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
@@ -314,6 +336,9 @@ class Library:
         links = [(r[0], r[1]) for r in self.conn.execute(
             "SELECT playlist_id, position FROM playlist_tracks WHERE track_id=?", (drop_id,))]
         self.conn.execute("UPDATE plays SET track_id=? WHERE track_id=?", (keep_id, drop_id))  # before the cascade
+        # the dropped spelling (and any it had absorbed) now means the kept track
+        self.conn.execute("UPDATE track_aliases SET track_id=? WHERE track_id=?", (keep_id, drop_id))
+        self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (d["key"], keep_id))
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
         for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint"):
             if k[col] is None and d[col] is not None:

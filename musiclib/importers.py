@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from .normalize import split_filename
@@ -36,13 +37,23 @@ def import_legacy_json(lib, path) -> dict:
     return summary
 
 
+_YT_LIST = re.compile(r"[?&]list=([\w-]+)")
+
+
+def _source_id(url):
+    """What identifies an online playlist: YouTube's list id (the same playlist has links of several shapes,
+    e.g. playlist?list=X and watch?v=Y&list=X), otherwise the link itself."""
+    m = _YT_LIST.search(url or "")
+    return m.group(1) if m else (url or "").strip().rstrip("/")
+
+
 def _free_name(lib, name, url):
     """Playlist names are unique in the library. Re-importing the same link updates its playlist, but a
     different playlist that happens to have the same name gets "name (1)", "(2)"... instead of being merged."""
     n, candidate = 0, name
     while True:
         row = lib.conn.execute("SELECT url FROM playlists WHERE name=?", (candidate,)).fetchone()
-        if row is None or not url or not row["url"] or row["url"] == url:
+        if row is None or not url or not row["url"] or _source_id(row["url"]) == _source_id(url):
             return candidate
         n += 1
         candidate = f"{name} ({n})"
@@ -102,18 +113,46 @@ def _yt_entry_to_track(entry):
     return out
 
 
-def import_youtube(lib, url) -> dict:
-    """Import a public YouTube playlist (yt-dlp flat extraction, no login)."""
+class _ErrorCollector:
+    """yt-dlp logger that keeps the error messages (with ignoreerrors yt-dlp reports a failure instead of raising)."""
+
+    def __init__(self):
+        self.errors = []
+
+    def debug(self, msg):
+        pass
+
+    info = warning = debug
+
+    def error(self, msg):
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", str(msg))  # yt-dlp colours "ERROR:" on a terminal
+        self.errors.append(re.sub(r"^\s*ERROR:\s*", "", plain).strip())
+
+
+def read_youtube_playlist(url) -> dict:
+    """{"name", "owner", "tracks", "expected"} of a public YouTube playlist (yt-dlp flat extraction, no login).
+    Raises ValueError with a readable reason when the link cannot be read or is not a playlist."""
     import yt_dlp
 
-    opts = {"extract_flat": "in_playlist", "quiet": True, "skip_download": True, "ignoreerrors": True}
+    log = _ErrorCollector()
+    opts = {"extract_flat": "in_playlist", "quiet": True, "skip_download": True, "ignoreerrors": True,
+            "logger": log}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
-    entries = [e for e in (info.get("entries") or []) if e and e.get("title")
-               and e["title"] not in ("[Deleted video]", "[Private video]")]
-    n = lib.add_playlist(
-        info.get("title") or "YouTube playlist",
-        [_yt_entry_to_track(e) for e in entries],
-        url=url, source="YouTube", owner=info.get("uploader") or info.get("channel"),
-    )
-    return {"playlist": info.get("title"), "tracks": n, "expected": len(info.get("entries") or [])}
+    if not info:
+        why = log.errors[-1] if log.errors else "no answer from YouTube"
+        raise ValueError(f"Could not read the YouTube playlist {url}: {why}")
+    if "entries" not in info:
+        raise ValueError(f"{url} is a single video, not a playlist (use a link with 'list=' in it)")
+    raw = info.get("entries") or []
+    entries = [e for e in raw if e and e.get("title") and e["title"] not in ("[Deleted video]", "[Private video]")]
+    return {"name": info.get("title") or "YouTube playlist", "owner": info.get("uploader") or info.get("channel"),
+            "tracks": [_yt_entry_to_track(e) for e in entries], "expected": len(raw)}
+
+
+def import_youtube(lib, url) -> dict:
+    """Import a public YouTube playlist (yt-dlp flat extraction, no login)."""
+    pl = read_youtube_playlist(url)
+    name = _free_name(lib, pl["name"], url)
+    n = lib.add_playlist(name, pl["tracks"], url=url, source="YouTube", owner=pl["owner"])
+    return {"playlist": name, "tracks": n, "expected": pl["expected"]}

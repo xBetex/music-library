@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+- Fix: scanning a big folder no longer freezes the app for a few seconds when a song reaches its play count, and that
+  listen is no longer lost. The scan now saves every 200 files (or half a second) instead of once at the end, the
+  database uses SQLite's write-ahead log, and a listen the busy database refuses is kept and saved a moment later.
+- Fix: a scan could link a song to the wrong file. When a folder held both `Daft Punk - One More Time.mp3` and a near-miss
+  such as `Daft Punk - One More Tyme.mp3`, the second file took the link from the exact match; now an exact match is final.
+- Fix: merged duplicates came back. After `dedupe --apply` or relink, importing the playlist again, `update-playlist` and
+  `retry-failed` recreated the song under its old spelling; merged spellings are now remembered (new `track_aliases`
+  table, added to existing databases automatically), and `update-playlist` no longer lists such a song as new + gone.
+- Fix: a YouTube link that cannot be read (private, deleted, mistyped) now says why instead of failing with
+  `'NoneType' object has no attribute 'get'`, a single-video link is refused instead of becoming an empty playlist, and
+  two different YouTube playlists with the same title are kept apart ("Mix", "Mix (1)") as Spotify ones already were.
+- Fix: `musiclib download <dest>` with no or one `--playlist` now also stops above 500 songs until you add `--yes`.
+
 ## 0.6.1 - 2026-12-08
 - **App icon and tray** (Windows): the window, dialogs and taskbar now show the musiclib icon (two beamed notes) instead of
   the Python feather, and the app puts an icon in the notification area. The **close button hides the window to the tray**

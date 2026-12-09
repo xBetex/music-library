@@ -9,26 +9,34 @@ def fetch_remote(url, source=None):
 
         pl = scrape_playlist_tracks(url)
         return pl["name"], pl["owner"], pl["tracks"]
-    import yt_dlp
-    from .importers import _yt_entry_to_track
+    from .importers import read_youtube_playlist
 
-    opts = {"extract_flat": "in_playlist", "quiet": True, "skip_download": True, "ignoreerrors": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    entries = [e for e in (info.get("entries") or []) if e and e.get("title")
-               and e["title"] not in ("[Deleted video]", "[Private video]")]
-    return info.get("title"), info.get("uploader") or info.get("channel"), [_yt_entry_to_track(e) for e in entries]
+    pl = read_youtube_playlist(url)
+    return pl["name"], pl["owner"], pl["tracks"]
 
 
 def diff_playlist(lib, name, remote_tracks):
     """new: remote tracks not in the library playlist; gone: library rows no longer online;
-    missing: rows of the (updated) playlist without a local file."""
+    missing: rows of the (updated) playlist without a local file.
+
+    Songs are compared as library tracks, so a song whose online spelling was merged into another track
+    (dedupe, relink) still counts as the same song instead of showing up as new + gone."""
     local_rows = lib.tracks(playlist=name)
-    local_keys = {r["key"] for r in local_rows}
-    remote_keys = {track_key(t.get("artist", ""), t["title"]) for t in remote_tracks if t.get("title")}
-    new = [t for t in remote_tracks if t.get("title") and track_key(t.get("artist", ""), t["title"]) not in local_keys]
-    gone = [r for r in local_rows if r["key"] not in remote_keys]
-    return {"new": new, "gone": gone, "remote_total": len(remote_keys), "library_total": len(local_rows)}
+    local_ids = {r["id"] for r in local_rows}
+    remote_ids, unknown, new = set(), set(), []
+    for t in remote_tracks:
+        if not t.get("title"):
+            continue
+        key = track_key(t.get("artist", ""), t["title"])
+        tid = lib.track_id_for_key(key)
+        if tid is None:
+            unknown.add(key)
+        else:
+            remote_ids.add(tid)
+        if tid not in local_ids:
+            new.append(t)
+    gone = [r for r in local_rows if r["id"] not in remote_ids]
+    return {"new": new, "gone": gone, "remote_total": len(remote_ids) + len(unknown), "library_total": len(local_rows)}
 
 
 def apply_diff(lib, name, diff, remove_gone=False, url=None, owner=None):

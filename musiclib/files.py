@@ -1,4 +1,5 @@
 import os
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -46,6 +47,7 @@ class _Pending:
     def __init__(self, rows):
         self.by_prefix = defaultdict(list)
         self.everything = []
+        self.taken = set()  # ids that got a file meanwhile
         for r in rows:
             entry = (r, _name(r["artist"], r["title"]))
             self.by_prefix[norm(r["artist"])[:3]].append(entry)
@@ -58,6 +60,8 @@ class _Pending:
         want = _digits(name)
         best, best_score = None, 0
         for cand, cname in pool:
+            if cand["id"] in self.taken:
+                continue
             s = fuzz.token_sort_ratio(name, cname)
             if s <= best_score or s < cutoff:
                 continue
@@ -68,22 +72,28 @@ class _Pending:
             best, best_score = cand, s
         return best, best_score
 
-    def remove(self, row):
-        for lst in (self.by_prefix.get(norm(row["artist"])[:3], []), self.everything):
-            for i, (r, _) in enumerate(lst):
-                if r["id"] == row["id"]:
-                    del lst[i]
-                    break
+    def remove(self, track_id):
+        """This track has its file now: it is no longer a candidate."""
+        self.taken.add(track_id)
 
 
-def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None) -> dict:
+# A scan saves its work every this many files or seconds, whichever comes first, so the app (which writes a
+# play to the same database when a song has played for 30 s) never waits long on a scan of a big folder.
+COMMIT_EVERY_FILES = 200
+COMMIT_EVERY_SECONDS = 0.5
+
+
+def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None,
+                commit_every=COMMIT_EVERY_FILES) -> dict:
     """Link audio files under root to library tracks. Unmatched files become local-only tracks.
     on_count(done, total) reports progress; set `cancel` (an Event) to stop early (what was done is kept)."""
     root = Path(root)
     files = [Path(d) / f for d, _, fs in os.walk(root) for f in fs if Path(f).suffix.lower() in AUDIO_EXT]
     pending = _Pending(lib.conn.execute("SELECT id,artist,title,duration FROM tracks WHERE local_path IS NULL"))
     summary = {"files": len(files), "matched": 0, "fuzzy": 0, "orphans": 0}
-    with lib.tx():
+    lib.conn.commit()
+    unsaved, last_commit = 0, time.monotonic()
+    try:
         for n, p in enumerate(files, 1):
             if cancel is not None and cancel.is_set():
                 summary["cancelled"] = True
@@ -93,22 +103,32 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
             artist, title, dur = read_tags(p)
             if not title:
                 continue
-            key = track_key(artist, title)
-            row = lib.conn.execute("SELECT id FROM tracks WHERE key=?", (key,)).fetchone()
-            if row:
+            tid = lib.track_id_for_key(track_key(artist, title))
+            if tid is not None:
                 lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
-                                 (str(p), dur, row["id"]))
+                                 (str(p), dur, tid))
+                pending.remove(tid)  # or a later file with a similar name could take its place
                 summary["matched"] += 1
-                continue
-            best, _ = pending.best(artist, title, dur, fuzzy)
-            if best is not None:
-                lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
-                                 (str(p), dur, best["id"]))
-                pending.remove(best)
-                summary["fuzzy"] += 1
-            elif add_orphans:
-                lib.upsert_track(artist, title, local_path=str(p), duration=dur)
-                summary["orphans"] += 1
+            else:
+                best, _ = pending.best(artist, title, dur, fuzzy)
+                if best is not None:
+                    lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
+                                     (str(p), dur, best["id"]))
+                    pending.remove(best["id"])
+                    summary["fuzzy"] += 1
+                elif add_orphans:
+                    lib.upsert_track(artist, title, local_path=str(p), duration=dur)
+                    summary["orphans"] += 1
+                else:
+                    continue
+            unsaved += 1
+            if unsaved >= commit_every or time.monotonic() - last_commit >= COMMIT_EVERY_SECONDS:
+                lib.conn.commit()
+                unsaved, last_commit = 0, time.monotonic()
+        lib.conn.commit()
+    except BaseException:
+        lib.conn.rollback()  # only the batch in progress; earlier batches are kept, like a cancel
+        raise
     return summary
 
 
@@ -129,7 +149,7 @@ def find_relinks(lib, fuzzy=90):
         title = clean_title(artist, title)
         best, score = pending.best(artist, title, o["duration"], fuzzy)
         if best is not None:
-            pending.remove(best)
+            pending.remove(best["id"])
             found.append((o, best, score))
     return found
 

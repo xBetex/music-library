@@ -283,8 +283,8 @@ def retry_failed(lib, dest, failed_log="failed_downloads.json", workers=4, progr
     Returns (ok, failed list, skipped) - skipped = log entries no longer relevant."""
     rows, skipped = [], 0
     for e in load_failed(failed_log):
-        row = lib.conn.execute("SELECT * FROM tracks WHERE key=?",
-                               (track_key(e.get("artist", ""), e.get("title", "")),)).fetchone()
+        tid = lib.track_id(e.get("artist", ""), e.get("title", ""))  # also finds a song merged since it failed
+        row = lib.conn.execute("SELECT * FROM tracks WHERE id=?", (tid,)).fetchone() if tid is not None else None
         if row is None or row["local_path"]:
             skipped += 1
             continue

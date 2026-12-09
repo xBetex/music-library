@@ -1389,3 +1389,175 @@ def test_tray_menu_actions_are_player_actions():
     actions = [m[0] for m in tray.MENU if m]
     assert {"toggle_window", "quit"} <= set(actions)
     assert set(actions) - {"toggle_window", "quit"} <= set(hotkeys.ACTION_LABELS)
+
+
+# --- regressions: database locking, scan matching, merges, YouTube errors, download size guard ---------
+def test_scan_saves_in_batches_so_the_app_can_record_a_play_meanwhile(tmp_path):
+    from musiclib import files
+
+    db = tmp_path / "lock.db"
+    scanner = Library(db)
+    assert scanner.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    tid = scanner.upsert_track("Someone", "Playing now")
+    scanner.conn.commit()
+    music = tmp_path / "music"
+    music.mkdir()
+    for i in range(4):
+        (music / f"Artist - Song {i}.mp3").write_bytes(b"x")
+    app = Library(db)                                     # the app's own connection, as in the GUI
+    app.conn.execute("PRAGMA busy_timeout=100")           # fail fast instead of the default 5 s wait
+    errors, tries = [], []
+
+    def song_passes_30_seconds(done, total):
+        if done:                                          # a file has been written by then
+            tries.append(done)
+            try:
+                app.record_play(tid)
+            except sqlite3.OperationalError as exc:
+                errors.append(str(exc))
+
+    out = files.scan_folder(scanner, music, on_count=song_passes_30_seconds, commit_every=1)
+    assert out["orphans"] == 4 and errors == [] and app.history_count() == len(tries) == 3
+    scanner.close()
+    app.close()
+
+
+def test_app_keeps_a_play_the_busy_database_refused_and_saves_it_later(tmp_path):
+    from types import SimpleNamespace
+
+    from musiclib import gui
+
+    db = tmp_path / "busy.db"
+    app_lib = Library(db)
+    tid = app_lib.upsert_track("A", "Song")
+    app_lib.conn.commit()
+    app_lib.conn.execute("PRAGMA busy_timeout=50")
+    other = Library(db)
+    other.conn.execute("UPDATE tracks SET duration=1")   # a background task in the middle of a write
+    refreshed = []
+    fake = SimpleNamespace(lib=app_lib, _unsaved_plays=[(tid, 1000.0)], _plays_retry_at=0.0,
+                           tree=SimpleNamespace(exists=lambda iid: False), _refresh_history=lambda: refreshed.append(1))
+    gui.App._save_plays(fake)
+    assert fake._unsaved_plays == [(tid, 1000.0)] and fake._plays_retry_at > time.monotonic()
+    assert app_lib.history_count() == 0
+    other.conn.commit()                                   # the task finishes its batch
+    gui.App._save_plays(fake)
+    assert fake._unsaved_plays == [] and refreshed == [1]
+    assert [r["played_at"] for r in app_lib.history()] == [1000.0]
+    other.close()
+    app_lib.close()
+
+
+def test_scan_does_not_hand_an_exactly_matched_song_to_a_similar_file(tmp_path):
+    from musiclib import files
+
+    l = lib()
+    l.add_playlist("P", [{"artist": "Daft Punk", "title": "One More Time"}])
+    (tmp_path / "Daft Punk - One More Time.mp3").write_bytes(b"x")
+    (tmp_path / "Daft Punk - One More Tyme.mp3").write_bytes(b"x")   # scanned second: a near miss
+    out = files.scan_folder(l, tmp_path)
+    assert (out["matched"], out["fuzzy"], out["orphans"]) == (1, 0, 1)
+    song = l.tracks(playlist="P")[0]
+    assert song["local_path"].endswith("One More Time.mp3")
+
+
+def test_merged_duplicates_stay_merged_when_imported_updated_or_retried_again(tmp_path, monkeypatch):
+    from musiclib import sync
+
+    l = lib()
+    l.add_playlist("A", [{"artist": "Daft Punk", "title": "One More Time"}])
+    l.add_playlist("B", [{"artist": "Daft Punk", "title": "One More Tyme"}])
+    assert dedupe.merge_duplicates(l, dedupe.find_duplicates(l)) == 1
+    kept = l.tracks()[0]
+    l.add_playlist("B", [{"artist": "Daft Punk", "title": "One More Tyme"}])          # importing B again
+    assert l.stats()["tracks"] == 1 and [r["id"] for r in l.tracks(playlist="B")] == [kept["id"]]
+    d = sync.diff_playlist(l, "B", [{"artist": "Daft Punk", "title": "One More Tyme"}])
+    assert d["new"] == [] and d["gone"] == [] and d["remote_total"] == 1
+    sync.apply_diff(l, "B", d, remove_gone=True)
+    assert [r["id"] for r in l.tracks(playlist="B")] == [kept["id"]]
+    # a merge of a merge: the oldest spelling follows the song to wherever it ends up
+    other = l.upsert_track("Daft Punk", "One More Time (Radio Edit)")
+    with l.tx():
+        l.merge_tracks(other, kept["id"])
+    assert l.track_id("Daft Punk", "One More Tyme") == other
+    # a failed download logged under the merged-away spelling is retried for the kept song
+    log = tmp_path / "failed.json"
+    log.write_text(json.dumps([{"artist": "Daft Punk", "title": "One More Tyme", "error": "x"}]))
+    monkeypatch.setattr(download, "download_track", lambda row, dest, **kw: str(dest / "f.mp3"))
+    ok, failed, skipped = download.retry_failed(l, tmp_path, str(log), progress=lambda m: None)
+    assert (ok, failed, skipped) == (1, [], 0)
+    assert l.conn.execute("SELECT local_path FROM tracks WHERE id=?", (other,)).fetchone()[0].endswith("f.mp3")
+
+
+def _fake_youtube(monkeypatch, pages):
+    """Replace yt_dlp.YoutubeDL: `pages` maps url -> info dict, or an error text (reported, then None, as
+    yt-dlp does with ignoreerrors)."""
+    import yt_dlp
+
+    class FakeYDL:
+        def __init__(self, params):
+            self.params = params
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            page = pages[url]
+            if isinstance(page, str):
+                self.params["logger"].error(f"\x1b[0;31mERROR:\x1b[0m {page}")
+                return None
+            return page
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+
+
+def test_youtube_import_explains_unreadable_links_and_keeps_same_name_playlists_apart(tmp_path, monkeypatch, capsys):
+    from musiclib import cli, importers, sync
+
+    entry = lambda t: {"title": t, "id": t.replace(" ", "")[:11], "url": "https://www.youtube.com/watch?v=" + t[:3]}
+    _fake_youtube(monkeypatch, {
+        "gone": "[youtube:tab] PLx: The playlist does not exist.",
+        "video": {"title": "Just a video", "id": "abc"},
+        "https://www.youtube.com/playlist?list=PL1": {"title": "Mix", "entries": [entry("A - One")]},
+        "https://www.youtube.com/watch?v=zz&list=PL1": {"title": "Mix", "entries": [entry("A - One")]},
+        "https://www.youtube.com/playlist?list=PL2": {"title": "Mix", "entries": [entry("B - Two")]},
+    })
+    l = lib()
+    with pytest.raises(ValueError, match="The playlist does not exist"):
+        importers.import_youtube(l, "gone")
+    with pytest.raises(ValueError, match="does not exist"):
+        sync.fetch_remote("gone", "YouTube")
+    with pytest.raises(ValueError, match="single video"):
+        importers.import_youtube(l, "video")
+    assert l.stats()["playlists"] == 0
+    assert cli.main(["--db", str(tmp_path / "y.db"), "import-youtube", "gone", "video"]) == 1   # no traceback
+    out = capsys.readouterr().out
+    assert "The playlist does not exist" in out and "single video" in out
+    assert importers.import_youtube(l, "https://www.youtube.com/playlist?list=PL1")["playlist"] == "Mix"
+    assert importers.import_youtube(l, "https://www.youtube.com/playlist?list=PL2")["playlist"] == "Mix (1)"
+    # the first playlist again, through a link of another shape: updated in place
+    assert importers.import_youtube(l, "https://www.youtube.com/watch?v=zz&list=PL1")["playlist"] == "Mix"
+    assert [r["title"] for r in l.tracks(playlist="Mix")] == ["One"]
+    assert [r["title"] for r in l.tracks(playlist="Mix (1)")] == ["Two"]
+
+
+def test_cli_download_asks_for_yes_above_the_limit_on_every_path(tmp_path, monkeypatch, capsys):
+    from musiclib import cli
+
+    db = str(tmp_path / "d.db")
+    l = Library(db)
+    l.add_playlist("P", [{"artist": "A", "title": f"Song {i}"} for i in range(3)])
+    l.close()
+    monkeypatch.setattr(download, "LARGE_DOWNLOAD", 2)
+    got = []
+    monkeypatch.setattr(download, "download_track", lambda row, dest, **kw: got.append(row["title"]) or str(dest / "f.mp3"))
+    base = ["--db", db, "download", str(tmp_path / "out"), "--failed-log", str(tmp_path / "f.json")]
+    assert cli.main(base) == 1                                    # everything missing: 3 > 2
+    assert cli.main(base + ["--playlist", "P"]) == 1              # one playlist
+    assert cli.main(base + ["--playlist", "P", "--folders"]) == 1
+    assert got == [] and "add --yes" in capsys.readouterr().out
+    assert cli.main(base + ["--limit", "2"]) == 0 and len(got) == 2  # under the limit: no question
+    assert cli.main(base + ["--playlist", "P", "--yes"]) == 0 and len(got) == 3

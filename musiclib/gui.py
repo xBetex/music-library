@@ -2,6 +2,7 @@
 import io
 import os
 import queue
+import sqlite3
 import tempfile
 import threading
 import time
@@ -97,6 +98,8 @@ class App(tk.Tk):
         self._dragging = False
         self._sort = ("artist", False)
         self._cover_img = None
+        self._unsaved_plays = []     # (track id, time) of listens the database was too busy to take yet
+        self._plays_retry_at = 0.0
         self.player = audio.Player(on_change=self._player_changed, on_play_counted=self._play_counted,
                                    on_unplayable=self._unplayable, on_queue=self._refresh_queue)
         try:
@@ -1596,6 +1599,8 @@ class App(tk.Tk):
     def _tick(self):
         try:
             self.player.tick()
+            if self._unsaved_plays and time.monotonic() >= self._plays_retry_at:
+                self._save_plays()
             self._presence_status()
             if self.player.current is not None and not self._dragging:
                 pos = self.player.position()
@@ -1655,12 +1660,28 @@ class App(tk.Tk):
                 self._playing_iid = iid
 
     def _play_counted(self, row):
-        self.lib.record_play(row["id"])
-        iid = str(row["id"])
-        if self.tree.exists(iid):
-            n = self.lib.conn.execute("SELECT play_count FROM tracks WHERE id=?", (row["id"],)).fetchone()[0]
-            self.tree.set(iid, "plays", n)
-        self._refresh_history()
+        self._unsaved_plays.append((row["id"], time.time()))
+        self._save_plays()
+
+    def _save_plays(self):
+        """Write the listens counted so far. If a background task is holding the database, they are kept and
+        tried again a few seconds later instead of being lost."""
+        saved = []
+        while self._unsaved_plays:
+            tid, when = self._unsaved_plays[0]
+            try:
+                self.lib.record_play(tid, when)
+            except sqlite3.OperationalError:  # "database is locked"
+                self._plays_retry_at = time.monotonic() + 5.0
+                break
+            saved.append(self._unsaved_plays.pop(0)[0])
+        for tid in saved:
+            iid = str(tid)
+            if self.tree.exists(iid):
+                n = self.lib.conn.execute("SELECT play_count FROM tracks WHERE id=?", (tid,)).fetchone()[0]
+                self.tree.set(iid, "plays", n)
+        if saved:
+            self._refresh_history()
 
     def _unplayable(self, row, reason):
         self.status.set(f"Skipped '{_fmt(row)}': {reason}")
@@ -1824,6 +1845,8 @@ class App(tk.Tk):
 
     def _close(self):
         try:
+            if self._unsaved_plays:
+                self._save_plays()  # last chance for listens that were waiting on a busy database
             self.hotkeys.stop()
             self.tray.stop()
             self.player.close()
