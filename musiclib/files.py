@@ -86,17 +86,39 @@ COMMIT_EVERY_SECONDS = 0.5
 def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None,
                 commit_every=COMMIT_EVERY_FILES) -> dict:
     """Link audio files under root to library tracks. Unmatched files become local-only tracks.
-    on_count(done, total) reports progress; set `cancel` (an Event) to stop early (what was done is kept)."""
+    on_count(done, total) reports progress; set `cancel` (an Event) to stop early (what was done is kept).
+
+    Two passes: first every file whose tags name a library song exactly is linked to it, then the rest are matched
+    loosely to the songs still without a file. In one pass a near miss ("One More Tyme") listed before the exact file
+    took the song, and the order of a folder listing differs between systems (by name on Windows, not on Linux)."""
     root = Path(root)
-    files = [Path(d) / f for d, _, fs in os.walk(root) for f in fs if Path(f).suffix.lower() in AUDIO_EXT]
+    files = sorted((Path(d) / f for d, _, fs in os.walk(root) for f in fs if Path(f).suffix.lower() in AUDIO_EXT),
+                   key=lambda p: str(p).lower())
     pending = _Pending(lib.conn.execute("SELECT id,artist,title,duration FROM tracks WHERE local_path IS NULL"))
     summary = {"files": len(files), "matched": 0, "fuzzy": 0, "orphans": 0}
     lib.conn.commit()
-    unsaved, last_commit = 0, time.monotonic()
+    batch = {"unsaved": 0, "since": time.monotonic()}
+
+    def link(path, dur, track_id):
+        lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
+                         (str(path), dur, track_id))
+        pending.remove(track_id)  # no other file can take it any more
+
+    def done_one():
+        batch["unsaved"] += 1
+        if batch["unsaved"] >= commit_every or time.monotonic() - batch["since"] >= COMMIT_EVERY_SECONDS:
+            lib.conn.commit()
+            batch.update(unsaved=0, since=time.monotonic())
+
+    def stopped():
+        if cancel is not None and cancel.is_set():
+            summary["cancelled"] = True
+        return summary.get("cancelled", False)
+
     try:
-        for n, p in enumerate(files, 1):
-            if cancel is not None and cancel.is_set():
-                summary["cancelled"] = True
+        loose = []  # (path, artist, title, duration) of files with no exact match, for the second pass
+        for n, p in enumerate(files, 1):  # reading the tags is the slow part: the progress counts this pass
+            if stopped():
                 break
             if on_count:
                 on_count(n - 1, len(files))
@@ -104,27 +126,32 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
             if not title:
                 continue
             tid = lib.track_id_for_key(track_key(artist, title))
+            if tid is None:
+                loose.append((p, artist, title, dur))
+                continue
+            link(p, dur, tid)
+            summary["matched"] += 1
+            done_one()
+        read_all = not summary.get("cancelled")
+        for p, artist, title, dur in loose:  # no disk reads here: a cancel while reading still saves these
+            if read_all and stopped():
+                break
+            tid = lib.track_id_for_key(track_key(artist, title))  # added just now from an earlier file
             if tid is not None:
-                lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
-                                 (str(p), dur, tid))
-                pending.remove(tid)  # or a later file with a similar name could take its place
+                link(p, dur, tid)
                 summary["matched"] += 1
+                done_one()
+                continue
+            best, _ = pending.best(artist, title, dur, fuzzy)
+            if best is not None:
+                link(p, dur, best["id"])
+                summary["fuzzy"] += 1
+            elif add_orphans:
+                lib.upsert_track(artist, title, local_path=str(p), duration=dur)
+                summary["orphans"] += 1
             else:
-                best, _ = pending.best(artist, title, dur, fuzzy)
-                if best is not None:
-                    lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
-                                     (str(p), dur, best["id"]))
-                    pending.remove(best["id"])
-                    summary["fuzzy"] += 1
-                elif add_orphans:
-                    lib.upsert_track(artist, title, local_path=str(p), duration=dur)
-                    summary["orphans"] += 1
-                else:
-                    continue
-            unsaved += 1
-            if unsaved >= commit_every or time.monotonic() - last_commit >= COMMIT_EVERY_SECONDS:
-                lib.conn.commit()
-                unsaved, last_commit = 0, time.monotonic()
+                continue
+            done_one()
         lib.conn.commit()
     except BaseException:
         lib.conn.rollback()  # only the batch in progress; earlier batches are kept, like a cancel

@@ -1462,6 +1462,20 @@ def test_scan_does_not_hand_an_exactly_matched_song_to_a_similar_file(tmp_path):
     assert song["local_path"].endswith("One More Time.mp3")
 
 
+def test_scan_links_exact_names_first_whatever_order_the_folder_lists_them(tmp_path):
+    from musiclib import files
+
+    l = lib()
+    l.add_playlist("P", [{"artist": "Daft Punk", "title": "One More Time"}])
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "Daft Punk - One More Tyme.mp3").write_bytes(b"x")  # the near miss comes first
+    (tmp_path / "b" / "Daft Punk - One More Time.mp3").write_bytes(b"x")
+    out = files.scan_folder(l, tmp_path)
+    assert (out["matched"], out["fuzzy"], out["orphans"]) == (1, 0, 1)
+    assert l.tracks(playlist="P")[0]["local_path"].endswith("One More Time.mp3")
+
+
 def test_merged_duplicates_stay_merged_when_imported_updated_or_retried_again(tmp_path, monkeypatch):
     from musiclib import sync
 

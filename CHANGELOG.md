@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 - 2026-12-09
+- A folder scan links every file whose name matches a song exactly before it matches the rest loosely, and goes
+  through the files in name order. On Linux and macOS a near miss ("One More Tyme") listed before the right file
+  could take its song, leaving the right file as an extra local-only song; Windows lists folders by name, which
+  hid it there.
+
 ## 0.8.0 - 2026-12-09
 - **Playlists page**: every playlist in one table in the main area, instead of only the narrow list in the side
   panel. A *Songs | Playlists* switch at the top left (or `Ctrl+1` / `Ctrl+2`, or *View*) changes page. Each
