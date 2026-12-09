@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import art, export, files, history, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme, tray
+from . import art, export, files, history, hotkeys, importers, menus, pick, presence, share, smart, stats, sync, tags, theme, tray
 from . import player as audio
 from .db import Library, beside, default_path
 
@@ -287,22 +287,21 @@ class App(tk.Tk):
 
     def _build_menu(self):
         """The menus, in a bar of the theme's colours under the title bar. A native menu bar can't take colours on
-        Windows (it stayed white over the dark theme), so these are flat menu buttons. As in a native bar, Alt + a
-        letter opens a menu and the letters show underlined while Alt is held."""
+        Windows (it stayed white over the dark theme), so these are flat menu buttons with the app's own menus
+        (menus.py). As in a native bar, Alt + a letter opens a menu and the letters show underlined while Alt is
+        held."""
         bar = ttk.Frame(self, style="Menubar.TFrame", padding=(4, 0))
         bar.pack(side="top", fill="x", before=self._top_row)
         ttk.Frame(self, style="Rule.TFrame", height=1).pack(side="top", fill="x", before=self._top_row)
-        self._menus = []
+        self.menubar = menus.MenuBar()
         self._menu_keys = {}  # letter -> (menu button, index of the letter in its label)
 
         def menu(label, key=None):
             key = (key or label[0]).lower()
             btn = ttk.Menubutton(bar, text=label, style="Menubar.TMenubutton", takefocus=False)
             btn.pack(side="left")
-            m = tk.Menu(btn, tearoff=0)
-            theme.style_menu(m, self.p)
-            btn.configure(menu=m)
-            self._menus.append(m)
+            m = self._new_menu()
+            self.menubar.add(btn, m)
             self._menu_keys[key] = (btn, label.lower().index(key))
             return m
 
@@ -318,9 +317,7 @@ class App(tk.Tk):
         m.add_command(label="Quit", command=self._close)
         m = menu("Playlists")
         m.add_command(label="New playlist...", command=self.new_playlist)
-        self.add_menu = tk.Menu(m, tearoff=0, postcommand=self._fill_add_menu)
-        theme.style_menu(self.add_menu, self.p)
-        self._menus.append(self.add_menu)
+        self.add_menu = self._new_menu(postcommand=self._fill_add_menu)
         m.add_cascade(label="Add selected songs to", menu=self.add_menu)
         m.add_command(label="Remove selected songs from this playlist", command=self.remove_from_playlist)
         m.add_separator()
@@ -362,9 +359,7 @@ class App(tk.Tk):
         m.add_command(label="Add selected to queue", command=lambda: self.queue_selected("last"))
         m.add_command(label="Clear queue", command=self.player.clear_up_next)
         m.add_separator()
-        self.device_menu = tk.Menu(m, tearoff=0, postcommand=self._fill_device_menu)
-        theme.style_menu(self.device_menu, self.p)
-        self._menus.append(self.device_menu)
+        self.device_menu = self._new_menu(postcommand=self._fill_device_menu)
         m.add_cascade(label="Audio output", menu=self.device_menu)
         m = menu("View")
         m.add_command(label="Switch dark / light theme", command=self.toggle_theme)
@@ -385,7 +380,7 @@ class App(tk.Tk):
         self.bind_all("<Alt-KeyPress>", self._menu_key, add="+")
         self.bind_all("<KeyPress-Alt_L>", lambda e: self._show_mnemonics(True), add="+")
         self.bind_all("<KeyRelease-Alt_L>", lambda e: self._show_mnemonics(False), add="+")
-        self.bind("<FocusOut>", lambda e: self._show_mnemonics(False), add="+")
+        self.bind("<FocusOut>", lambda e: None if self.menubar.is_open() else self._show_mnemonics(False), add="+")
 
     def _show_mnemonics(self, on):
         if on != self._mnemonics_shown:
@@ -401,8 +396,7 @@ class App(tk.Tk):
         if hit is None:
             return None
         self._show_mnemonics(True)
-        hit[0].event_generate("<<Invoke>>")
-        self._show_mnemonics(False)
+        self.menubar.open(hit[0], keyboard=True, on_close=lambda: self._show_mnemonics(False))
         return "break"
 
     def _fill_device_menu(self):
@@ -566,8 +560,6 @@ class App(tk.Tk):
         self.lib.set_setting("theme", self.theme_name)
         self.p = theme.apply(self, self.theme_name)
         self._tree_tags()
-        for m in self._menus:
-            theme.style_menu(m, self.p)
         theme.title_bar(self, self.p)
         for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
             if isinstance(w, tk.Toplevel) and not w.overrideredirect():
@@ -821,16 +813,13 @@ class App(tk.Tk):
             self.history_list.selection_set(i)
         rows = self._history_sel()
         playable = [r for r in rows if r["local_path"] and audio.is_playable(r["local_path"])]
-        m = tk.Menu(self, tearoff=0)
+        m = self._new_menu()
         m.add_command(label="Play", command=self._history_play)
         if playable:
             m.add_command(label="Play next", command=lambda: self._queue_add(playable, "next"))
             m.add_command(label="Add to queue", command=lambda: self._queue_add(playable, "last"))
         m.add_command(label="Show in the song list", command=lambda: self._show_song(rows[0]))
-        try:
-            m.tk_popup(event.x_root, event.y_root)
-        finally:
-            m.grab_release()
+        m.post(event.x_root, event.y_root)
 
     def _show_song(self, r):
         self.search.set(r["title"])
@@ -921,10 +910,7 @@ class App(tk.Tk):
         if len(picked) > 1:
             m.add_command(label=f"Download {len(picked)} playlists (one folder each)...",
                           command=lambda: self.download_playlists(picked))
-            try:
-                m.tk_popup(event.x_root, event.y_root)
-            finally:
-                m.grab_release()
+            m.post(event.x_root, event.y_root)
             return
         m.add_command(label="Open playlist", command=lambda: self._open_playlist(name))
         m.add_command(label="Download playlist...", command=lambda: self.download_playlist(name))
@@ -936,10 +922,7 @@ class App(tk.Tk):
             m.add_separator()
             m.add_command(label="Open in Spotify / YouTube",
                           command=lambda: (self._open_playlist(name), self.open_playlist_online()))
-        try:
-            m.tk_popup(event.x_root, event.y_root)
-        finally:
-            m.grab_release()
+        m.post(event.x_root, event.y_root)
 
     def download_playlist(self, name):
         """Open the playlist and offer its missing songs for download."""
@@ -1228,10 +1211,9 @@ class App(tk.Tk):
             self._move_rows([r["id"] for r in self._selected_rows()], int(kids[0]) if where == "top" else None)
 
     # ---- playlists you make yourself ----------------------------------------------------
-    def _new_menu(self, parent=None):
-        m = tk.Menu(parent or self, tearoff=0)
-        theme.style_menu(m, self.p)
-        return m
+    def _new_menu(self, parent=None, postcommand=None):
+        """A menu drawn in the theme's colours (menus.Menu): the same add_* calls as tk.Menu, shown with post()."""
+        return menus.Menu(self, lambda: self.p, postcommand=postcommand)
 
     def _add_menu(self, parent, rows):
         m = self._new_menu(parent)
@@ -1259,10 +1241,7 @@ class App(tk.Tk):
         if not rows:
             return messagebox.showinfo("Add to playlist", "Select one or more songs first.")
         m = self._add_menu(self, rows)
-        try:
-            m.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
-        finally:
-            m.grab_release()
+        m.post(self.winfo_pointerx(), self.winfo_pointery())
 
     def _tree_menu(self, event):
         iid = self.tree.identify_row(event.y)
@@ -1290,10 +1269,7 @@ class App(tk.Tk):
         todo = [r for r in rows if not r["local_path"]]
         m.add_command(label="Download song" if len(todo) == 1 else f"Download {len(todo)} songs",
                       state="normal" if todo else "disabled", command=lambda: self.download(rows=todo))
-        try:
-            m.tk_popup(event.x_root, event.y_root)
-        finally:
-            m.grab_release()
+        m.post(event.x_root, event.y_root)
 
     def _ask_name(self, title, initial=""):
         name = simpledialog.askstring(title, "Name:", initialvalue=initial, parent=self)

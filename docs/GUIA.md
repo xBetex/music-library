@@ -86,7 +86,7 @@ Os seus dados ficam no arquivo **`library.db`**, dentro da pasta do programa. El
 
 ## 4. Primeiros passos
 
-Os nomes dos menus estão em inglês, como no programa. Pelo teclado: **Alt + a letra do menu** abre o menu (`F` File, `P` Playlists, `L` Library, `O` Online, `D` Download, `Y` Player, `V` View, `H` Help); as letras aparecem sublinhadas enquanto o Alt está pressionado.
+Os nomes dos menus estão em inglês, como no programa. Pelo teclado: **Alt + a letra do menu** abre o menu (`F` File, `P` Playlists, `L` Library, `O` Online, `D` Download, `Y` Player, `V` View, `H` Help); as letras aparecem sublinhadas enquanto o Alt está pressionado. Com um menu aberto, as setas andam pelos itens (→ abre um submenu ou passa para o próximo menu, ← volta), **Enter** escolhe, **Esc** fecha e uma letra pula para o item que começa com ela. Com o mouse, apontar para outro nome da barra troca de menu e clicar fora fecha.
 
 ### 4.1 Trazer suas playlists
 
@@ -159,7 +159,7 @@ Dá para desligar em **Player → Global hotkeys**.
 - **Online → Update playlist from Spotify/YouTube…**: atualiza uma playlist importada com as novidades.
 - **View → Stats dashboard (opens in browser)**: abre uma página com gráficos da sua biblioteca.
 - **File → Export .m3u…**: exporta a playlist para outros players.
-- **View → Switch dark / light theme**: tema claro/escuro (no Windows 11 a barra de título e a barra de menus acompanham o tema).
+- **View → Switch dark / light theme**: tema claro/escuro (a barra de menus, os menus e os de botão direito acompanham o tema; a barra de título também, no Windows 11).
 
 ### Mostrar o que está tocando no Discord (opcional)
 

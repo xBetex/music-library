@@ -26,10 +26,6 @@ def apply(root, name="dark"):
     root.option_add("*TCombobox*Listbox.foreground", p["fg"])
     root.option_add("*TCombobox*Listbox.selectBackground", p["accent"])
     root.option_add("*TCombobox*Listbox.selectForeground", p["accent_fg"])
-    root.option_add("*Menu.background", p["surface"])
-    root.option_add("*Menu.foreground", p["fg"])
-    root.option_add("*Menu.activeBackground", p["accent"])
-    root.option_add("*Menu.activeForeground", p["accent_fg"])
 
     st.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"], bordercolor=p["border"],
                  lightcolor=p["bg"], darkcolor=p["bg"], troughcolor=p["surface2"], focuscolor=p["accent"],
@@ -180,8 +176,3 @@ def style_listbox(widget, p):
 def style_text(widget, p):
     widget.configure(bg=p["surface"], fg=p["fg"], insertbackground=p["fg"], selectbackground=p["accent"],
                      relief="flat", highlightthickness=1, highlightbackground=p["border"])
-
-
-def style_menu(menu, p):
-    menu.configure(bg=p["surface"], fg=p["fg"], activebackground=p["accent"], activeforeground=p["accent_fg"],
-                   relief="flat", borderwidth=0)

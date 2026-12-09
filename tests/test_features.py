@@ -1625,26 +1625,249 @@ def test_alt_and_a_menu_letter_opens_that_menu_but_altgr_still_types():
 
     class Button:
         def __init__(self):
-            self.underline, self.opened_with = -1, []
+            self.underline = -1
 
         def configure(self, underline):
             self.underline = underline
 
-        def event_generate(self, ev):                    # the menu stays open until this returns
-            self.opened_with.append((ev, self.underline))
+    class Bar:
+        def __init__(self):
+            self.opened, self.close = [], None
+
+        def open(self, button, keyboard=False, on_close=None):
+            self.opened.append((button, keyboard, button.underline))
+            self.close = on_close
 
     file_btn, player_btn = Button(), Button()
-    app = SimpleNamespace(_menu_keys={"f": (file_btn, 0), "y": (player_btn, 3)}, _mnemonics_shown=False)
+    app = SimpleNamespace(_menu_keys={"f": (file_btn, 0), "y": (player_btn, 3)}, _mnemonics_shown=False,
+                          menubar=Bar())
     app._show_mnemonics = lambda on: gui.App._show_mnemonics(app, on)
     key = lambda keysym, state=0: gui.App._menu_key(app, SimpleNamespace(keysym=keysym, state=state))  # noqa: E731
 
     assert key("F") == "break"                            # Alt+Shift+F too
-    assert file_btn.opened_with == [("<<Invoke>>", 0)]    # letters underlined while the menu is open...
-    assert file_btn.underline == player_btn.underline == -1 and not app._mnemonics_shown  # ...hidden after
-    assert key("y") == "break" and player_btn.opened_with == [("<<Invoke>>", 3)]
+    assert app.menubar.opened == [(file_btn, True, 0)]    # opened as from the keyboard, letters underlined...
+    assert file_btn.underline == 0 and player_btn.underline == 3
+    app.menubar.close()                                   # ...until the menu closes
+    assert file_btn.underline == player_btn.underline == -1 and not app._mnemonics_shown
+    assert key("y") == "break" and app.menubar.opened[-1] == (player_btn, True, 3)
     assert key("q") is None and key("F4") is None         # other Alt keys go on to Windows (Alt+F4 closes)
     assert key("f", state=0x4) is None                    # Ctrl+Alt = AltGr: types a character
-    assert len(file_btn.opened_with) == 1
+    assert len(app.menubar.opened) == 2
+
+
+@pytest.fixture
+def tk_root(monkeypatch):
+    """A Tk window for the menu tests, or a skip where there is no display. Tries a few times: under pytest's output
+    capture, Tcl on Windows now and then fails to read its own startup files ("Can't find a usable init.tcl").
+    An open menu closes when the app loses the keyboard; whether a test window gets it at all depends on the desktop,
+    so here it does not (test_a_menu_closes_when_another_program_takes_the_keyboard checks that on its own)."""
+    import tkinter as tk
+
+    from musiclib import menus
+
+    real_check = menus.OpenMenu._focus_check
+    monkeypatch.setattr(menus.OpenMenu, "_focus_check", lambda self: None)
+    monkeypatch.setattr(menus.OpenMenu, "real_focus_check", real_check, raising=False)
+    for attempt in range(3):
+        try:
+            root = tk.Tk()
+            break
+        except tk.TclError as e:
+            error = e
+    else:
+        pytest.skip(f"no display ({str(error).splitlines()[0]})")
+    root.geometry("320x200+60+60")
+    root.update()
+    yield root
+    root.destroy()
+
+
+def _menu(root, p, log, **kw):
+    import tkinter as tk
+
+    from musiclib import menus
+
+    shown, pick = tk.BooleanVar(root, value=True), tk.StringVar(root, value="dark")
+    sub = menus.Menu(root, lambda: p)
+    sub.add_command("Road trip", command=lambda: log.append("road trip"))
+    m = menus.Menu(root, lambda: p, postcommand=lambda: log.append("filled"), **kw)
+    m.add_command("Open", command=lambda: log.append("open"))
+    m.add_separator()
+    m.add_command("(select songs first)", state="disabled")
+    m.add_checkbutton("Show on Discord", variable=shown)
+    m.add_radiobutton("Dark", variable=pick, value="dark")
+    m.add_cascade("Add to playlist", menu=sub)
+    return m, shown, pick
+
+
+def test_menus_are_drawn_in_the_theme_colours(tk_root):
+    from musiclib import theme
+
+    log = []
+    for name in ("dark", "light"):
+        p = theme.apply(tk_root, name)
+        m, shown, pick = _menu(tk_root, p, log)
+        s = m.post(80, 80)
+        tk_root.update()
+        level = s.levels[0]
+        assert level.win.overrideredirect()               # no window frame of Windows' own: the app draws it all
+        assert level.win.cget("bg") == p["border"] and level.canvas.cget("bg") == p["surface"]
+        mark, text = level.rows[0][1], level.rows[0][2]
+        assert text.cget("text") == "Open" and text.cget("fg") == p["fg"] and text.cget("bg") == p["surface"]
+        assert level.rows[1] is None                       # the separator
+        assert level.rows[2][2].cget("fg") == p["fg2"]    # a disabled entry is dimmed
+        assert level.rows[3][1].cget("text") == "✓" and level.rows[4][1].cget("text") == "•"
+        assert level.rows[5][3].cget("text") == "›"       # a submenu
+        s.hover(level, 0)
+        assert text.cget("bg") == p["select"] and mark.cget("bg") == p["select"]
+        s.close()
+        assert not level.win.winfo_exists()
+    assert log == ["filled", "filled"]                    # postcommand fills the menu on every opening
+
+
+def test_menus_work_from_the_keyboard(tk_root):
+    from types import SimpleNamespace
+
+    from musiclib import theme
+
+    p, log = theme.apply(tk_root, "dark"), []
+    m, shown, pick = _menu(tk_root, p, log)
+    s = m.post(80, 80, keyboard=True)
+    tk_root.update()
+    level = s.levels[0]
+    assert level.active == 0                              # opened from a key: the first entry is lit
+    s._move(1)
+    assert level.active == 3                              # over the separator and the disabled entry
+    s._move(-1)
+    s._move(-1)
+    assert level.active == 5                              # round to the last
+    s._right()
+    assert len(s.levels) == 2 and s.levels[1].active == 0  # Right opens the submenu
+    s._left()
+    assert len(s.levels) == 1 and level.active == 5        # Left closes only the submenu
+    assert s._letter(SimpleNamespace(char="d", state=0)) == "break" and level.active == 4  # a letter jumps
+    assert s._letter(SimpleNamespace(char="d", state=0x20000)) is None  # Alt + letter is for the menu bar
+    s._move(1, start=True)
+    assert level.active == 0                              # Home
+    s._move(1)
+    s._choose_active()
+    assert s.closed and shown.get() is False              # choosing the check entry flips it
+    s = m.post(80, 80, keyboard=True)
+    tk_root.update()
+    s._move(-1, start=True)
+    s._right()
+    s._choose_active()
+    assert s.closed and log[-1] == "road trip"            # an entry of the submenu runs its command
+    s = m.post(80, 80)
+    tk_root.update()
+    s._escape()
+    assert s.closed
+
+
+def test_closing_a_menu_gives_the_keyboard_back(tk_root):
+    """The menu takes Tk's keyboard focus while open. Destroying it while it still had the focus left Tk sure that the
+    whole app had lost it: every key after the first menu was dropped, typing included."""
+    import tkinter as tk
+
+    from musiclib import theme
+
+    entry = tk.Entry(tk_root)
+    entry.pack()
+    tk_root.focus_force()
+    entry.focus_set()
+    tk_root.update()
+    m, _, _ = _menu(tk_root, theme.apply(tk_root, "dark"), [])
+    s = m.post(80, 80)
+    tk_root.update()
+    if tk_root.focus_get() is not s.keys:
+        pytest.skip("this desktop gives the test window no keyboard focus")
+    s.close()
+    tk_root.update()
+    assert tk_root.focus_get() is entry
+
+
+def test_a_menu_closes_when_another_program_takes_the_keyboard(tk_root):
+    import tkinter as tk
+
+    from musiclib import theme
+
+    closed = []
+    m, _, _ = _menu(tk_root, theme.apply(tk_root, "dark"), [])
+    s = m.post(80, 80)
+    s.on_close = lambda: closed.append(True)
+    tk_root.update()
+    menu_win = s.levels[0].win
+    menu_win.focus_get = lambda: s.keys                 # the keyboard on the menu: it stays open
+    s.real_focus_check()
+    assert not s.closed
+    sub_entry = tk.Entry(menu_win)
+    menu_win.focus_get = lambda: sub_entry              # on another part of the menu (a submenu): still open
+    s.real_focus_check()
+    assert not s.closed
+    menu_win.focus_get = lambda: None                   # another program has it: the menu goes
+    s.real_focus_check()
+    assert s.closed and closed == [True]
+
+
+def test_a_resting_pointer_does_not_pick_an_entry(tk_root):
+    from musiclib import theme
+
+    m, _, _ = _menu(tk_root, theme.apply(tk_root, "dark"), [])
+    s = m.post(80, 80, keyboard=True)
+    tk_root.update()
+    level = s.levels[0]
+    row = level.rows[3][2]
+    s._still = (500, 500)                                 # where the pointer was when the menu opened
+    level.win.winfo_pointerxy = lambda: (500, 500)
+    level.win.winfo_containing = lambda x, y: row
+    s.entered(level, 3)                                   # the menu opened under it: not a choice
+    assert level.active == 0
+    level.win.winfo_pointerxy = lambda: (501, 500)
+    s.entered(level, 3)                                   # it moved: now it picks
+    assert level.active == 3
+    level.win.winfo_containing = lambda x, y: None
+    s.entered(level, 5)                                   # <Enter> from a grab, pointer not on the entry
+    assert level.active == 3
+    s.close()
+
+
+def test_menu_bar_opens_switches_and_closes_menus(tk_root):
+    from tkinter import ttk
+    from types import SimpleNamespace
+
+    from musiclib import menus, theme
+
+    p, log = theme.apply(tk_root, "dark"), []
+    bar = menus.MenuBar()
+    buttons = []
+    for name in ("File", "View"):
+        b = ttk.Menubutton(tk_root, text=name, style="Menubar.TMenubutton")
+        b.pack(side="left")
+        m = menus.Menu(tk_root, lambda: p)
+        m.add_command(name + " entry", command=lambda n=name: log.append(n))
+        bar.add(b, m)
+        buttons.append(b)
+    file_btn, view_btn = buttons
+    tk_root.update()
+    s = bar.open(file_btn)
+    tk_root.update()
+    assert bar.is_open() and file_btn.instate(["pressed"])
+    assert s.levels[0].win.winfo_rooty() >= file_btn.winfo_rooty() + file_btn.winfo_height() - 1  # under its button
+    s._right()                                            # Right on a plain entry: the next menu of the bar
+    assert bar.current.button is view_btn and s.closed and not file_btn.instate(["pressed"])
+    assert view_btn.instate(["pressed"]) and bar.current.levels[0].active == 0
+    x, y = file_btn.winfo_rootx() + 3, file_btn.winfo_rooty() + 3
+    assert bar.button_at(x, y) is file_btn
+    root_win = bar.current.levels[0].win
+    bar.current._press_outside(SimpleNamespace(widget=root_win, x_root=x, y_root=y))
+    assert bar.current.button is file_btn                 # a click on another menu's name opens that one
+    root_win = bar.current.levels[0].win
+    bar.current._press_outside(SimpleNamespace(widget=root_win, x_root=5000, y_root=5000))
+    assert not bar.is_open() and not file_btn.instate(["pressed"])  # a click anywhere else just closes
+    bar.toggle(view_btn)
+    bar.toggle(view_btn)
+    assert not bar.is_open()                              # a click on the open menu's own name closes it
+    assert log == []
 
 
 def test_title_bar_and_menu_bar_take_the_theme_colours():

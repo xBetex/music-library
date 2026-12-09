@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-09
 - The top of the window now follows the theme: on Windows 11 the title bar takes the theme's colours (Windows 10: dark or
   light), and the menu bar, which Windows always drew white, is now a flat bar of menus in the same colour. Alt + a
   menu's letter still opens it (Player is Alt+Y); the letters show underlined while Alt is held. Pop-up windows such as
   song details get the coloured title bar too, and switching theme recolours all of them at once.
+- The drop-down and right-click menus are drawn by the app in the theme's colours too, with a thin border instead of
+  the white bevelled frame Windows put around them. With one menu open, pointing at another menu name opens that one
+  and a click anywhere else closes it. Keys inside a menu: the arrows move (Right opens a submenu, or the next menu of
+  the bar), Enter or Space chooses, Left and Esc go back, and a letter jumps to the next entry starting with it.
 - Windows: the app can be pinned to the taskbar. Since 0.6.1 its own taskbar identity kept Windows from offering
   *Pin to taskbar*; the window now also tells Windows how to start musiclib again (`musiclib/launch.py`, which works
   from any folder, installed or not, and reopens the same library), with its name and icon.
