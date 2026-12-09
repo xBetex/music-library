@@ -11,6 +11,24 @@ def _fmt(r):
     return f"{r['artist']} - {r['title']}" if r["artist"] else r["title"]
 
 
+def _songs_named(lib, texts):
+    """Library track ids for songs written "Artist - Title" (as `missing` and `history` print them), and the texts
+    that match no song in the library."""
+    from .normalize import split_filename
+
+    ids, unknown = [], []
+    for text in texts:
+        tid = lib.track_id(*split_filename(text))
+        (unknown if tid is None else ids).append(text if tid is None else tid)
+    return ids, unknown
+
+
+def _song_args(s, verb):
+    s.add_argument("songs", nargs="*", metavar="SONG", help=f'songs to {verb}, written "Artist - Title"')
+    s.add_argument("--from", dest="from_query", metavar="QUERY",
+                   help=f"{verb} the tracks matching this smart-playlist query too (e.g. 'local plays:0')")
+
+
 def _add_download_opts(s):
     s.add_argument("--workers", type=int, default=4)
     s.add_argument("--failed-log", help="list of the songs that failed (default: failed_downloads.json next to the "
@@ -109,6 +127,15 @@ def build_parser():
                    help="fill it with the tracks matching this smart-playlist query (e.g. 'local plays:0')")
     s = sub.add_parser("playlist-delete", help="delete a playlist you created (its songs stay in the library)")
     s.add_argument("name")
+    s = sub.add_parser("playlist-rename", help="rename a playlist you created")
+    s.add_argument("name")
+    s.add_argument("new_name")
+    s = sub.add_parser("playlist-add", help="add library songs to the end of a playlist you created")
+    s.add_argument("name")
+    _song_args(s, "add")
+    s = sub.add_parser("playlist-remove", help="take songs out of a playlist you created (they stay in the library)")
+    s.add_argument("name")
+    _song_args(s, "remove")
     s = sub.add_parser("stats", help="library totals")
     s.add_argument("--full", action="store_true", help="also top artists and most played")
     s.add_argument("--html", metavar="FILE", help="write the dashboard (charts) to an HTML file")
@@ -326,6 +353,41 @@ def _run(args, lib):
             print(exc)
             return 1
         print(f"deleted '{args.name}'")
+    elif c == "playlist-rename":
+        try:
+            lib.rename_playlist(args.name, args.new_name)
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(f"renamed '{args.name}' to '{' '.join(args.new_name.split())}'")
+    elif c in ("playlist-add", "playlist-remove"):
+        if not args.songs and not args.from_query:
+            print('name the songs ("Artist - Title") or give --from QUERY')
+            return 1
+        ids, unknown = _songs_named(lib, args.songs)
+        if args.from_query:
+            from . import smart
+
+            try:
+                ids += [r["id"] for r in smart.run(lib, args.from_query)]
+            except ValueError as exc:
+                print("bad query:", exc)
+                return 1
+        try:
+            if c == "playlist-add":
+                n = lib.add_to_playlist(args.name, ids)
+                print(f"added {n} song(s) to '{args.name}'" + (f" ({len(set(ids)) - n} already in it)"
+                                                               if len(set(ids)) > n else ""))
+            else:
+                n = lib.remove_from_playlist(args.name, ids)
+                print(f"took {n} song(s) out of '{args.name}'")
+        except ValueError as exc:
+            print(exc)
+            return 1
+        for text in unknown:
+            print(f"not in the library: {text}")
+        if unknown:
+            return 1
     elif c == "history":
         import time
 

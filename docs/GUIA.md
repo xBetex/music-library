@@ -211,6 +211,15 @@ python -m musiclib random --local --open
 python -m musiclib --help
 ```
 
+Playlists suas também podem ser montadas pelo terminal. As músicas são escritas `"Artista - Título"`, como o programa mostra (acentos e maiúsculas não importam):
+
+```powershell
+python -m musiclib playlist-new "Viagem"
+python -m musiclib playlist-add "Viagem" "Cazuza - Exagerado" "Lulu Santos - Como uma Onda"
+python -m musiclib playlist-remove "Viagem" "Cazuza - Exagerado"
+python -m musiclib playlist-rename "Viagem" "Viagem 2026"
+```
+
 ---
 
 ## 9. Privacidade e aviso legal

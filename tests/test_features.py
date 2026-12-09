@@ -1277,6 +1277,62 @@ def test_a_name_is_a_playlist_or_a_smart_playlist_never_both(tmp_path, capsys):
     assert Library(db).smart_query("Road trip") is None
 
 
+def test_cli_builds_your_playlists_from_song_names_and_queries(tmp_path, capsys):
+    from musiclib import cli
+
+    db = str(tmp_path / "c.db")
+    l = Library(db)
+    l.add_playlist("Imported", [{"artist": "Daft Punk", "title": "One More Time"}, {"artist": "Björk", "title": "Jóga"},
+                                {"artist": "Air", "title": "Playground Love"}], url="u", source="Spotify")
+    l.create_playlist("Road trip")
+    l.close()
+    run = lambda *a: cli.main(["--db", db, *a])  # noqa: E731
+    assert run("playlist-add", "Road trip", "Daft Punk - One More Time", "bjork - JOGA", "Nobody - Nothing") == 1
+    out = capsys.readouterr().out
+    assert "added 2 song(s) to 'Road trip'" in out and "not in the library: Nobody - Nothing" in out
+    assert run("playlist-add", "Road trip", "Daft Punk - One More Time", "--from", "artist:air") == 0
+    assert "added 1 song(s) to 'Road trip' (1 already in it)" in capsys.readouterr().out
+    assert run("playlist-add", "Road trip", "--from", "bogus:1") == 1
+    assert run("playlist-add", "Road trip") == 1                       # nothing named, no query
+    assert run("playlist-remove", "Road trip", "Björk - Jóga") == 0
+    assert run("playlist-rename", "Road trip", "  Road   trip 2026 ") == 0
+    assert "renamed 'Road trip' to 'Road trip 2026'" in capsys.readouterr().out
+    assert run("playlist-add", "Imported", "Björk - Jóga") == 1         # imported playlists stay read-only
+    assert "only playlists you created here can be edited" in capsys.readouterr().out
+    assert run("playlist-rename", "Imported", "Mine now") == 1
+    l = Library(db)
+    assert [r["title"] for r in l.tracks(playlist="Road trip 2026")] == ["One More Time", "Playground Love"]
+    assert l.playlist_id("Imported") is not None and l.playlist_id("Mine now") is None
+    l.close()
+
+
+def test_song_details_call_your_own_playlists_yours():
+    from types import SimpleNamespace
+
+    from musiclib import gui
+
+    l = lib()
+    tid = l.upsert_track("A", "Song")
+    l.create_playlist("Road trip", [tid])
+    l.add_playlist("Mix", [{"artist": "A", "title": "Song"}], url="u", source="Spotify", owner="ana")
+    l.add_playlist("Old", [{"artist": "A", "title": "Song"}])
+    shown = []
+    fake = SimpleNamespace(lib=l, _update_preview=lambda: None, tree=SimpleNamespace(selection=lambda: (str(tid),)),
+                           membership={tid: [("Mix", "ana"), ("Old", ""), ("Road trip", "")]},
+                           detail=SimpleNamespace(set=shown.append))
+    gui.App.show_detail(fake)
+    assert shown[-1].endswith("In 3 playlist(s): Mix (owner: ana); Old (owner: unknown); Road trip (yours)")
+
+
+def test_window_tests_fail_instead_of_skipping_where_a_display_is_required(monkeypatch):
+    monkeypatch.delenv("MUSICLIB_REQUIRE_DISPLAY", raising=False)
+    with pytest.raises(pytest.skip.Exception, match="no display"):
+        _no_display(RuntimeError("no $DISPLAY"))
+    monkeypatch.setenv("MUSICLIB_REQUIRE_DISPLAY", "1")      # CI's Linux jobs
+    with pytest.raises(pytest.fail.Exception, match="no display"):
+        _no_display(RuntimeError("no $DISPLAY"))
+
+
 def test_export_and_discord_take_the_kind_of_playlist_asked_for(tmp_path):
     from musiclib import export
 
@@ -1512,15 +1568,18 @@ def test_app_keeps_a_play_the_busy_database_refused_and_saves_it_later(tmp_path)
     app_lib.conn.execute("PRAGMA busy_timeout=50")
     other = Library(db)
     other.conn.execute("UPDATE tracks SET duration=1")   # a background task in the middle of a write
-    refreshed = []
+    refreshed, page = [], []
     fake = SimpleNamespace(lib=app_lib, _unsaved_plays=[(tid, 1000.0)], _plays_retry_at=0.0,
-                           tree=SimpleNamespace(exists=lambda iid: False), _refresh_history=lambda: refreshed.append(1))
+                           tree=SimpleNamespace(exists=lambda iid: False), _refresh_history=lambda: refreshed.append(1),
+                           view=SimpleNamespace(get=lambda: "playlists"), pl_page=SimpleNamespace(
+                               refresh=lambda: page.append(app_lib.history_count())))
     gui.App._save_plays(fake)
     assert fake._unsaved_plays == [(tid, 1000.0)] and fake._plays_retry_at > time.monotonic()
-    assert app_lib.history_count() == 0
+    assert app_lib.history_count() == 0 and page == []
     other.conn.commit()                                   # the task finishes its batch
     gui.App._save_plays(fake)
     assert fake._unsaved_plays == [] and refreshed == [1]
+    assert page == [1]                                    # the Playlists page, when shown, counts the listen too
     assert [r["played_at"] for r in app_lib.history()] == [1000.0]
     other.close()
     app_lib.close()
@@ -1746,6 +1805,15 @@ def test_alt_and_a_menu_letter_opens_that_menu_but_altgr_still_types():
     assert len(app.menubar.opened) == 2
 
 
+def _no_display(error):
+    """Skip a window test where there is no display. CI's Linux jobs run under Xvfb and set MUSICLIB_REQUIRE_DISPLAY,
+    so there a missing display fails instead of quietly skipping the menu and Playlists page tests."""
+    message = f"no display ({str(error).splitlines()[0]})"
+    if os.environ.get("MUSICLIB_REQUIRE_DISPLAY"):
+        pytest.fail(message)
+    pytest.skip(message)
+
+
 @pytest.fixture
 def tk_root(monkeypatch):
     """A Tk window for the menu tests, or a skip where there is no display. Tries a few times: under pytest's output
@@ -1766,7 +1834,7 @@ def tk_root(monkeypatch):
         except tk.TclError as e:
             error = e
     else:
-        pytest.skip(f"no display ({str(error).splitlines()[0]})")
+        _no_display(error)
     root.geometry("320x200+60+60")
     root.update()
     yield root
@@ -1973,8 +2041,8 @@ def test_title_bar_and_menu_bar_take_the_theme_colours():
     assert theme.is_dark(theme.PALETTES["dark"]) and not theme.is_dark(theme.PALETTES["light"])
     try:
         root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
+    except tk.TclError as error:
+        _no_display(error)
     try:
         root.withdraw()
         p = theme.apply(root, "dark")
@@ -2078,8 +2146,8 @@ def test_window_tells_windows_how_to_pin_and_restart_musiclib(tmp_path):
 
     try:
         root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
+    except tk.TclError as error:
+        _no_display(error)
     try:
         root.withdraw()
         db = tmp_path / "library.db"

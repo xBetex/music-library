@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.3 - 2026-12-09
+- New commands for playlists you make: `playlist-rename`, `playlist-add` and `playlist-remove`. Songs are written
+  `"Artist - Title"` (accents and case ignored) or chosen with `--from QUERY`; a song that is not in the library is
+  named and the command exits with 1.
+- The Playlists page counts a listen as soon as it is saved (*Plays*, *Last played*), not at the next refresh.
+- The *Player* menu and the song list's right-click menu show their keys in the menus' key column, like *View*;
+  the right-click menu of a playlist you made gains *Move up / down one place* (`Alt+Up` / `Alt+Down`).
+- The line under the song list calls your own playlists "yours" instead of "owner: unknown".
+- CI runs the window tests (menus, Playlists page) on Linux too, under a virtual display, and fails there if they
+  cannot open a window instead of skipping them.
+- New screenshots, and one of the Playlists page; the README lists every module and command.
+
 ## 0.8.2 - 2026-12-09
 - Importing a Spotify or YouTube playlist (or the old tools' JSON) with the name of one of your own playlists
   merged it into yours: your playlist became read-only, with the other playlist's songs and owner added. The

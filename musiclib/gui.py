@@ -359,9 +359,9 @@ class App(tk.Tk):
         m.add_command(label="Download missing...", command=self.download)
         m.add_command(label="Retry failed downloads...", command=self.retry_failed)
         m = menu("Player", "y")  # P is Playlists
-        m.add_command(label="Play / pause   (Space)", command=self.toggle_play)
-        m.add_command(label="Next   (Ctrl+Right)", command=self.player.next)
-        m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
+        m.add_command(label="Play / pause", accelerator="Space", command=self.toggle_play)
+        m.add_command(label="Next", accelerator="Ctrl+Right", command=self.player.next)
+        m.add_command(label="Previous", accelerator="Ctrl+Left", command=self.player.previous)
         m.add_separator()
         m.add_checkbutton(label="Global hotkeys: Ctrl+Alt + Up play/pause, Left/Right previous/next, Down random",
                           variable=self.hotkeys_on, command=self._toggle_hotkeys)
@@ -1335,7 +1335,7 @@ class App(tk.Tk):
             self.tree.selection_set(iid)
         rows = self._selected_rows()
         m = self._new_menu()
-        m.add_command(label="Play", command=self.play_selected)
+        m.add_command(label="Play", accelerator="Enter", command=self.play_selected)
         m.add_command(label="Play next", command=lambda: self._queue_add(rows, "next"))
         m.add_command(label="Add to queue", command=lambda: self._queue_add(rows, "last"))
         m.add_separator()
@@ -1344,8 +1344,10 @@ class App(tk.Tk):
         if pl and self.lib.is_manual(pl):
             m.add_command(label=f"Remove from '{pl}'", command=lambda: self.remove_from_playlist(rows))
             if self._reorder_state()[0]:
-                m.add_command(label="Move to top   (Alt+Up moves one place)", command=lambda: self.move_selected("top"))
-                m.add_command(label="Move to bottom   (Alt+Down)", command=lambda: self.move_selected("bottom"))
+                m.add_command(label="Move up one place", accelerator="Alt+Up", command=lambda: self._nudge(-1))
+                m.add_command(label="Move down one place", accelerator="Alt+Down", command=lambda: self._nudge(1))
+                m.add_command(label="Move to top", command=lambda: self.move_selected("top"))
+                m.add_command(label="Move to bottom", command=lambda: self.move_selected("bottom"))
         m.add_separator()
         m.add_command(label="Open in Spotify / YouTube", command=self.open_song_online)
         m.add_command(label="Copy link(s)", command=self.copy_links)
@@ -1615,8 +1617,9 @@ class App(tk.Tk):
                 bits.append(f"played {r['play_count']}x, last {time.strftime('%Y-%m-%d', time.localtime(r['last_played']))}")
             else:
                 bits.append("never played")
+        mine = {r[0] for r in self.lib.conn.execute("SELECT name FROM playlists WHERE source=?", (self.lib.MANUAL,))}
         self.detail.set(" · ".join(bits) + (" — " if bits else "") + f"In {len(m)} playlist(s): " + "; ".join(
-            f"{n} (owner: {o or 'unknown'})" for n, o in m))
+            f"{n} (yours)" if n in mine else f"{n} (owner: {o or 'unknown'})" for n, o in m))
 
     def _selected_rows(self):
         out = []
@@ -1803,6 +1806,8 @@ class App(tk.Tk):
                 self.tree.set(iid, "plays", n)
         if saved:
             self._refresh_history()
+            if self.view.get() == "playlists":
+                self.pl_page.refresh()  # its Plays and Last played columns count this listen too
 
     def _unplayable(self, row, reason):
         self.status.set(f"Skipped '{_fmt(row)}': {reason}")
