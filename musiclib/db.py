@@ -1,9 +1,42 @@
+import os
 import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from .normalize import track_key
+
+LIBRARY_FILE = "library.db"
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+
+def home_dir():
+    """Where the library lives when nothing says otherwise: the project folder when musiclib runs from a copy of the
+    project (what Instalar.bat and `pip install -e .` set up), else a folder of the user's own."""
+    if (PROJECT_DIR / "pyproject.toml").is_file():
+        return PROJECT_DIR
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home()) / "musiclib"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "musiclib"
+
+
+def default_path():
+    """The library to open when none is named: $MUSICLIB_DB; else library.db in the current folder, if there is one
+    (a folder with its own library keeps working); else library.db in home_dir(). The app and the command line both
+    use this, so they open the same library from any folder: a taskbar pin, for one, starts the app in some unrelated
+    folder, where it used to make a new, empty library."""
+    env = os.environ.get("MUSICLIB_DB")
+    if env:
+        return env
+    here = Path(LIBRARY_FILE)
+    if here.is_file():
+        return str(here.resolve())
+    return str(home_dir() / LIBRARY_FILE)
+
+
+def beside(db_path, name):
+    """A file that belongs with a library, such as failed_downloads.json: in the library's folder."""
+    return name if str(db_path) == ":memory:" else str(Path(db_path).resolve().parent / name)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tracks(

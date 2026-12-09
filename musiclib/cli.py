@@ -1,11 +1,10 @@
 import argparse
-import os
 import sys
 
 from . import dedupe as dd
 from . import download as dl
 from . import export, files, importers, pick, sync
-from .db import Library
+from .db import Library, beside, default_path
 
 
 def _fmt(r):
@@ -14,7 +13,8 @@ def _fmt(r):
 
 def _add_download_opts(s):
     s.add_argument("--workers", type=int, default=4)
-    s.add_argument("--failed-log", default="failed_downloads.json")
+    s.add_argument("--failed-log", help="list of the songs that failed (default: failed_downloads.json next to the "
+                                       "library)")
     s.add_argument("--cookies-from-browser", metavar="BROWSER",
                    help="use YouTube cookies from a browser (chrome, edge, firefox...) to pass the bot check")
     s.add_argument("--cookies", metavar="FILE", help="Netscape cookies.txt file instead of a browser")
@@ -27,7 +27,8 @@ def _add_download_opts(s):
 
 def build_parser():
     p = argparse.ArgumentParser(prog="musiclib", description="Unified local music library manager")
-    p.add_argument("--db", default=os.environ.get("MUSICLIB_DB", "library.db"), help="SQLite file (default library.db)")
+    p.add_argument("--db", help="library file (default: $MUSICLIB_DB, else library.db in the current folder if there is "
+                                "one, else the one in the musiclib folder)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("import-json", help="import old playlists.json / playlists_cache.json / music_list.json")
@@ -133,13 +134,22 @@ def build_parser():
     return p
 
 
+def parse_args(argv=None):
+    """The arguments, with the library and the failed-downloads list found the same way as the desktop app does."""
+    args = build_parser().parse_args(argv)
+    args.db = args.db or default_path()
+    if hasattr(args, "failed_log") and not args.failed_log:
+        args.failed_log = beside(args.db, "failed_downloads.json")
+    return args
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
-    args = build_parser().parse_args(argv)
+    args = parse_args(argv)
     lib = Library(args.db)
     try:
         return _run(args, lib)

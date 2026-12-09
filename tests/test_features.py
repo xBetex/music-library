@@ -4,6 +4,7 @@ import os
 import random
 import sqlite3
 import struct
+import sys
 import threading
 import time
 import wave
@@ -1615,3 +1616,177 @@ def test_fpcalc_runs_without_a_console_window_and_its_output_is_read(monkeypatch
         fingerprint.compute("broken.mp3", exe="fpcalc")
     with pytest.raises(RuntimeError, match="no fingerprint"):
         fingerprint.compute("silent.mp3", exe="fpcalc")
+
+
+def test_alt_and_a_menu_letter_opens_that_menu_but_altgr_still_types():
+    from types import SimpleNamespace
+
+    from musiclib import gui
+
+    class Button:
+        def __init__(self):
+            self.underline, self.opened_with = -1, []
+
+        def configure(self, underline):
+            self.underline = underline
+
+        def event_generate(self, ev):                    # the menu stays open until this returns
+            self.opened_with.append((ev, self.underline))
+
+    file_btn, player_btn = Button(), Button()
+    app = SimpleNamespace(_menu_keys={"f": (file_btn, 0), "y": (player_btn, 3)}, _mnemonics_shown=False)
+    app._show_mnemonics = lambda on: gui.App._show_mnemonics(app, on)
+    key = lambda keysym, state=0: gui.App._menu_key(app, SimpleNamespace(keysym=keysym, state=state))  # noqa: E731
+
+    assert key("F") == "break"                            # Alt+Shift+F too
+    assert file_btn.opened_with == [("<<Invoke>>", 0)]    # letters underlined while the menu is open...
+    assert file_btn.underline == player_btn.underline == -1 and not app._mnemonics_shown  # ...hidden after
+    assert key("y") == "break" and player_btn.opened_with == [("<<Invoke>>", 3)]
+    assert key("q") is None and key("F4") is None         # other Alt keys go on to Windows (Alt+F4 closes)
+    assert key("f", state=0x4) is None                    # Ctrl+Alt = AltGr: types a character
+    assert len(file_btn.opened_with) == 1
+
+
+def test_title_bar_and_menu_bar_take_the_theme_colours():
+    import tkinter as tk
+    from tkinter import ttk
+
+    from musiclib import theme
+
+    assert theme.colorref("#1c2b3a") == 0x3A2B1C          # Windows wants 0x00bbggrr
+    assert theme.is_dark(theme.PALETTES["dark"]) and not theme.is_dark(theme.PALETTES["light"])
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        root.withdraw()
+        p = theme.apply(root, "dark")
+        layout = str(ttk.Style(root).layout("Menubar.TMenubutton"))
+        assert "label" in layout and "indicator" not in layout  # no drop-down arrow on every menu name
+        took = theme.title_bar(root, p)
+        assert root.state() == "withdrawn"                # colouring the bar does not show the window early
+        if os.name != "nt":
+            assert took is False
+        elif sys.getwindowsversion().build >= 22000:      # Windows 11 takes caption colours; 10 only dark/light
+            assert took is True
+            assert theme.title_bar(root, theme.apply(root, "light")) is True
+    finally:
+        root.destroy()
+
+
+def test_library_is_found_the_same_way_from_any_folder(tmp_path, monkeypatch):
+    from musiclib import cli, db
+
+    proj = tmp_path / "project"
+    proj.mkdir()
+    (proj / "pyproject.toml").write_text("")
+    monkeypatch.setattr(db, "PROJECT_DIR", proj)
+    monkeypatch.delenv("MUSICLIB_DB", raising=False)
+    elsewhere = tmp_path / "elsewhere"                   # where a taskbar pin starts, say
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    assert db.default_path() == str(proj / "library.db")
+    args = cli.parse_args(["download", str(tmp_path / "out")])
+    assert args.db == str(proj / "library.db")
+    assert args.failed_log == str((proj / "failed_downloads.json").resolve())  # kept with its library
+    assert cli.parse_args(["download", "out", "--failed-log", "mine.json"]).failed_log == "mine.json"
+    assert cli.main(["history"]) == 0
+    assert (proj / "library.db").exists() and not (elsewhere / "library.db").exists()  # no new, empty library
+
+    Library(elsewhere / "library.db").close()            # a folder with a library of its own keeps it
+    assert db.default_path() == str((elsewhere / "library.db").resolve())
+    monkeypatch.setenv("MUSICLIB_DB", "chosen.db")
+    assert db.default_path() == "chosen.db"
+
+    monkeypatch.setattr(db, "PROJECT_DIR", tmp_path / "site-packages")  # installed without the project folder
+    monkeypatch.setenv("APPDATA", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    assert db.home_dir() == tmp_path / "data" / "musiclib"
+
+
+def test_starting_musiclib_again_brings_up_the_open_window_instead_of_a_second_one(tmp_path, monkeypatch):
+    from musiclib import gui, tray
+
+    opened, asked, told = [], [], []
+
+    class FakeApp:
+        def __init__(self, db_path):
+            opened.append(db_path)
+
+        def mainloop(self):
+            pass
+
+    monkeypatch.setattr(gui, "App", FakeApp)
+    claims, answers = iter([True, False, False]), iter([True, False])
+    monkeypatch.setattr(tray, "first_instance", lambda path: next(claims))
+    monkeypatch.setattr(tray, "show_running", lambda path: asked.append(path) or next(answers))
+    monkeypatch.setattr(tray, "message_box", lambda text, title="musiclib": told.append(text))
+    db = str(tmp_path / "library.db")
+    gui.main(["--db", db])                               # first start: the window opens
+    gui.main(["--db", db])                               # again: the open one is asked to show itself
+    gui.main(["--db", db])                               # it does not answer: say so, still no second window
+    assert opened == [db] and asked == [db, db]
+    assert len(told) == 1 and db in told[0]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="single instance through a Windows mutex and the tray window")
+def test_one_window_per_library_and_a_second_launch_shows_it(tmp_path):
+    from musiclib import tray
+
+    lib_a, lib_b = tmp_path / "a" / "library.db", tmp_path / "b" / "library.db"
+    assert tray.first_instance(lib_a)
+    assert not tray.first_instance(str(lib_a).upper())   # the same library, however the path is spelled
+    assert tray.first_instance(lib_b)                     # another library may have a window of its own
+    assert not tray.show_running(lib_a, wait=0.2)         # nobody answering yet
+    got = []
+    t = tray.Tray(got.append, key=tray.instance_key(lib_a))
+    assert t.start()
+    try:
+        assert tray.show_running(lib_a, wait=1)
+        deadline = time.time() + 3
+        while not got and time.time() < deadline:
+            time.sleep(0.02)
+        assert got == ["show_window"]
+    finally:
+        t.stop()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="taskbar pinning is Windows only")
+def test_window_tells_windows_how_to_pin_and_restart_musiclib(tmp_path):
+    import tkinter as tk
+    from pathlib import Path
+
+    from musiclib import tray
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        root.withdraw()
+        db = tmp_path / "library.db"
+        assert tray.enable_pinning(root, db)
+        with tray.WindowProperties(int(root.wm_frame(), 16)) as props:
+            command = props[tray.PID_RELAUNCH_COMMAND]
+            assert props[tray.PID_ID] == tray.APP_ID
+            assert props[tray.PID_RELAUNCH_NAME] == "Music Library"
+            assert props[tray.PID_RELAUNCH_ICON] == f"{tray.ICON_PATH},0" and tray.ICON_PATH.is_file()
+        assert f'"{tray.LAUNCHER}" --db "{db}"' in command   # the pin reopens this library, from any folder
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if pythonw.is_file():
+            assert command.startswith(f'"{pythonw}"')         # no console window behind the app
+    finally:
+        root.destroy()
+
+
+def test_launcher_starts_the_app_from_any_folder(tmp_path):
+    import subprocess
+
+    from musiclib import tray
+
+    out = subprocess.run([sys.executable, str(tray.LAUNCHER), "--help"], cwd=tmp_path, capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert "musiclib-gui" in out.stdout and "--db" in out.stdout

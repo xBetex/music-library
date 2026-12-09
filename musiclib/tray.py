@@ -8,13 +8,23 @@ The app hides its window into the tray when you press the close button, so the m
 The icon lives on its own thread with its own hidden window (the same design as the global hotkeys); every action is
 handed to `on_action(name)`, which must be thread safe (the app puts it on its queue). On other systems `start()`
 does nothing and `supported()` is False.
+
+The rest of the app's place in the Windows shell lives here too:
+- set_app_id / enable_pinning: its own taskbar button, which right-click > Pin to taskbar pins as musiclib itself;
+- first_instance / show_running: one window per library. Starting musiclib again (from a pin, say, while the window
+  is hidden in the tray) brings the running window up instead of a second player on the same library.
 """
+import hashlib
 import os
+import sys
 import threading
+import time
 from pathlib import Path
 
 ICON_PATH = Path(__file__).resolve().parent / "assets" / "musiclib.ico"
-APP_ID = "musiclib.player"
+LAUNCHER = Path(__file__).resolve().parent / "launch.py"
+APP_ID = "musiclib.player"   # never change it: a pinned icon would stop matching the running window
+DISPLAY_NAME = "Music Library"
 
 # menu entries: (action, label); None is a separator
 MENU = [("toggle_window", "Show / hide window"), None,
@@ -24,6 +34,7 @@ MENU = [("toggle_window", "Show / hide window"), None,
 WM_USER, WM_NULL, WM_DESTROY, WM_RBUTTONUP = 0x0400, 0x0000, 0x0002, 0x0205
 WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x0201, 0x0202, 0x0203
 WM_TRAY = WM_USER + 20
+WM_SHOW = WM_USER + 21       # from a second launch on the same library: show the window
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 0x10
 NIIF_INFO = 1
@@ -49,11 +60,201 @@ def set_app_id():
         pass
 
 
+# ---- taskbar pinning -------------------------------------------------------------------------------------------
+# With its own ID (set_app_id) the window no longer pins as plain Python, but Windows only offers "Pin to taskbar" for
+# it when the window also says how to start the app again: these PKEY_AppUserModel_* properties.
+_FMTID_APP_USER_MODEL = "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+PID_RELAUNCH_COMMAND, PID_RELAUNCH_ICON, PID_RELAUNCH_NAME, PID_ID = 2, 3, 4, 5
+
+
+def relaunch_command(db_path):
+    """What a pinned icon runs: this Python's windowless pythonw on launch.py (which works from any folder, installed
+    or not) with the library the window has open."""
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    return f'"{pythonw if pythonw.is_file() else exe}" "{LAUNCHER}" --db "{os.path.abspath(db_path)}"'
+
+
+def enable_pinning(root, db_path):
+    """Tag a Tk window so that right-click > Pin to taskbar on its taskbar button pins musiclib, with its name and
+    icon, starting `relaunch_command`. The tags go on Tk's frame window (the one with the title bar), now and again
+    should Tk ever replace it. Returns True when the window is tagged."""
+    if not supported():
+        return False
+    values = [(PID_RELAUNCH_COMMAND, relaunch_command(db_path)), (PID_RELAUNCH_NAME, DISPLAY_NAME),
+              (PID_RELAUNCH_ICON, f"{ICON_PATH},0"),
+              (PID_ID, APP_ID)]  # the ID last: the taskbar reads the relaunch values when the window's ID is set
+    tagged = set()
+
+    def tag(event=None):
+        if event is not None and str(event.widget) != str(root):
+            return  # <Map> on the root also fires for every widget inside it
+        try:
+            hwnd = int(root.wm_frame(), 16)
+            if hwnd not in tagged:
+                with WindowProperties(hwnd) as props:
+                    for pid, text in values:
+                        props[pid] = text
+                tagged.add(hwnd)
+        except Exception:
+            pass  # cosmetic: the window just can't be pinned
+
+    root.update_idletasks()  # Tk makes the frame window only when it is first needed
+    tag()
+    root.bind("<Map>", tag, add="+")
+    return bool(tagged)
+
+
+class WindowProperties:
+    """A window's shell property store, for the PKEY_AppUserModel_* strings: `props[pid] = text`, `props[pid]`."""
+
+    def __init__(self, hwnd):
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        class PROPERTYKEY(ctypes.Structure):
+            _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+        class PROPVARIANT(ctypes.Structure):
+            # only the VT_LPWSTR case; the last pointer pads the value union to the real size (24 bytes on x64)
+            _fields_ = [("vt", wintypes.USHORT), ("r1", wintypes.WORD), ("r2", wintypes.WORD), ("r3", wintypes.WORD),
+                        ("text", ctypes.c_wchar_p), ("pad", ctypes.c_void_p)]
+
+        self._ct, self._key, self._var = ctypes, PROPERTYKEY, PROPVARIANT
+        self._ole32 = ctypes.OleDLL("ole32")
+        shell32 = ctypes.OleDLL("shell32")  # OleDLL: a failing HRESULT raises OSError
+        self._fmtid = GUID()
+        self._ole32.CLSIDFromString(_FMTID_APP_USER_MODEL, ctypes.byref(self._fmtid))
+        iid = GUID()
+        self._ole32.CLSIDFromString("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}", ctypes.byref(iid))  # IPropertyStore
+        self._com = ctypes.windll.ole32.CoInitialize(None)  # S_OK / S_FALSE (already on) both need CoUninitialize
+        self._store = ctypes.c_void_p()
+        try:
+            shell32.SHGetPropertyStoreForWindow(ctypes.c_void_p(hwnd), ctypes.byref(iid), ctypes.byref(self._store))
+        except OSError:
+            self._uninit()
+            raise
+        # IPropertyStore vtable: 0-2 IUnknown (2 Release), 3 GetCount, 4 GetAt, 5 GetValue, 6 SetValue, 7 Commit
+        self._vtable = ctypes.cast(self._store, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+
+    def _call(self, index, *argtypes):
+        ct = self._ct
+        return ct.WINFUNCTYPE(ct.HRESULT, ct.c_void_p, *argtypes)(self._vtable[index])
+
+    def __setitem__(self, pid, text):
+        ct = self._ct
+        value = self._var(vt=31, text=text)  # VT_LPWSTR; the store keeps its own copy
+        self._call(6, ct.POINTER(self._key), ct.POINTER(self._var))(
+            self._store, ct.byref(self._key(self._fmtid, pid)), ct.byref(value))
+
+    def __getitem__(self, pid):
+        ct = self._ct
+        value = self._var()
+        self._call(5, ct.POINTER(self._key), ct.POINTER(self._var))(
+            self._store, ct.byref(self._key(self._fmtid, pid)), ct.byref(value))
+        text = value.text if value.vt == 31 else None
+        self._ole32.PropVariantClear(ct.byref(value))
+        return text
+
+    def _uninit(self):
+        if self._com >= 0:
+            self._ct.windll.ole32.CoUninitialize()
+            self._com = -1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        ct = self._ct
+        ct.WINFUNCTYPE(ct.c_ulong, ct.c_void_p)(self._vtable[2])(self._store)
+        self._uninit()
+
+
+# ---- one window per library --------------------------------------------------------------------------------------
+_held = {}  # library key -> mutex handle, held for the life of the process
+
+
+def instance_key(db_path):
+    """A short id for a library, the same whichever way its path is spelled."""
+    return hashlib.sha1(os.path.normcase(os.path.abspath(str(db_path))).encode("utf-8")).hexdigest()[:16]
+
+
+def _tray_title(key):
+    return f"musiclib tray {key}" if key else "musiclib tray"
+
+
+def first_instance(db_path):
+    """Claim the library for this process. False when another musiclib already has it open: then `show_running`
+    brings that one up. Always True on other systems, where the close button quits instead of hiding the window."""
+    if not supported():
+        return True
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes, kernel32.CreateMutexW.restype = [ctypes.c_void_p, ctypes.c_int,
+                                                                      ctypes.c_wchar_p], ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    key = instance_key(db_path)
+    handle = kernel32.CreateMutexW(None, False, f"Local\\musiclib-{key}")
+    if not handle:
+        return True  # cannot tell: better a second window than none
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        kernel32.CloseHandle(handle)
+        return False
+    _held[key] = handle
+    return True
+
+
+def show_running(db_path, wait=5.0):
+    """Ask the musiclib that has this library open to show its window and come to the front (its tray window takes
+    the request). Waits up to `wait` seconds for that window, as the other copy may still be starting. False if it
+    never appeared."""
+    if not supported():
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.argtypes, user32.FindWindowW.restype = [ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_void_p
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+    user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    title = _tray_title(instance_key(db_path))
+    deadline = time.monotonic() + wait
+    while True:
+        hwnd = user32.FindWindowW(None, title)
+        if hwnd:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            # Windows lets only the program the user just started take the foreground: pass that on to the other one
+            user32.AllowSetForegroundWindow(pid.value)
+            return bool(user32.PostMessageW(hwnd, WM_SHOW, 0, 0))
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
+def message_box(text, title="musiclib"):
+    """A plain Windows message box, for before (or without) a Tk window."""
+    if supported():
+        import ctypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+        user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
+
+
 class Tray:
-    def __init__(self, on_action, icon_path=ICON_PATH, tooltip="musiclib"):
+    def __init__(self, on_action, icon_path=ICON_PATH, tooltip="musiclib", key=None):
+        """`key`: the instance_key of the library, so that a second launch on it finds this icon's window."""
         self.on_action = on_action
         self.icon_path = str(icon_path)
         self.tooltip = tooltip
+        self.key = key
         self.hwnd = None
         self._thread = None
         self._ready = threading.Event()
@@ -199,6 +400,9 @@ class Tray:
                 elif event == WM_RBUTTONUP:
                     menu()
                 return 0
+            if msg == WM_SHOW:
+                self._emit("show_window")
+                return 0
             if msg == self._taskbar_created and msg:       # Explorer restarted: put the icon back
                 notify(NIM_ADD, NIF_MESSAGE | NIF_ICON | NIF_TIP)
                 return 0
@@ -215,7 +419,7 @@ class Tray:
         wc.lpfnWndProc, wc.hInstance, wc.lpszClassName = proc_ref, hinst, name
         user32.RegisterClassExW(ctypes.byref(wc))
         self._taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
-        hwnd = user32.CreateWindowExW(0, name, "musiclib tray", 0, 0, 0, 0, 0, None, None, hinst, None)
+        hwnd = user32.CreateWindowExW(0, name, _tray_title(self.key), 0, 0, 0, 0, 0, None, None, hinst, None)
         if not hwnd:
             self._ready.set()
             return

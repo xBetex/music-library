@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- The top of the window now follows the theme: on Windows 11 the title bar takes the theme's colours (Windows 10: dark or
+  light), and the menu bar, which Windows always drew white, is now a flat bar of menus in the same colour. Alt + a
+  menu's letter still opens it (Player is Alt+Y); the letters show underlined while Alt is held. Pop-up windows such as
+  song details get the coloured title bar too, and switching theme recolours all of them at once.
+- Windows: the app can be pinned to the taskbar. Since 0.6.1 its own taskbar identity kept Windows from offering
+  *Pin to taskbar*; the window now also tells Windows how to start musiclib again (`musiclib/launch.py`, which works
+  from any folder, installed or not, and reopens the same library), with its name and icon.
+- Starting musiclib while it is already open on the same library (a pin, a shortcut, `musiclib-gui`) brings the open
+  window back, from the tray too, instead of a second copy with its own tray icon and player (Windows).
+- The library is found the same way from any folder, by the app and the commands: `--db` / `MUSICLIB_DB`, else
+  `library.db` in the current folder if there is one, else the one in the project folder (`%APPDATA%\musiclib` or
+  `~/.local/share/musiclib` when installed without it). Before, starting from another folder made a new, empty
+  library there. `failed_downloads.json` now sits next to the library; `musiclib-gui` takes `--db` too.
 - Fix: scanning a big folder no longer freezes the app for a few seconds when a song reaches its play count, and that
   listen is no longer lost. The scan now saves every 200 files (or half a second) instead of once at the end, the
   database uses SQLite's write-ahead log, and a listen the busy database refuses is kept and saved a moment later.

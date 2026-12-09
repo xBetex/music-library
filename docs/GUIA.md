@@ -71,6 +71,8 @@ Dê **duplo clique em `MusicLibrary.bat`** (ou no atalho da Área de Trabalho), 
 
 Sem o atalho: clique com o botão direito no `MusicLibrary.bat` → *Enviar para → Área de trabalho (criar atalho)*.
 
+**Fixar na barra de tarefas:** com o programa aberto, clique com o botão direito no ícone dele na barra de tarefas → **Fixar na barra de tarefas**. Daí em diante é só clicar nesse ícone. Se o musiclib já estiver aberto (mesmo escondido na bandeja), o clique traz a janela de volta em vez de abrir outra cópia. Se você mudar a pasta do programa de lugar ou atualizar o Python, desafixe e fixe de novo.
+
 Se nada abrir, rode no PowerShell para ver o erro:
 
 ```powershell
@@ -84,7 +86,7 @@ Os seus dados ficam no arquivo **`library.db`**, dentro da pasta do programa. El
 
 ## 4. Primeiros passos
 
-Os nomes dos menus estão em inglês, como no programa.
+Os nomes dos menus estão em inglês, como no programa. Pelo teclado: **Alt + a letra do menu** abre o menu (`F` File, `P` Playlists, `L` Library, `O` Online, `D` Download, `Y` Player, `V` View, `H` Help); as letras aparecem sublinhadas enquanto o Alt está pressionado.
 
 ### 4.1 Trazer suas playlists
 
@@ -157,7 +159,7 @@ Dá para desligar em **Player → Global hotkeys**.
 - **Online → Update playlist from Spotify/YouTube…**: atualiza uma playlist importada com as novidades.
 - **View → Stats dashboard (opens in browser)**: abre uma página com gráficos da sua biblioteca.
 - **File → Export .m3u…**: exporta a playlist para outros players.
-- **View → Switch dark / light theme**: tema claro/escuro.
+- **View → Switch dark / light theme**: tema claro/escuro (no Windows 11 a barra de título e a barra de menus acompanham o tema).
 
 ### Mostrar o que está tocando no Discord (opcional)
 

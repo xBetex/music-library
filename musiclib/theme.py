@@ -1,4 +1,6 @@
 """Light/dark ttk theme for the Tk front end (no third-party dependency)."""
+import ctypes
+import os
 from tkinter import ttk
 
 PALETTES = {
@@ -44,6 +46,17 @@ def apply(root, name="dark"):
     st.configure("Horizontal.TProgressbar", background=p["accent"], troughcolor=p["surface"],
                  bordercolor=p["surface2"], lightcolor=p["accent"], darkcolor=p["accent"], thickness=10)
     st.configure("Status.TLabel", background=p["surface2"], foreground=p["fg2"], padding=(8, 3))
+    # the menu bar: a row of flat menu buttons in the title bar's colour (see title_bar), no drop-down arrows
+    st.configure("Menubar.TFrame", background=p["surface"])
+    st.configure("Rule.TFrame", background=p["border"])
+    st.layout("Menubar.TMenubutton", [("Menubutton.border", {"sticky": "nswe", "children": [
+        ("Menubutton.padding", {"sticky": "nswe", "children": [("Menubutton.label", {"sticky": "nswe"})]})]})])
+    flat = dict(bordercolor=p["surface"], lightcolor=p["surface"], darkcolor=p["surface"])
+    st.configure("Menubar.TMenubutton", background=p["surface"], foreground=p["fg"], padding=(10, 5), relief="flat",
+                 borderwidth=0, width=0, **flat)  # width 0: as wide as the label (ttk's default is 11 characters)
+    hover = [("pressed", p["surface2"]), ("active", p["surface2"])]
+    st.map("Menubar.TMenubutton", background=hover, bordercolor=hover, lightcolor=hover, darkcolor=hover,
+           foreground=[("pressed", p["fg"]), ("active", p["fg"])])
 
     st.configure("TButton", background=p["surface2"], foreground=p["fg"], bordercolor=p["surface2"],
                  relief="flat", padding=(10, 5), focusthickness=0)
@@ -99,6 +112,63 @@ def apply(root, name="dark"):
     st.map("Horizontal.TScale", background=[("active", p["accent"])], lightcolor=[("active", p["accent"])],
            darkcolor=[("active", p["accent"])])
     return p
+
+
+def is_dark(p):
+    r, g, b = (int(p["bg"][i:i + 2], 16) for i in (1, 3, 5))
+    return 0.299 * r + 0.587 * g + 0.114 * b < 128
+
+
+def colorref(color):
+    """'#rrggbb' as a Windows COLORREF (0x00bbggrr)."""
+    return int(color[5:7], 16) << 16 | int(color[3:5], 16) << 8 | int(color[1:3], 16)
+
+
+DWMWA_DARK_MODE, DWMWA_DARK_MODE_OLD = 20, 19  # Windows 10 2004+ / 1809-1909
+DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR = 34, 35, 36  # Windows 11
+_win32 = {}
+
+
+def _dll(name):
+    if name not in _win32:
+        dll = ctypes.WinDLL(name)  # a private copy: these argtypes must not leak into ctypes.windll
+        if name == "dwmapi":
+            dll.DwmSetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+            dll.DwmSetWindowAttribute.restype = ctypes.c_long
+        else:
+            dll.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_uint]
+        _win32[name] = dll
+    return _win32[name]
+
+
+def title_bar(win, p):
+    """Paint the title bar and the 1px border of a toplevel in the palette's colours, so they read as one piece with
+    the menu bar under them instead of a white strip above a dark window. Windows 11 takes the colours; Windows 10
+    only switches the bar to dark or light; elsewhere it does nothing. Returns True when the colours took."""
+    if os.name != "nt":
+        return False
+    try:
+        dwm, user32 = _dll("dwmapi"), _dll("user32")
+    except OSError:
+        return False
+    win.update_idletasks()  # Tk makes the frame window (the one with the title bar) only when it is first needed
+    hwnd = int(win.wm_frame(), 16)
+
+    def put(attr, value):
+        v = ctypes.c_int(value)
+        return dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v)) == 0
+
+    dark = int(is_dark(p))
+    if not put(DWMWA_DARK_MODE, dark):
+        put(DWMWA_DARK_MODE_OLD, dark)
+    took = put(DWMWA_CAPTION_COLOR, colorref(p["surface"]))
+    put(DWMWA_TEXT_COLOR, colorref(p["fg"]))
+    put(DWMWA_BORDER_COLOR, colorref(p["border"]))
+    # redraw the frame now: a window already on screen otherwise keeps the old bar until it is next activated
+    swp_nosize, swp_nomove, swp_nozorder, swp_noactivate, swp_framechanged = 0x1, 0x2, 0x4, 0x10, 0x20
+    user32.SetWindowPos(hwnd, None, 0, 0, 0, 0,
+                        swp_nosize | swp_nomove | swp_nozorder | swp_noactivate | swp_framechanged)
+    return took
 
 
 def style_listbox(widget, p):

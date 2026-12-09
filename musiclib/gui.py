@@ -1,4 +1,5 @@
 """Tkinter front end for the music library (pygame for playback; Pillow optional for cover art)."""
+import argparse
 import io
 import os
 import queue
@@ -15,9 +16,8 @@ from . import dedupe as dd
 from . import download as dl
 from . import art, export, files, history, hotkeys, importers, pick, presence, share, smart, stats, sync, tags, theme, tray
 from . import player as audio
-from .db import Library
+from .db import Library, beside, default_path
 
-DB_PATH = os.environ.get("MUSICLIB_DB", "library.db")
 MAX_ROWS = 3000
 SMART = "★ "          # prefix that marks a smart playlist in the playlist dropdown
 FAILED_LOG = "failed_downloads.json"
@@ -79,14 +79,16 @@ def _mmss(sec):
 
 
 class App(tk.Tk):
-    def __init__(self, db_path=DB_PATH):
+    def __init__(self, db_path=None):
         tray.set_app_id()
         super().__init__()
+        self.withdraw()  # shown once built, with its title bar already in the theme's colours
         self.title("Music Library")
         self._set_icon()
         self.geometry("1280x780")
         self.minsize(1000, 640)
-        self.db_path = db_path
+        self.db_path = db_path = db_path or default_path()
+        self.failed_log = beside(db_path, FAILED_LOG)  # with the library, not wherever the app was started
         self.lib = Library(db_path)
         self.q = queue.Queue()
         self.busy = False
@@ -118,6 +120,9 @@ class App(tk.Tk):
         self.refresh()
         self._update_preview()
         self.protocol("WM_DELETE_WINDOW", self._on_window_close)
+        theme.title_bar(self, self.p)
+        tray.enable_pinning(self, self.db_path)  # before the taskbar button exists, which reads it
+        self.deiconify()
         self.after(100, self._pump)
         self.after(250, self._tick)
 
@@ -144,7 +149,7 @@ class App(tk.Tk):
         ttk.Label(self, textvariable=self.detail, style="Dim.TLabel", anchor="w", wraplength=1100,
                   padding=(10, 4)).pack(side="bottom", fill="x")
 
-        top = ttk.Frame(self, padding=(10, 10, 10, 4))
+        self._top_row = top = ttk.Frame(self, padding=(10, 10, 10, 4))
         top.pack(side="top", fill="x")
         ttk.Label(top, text="Playlist", style="Dim.TLabel").pack(side="left")
         self.playlist = tk.StringVar(value="(all)")
@@ -281,16 +286,24 @@ class App(tk.Tk):
         self.vol.bind("<ButtonRelease-1>", lambda e: self.lib.set_setting("volume", f"{self.player.volume:.2f}"))
 
     def _build_menu(self):
-        p = self.p
-        mb = tk.Menu(self)
-        self.config(menu=mb)
-        self._menus = [mb]
+        """The menus, in a bar of the theme's colours under the title bar. A native menu bar can't take colours on
+        Windows (it stayed white over the dark theme), so these are flat menu buttons. As in a native bar, Alt + a
+        letter opens a menu and the letters show underlined while Alt is held."""
+        bar = ttk.Frame(self, style="Menubar.TFrame", padding=(4, 0))
+        bar.pack(side="top", fill="x", before=self._top_row)
+        ttk.Frame(self, style="Rule.TFrame", height=1).pack(side="top", fill="x", before=self._top_row)
+        self._menus = []
+        self._menu_keys = {}  # letter -> (menu button, index of the letter in its label)
 
-        def menu(label):
-            m = tk.Menu(mb, tearoff=0)
-            theme.style_menu(m, p)
-            mb.add_cascade(label=label, menu=m)
+        def menu(label, key=None):
+            key = (key or label[0]).lower()
+            btn = ttk.Menubutton(bar, text=label, style="Menubar.TMenubutton", takefocus=False)
+            btn.pack(side="left")
+            m = tk.Menu(btn, tearoff=0)
+            theme.style_menu(m, self.p)
+            btn.configure(menu=m)
             self._menus.append(m)
+            self._menu_keys[key] = (btn, label.lower().index(key))
             return m
 
         m = menu("File")
@@ -337,7 +350,7 @@ class App(tk.Tk):
         m = menu("Download")
         m.add_command(label="Download missing...", command=self.download)
         m.add_command(label="Retry failed downloads...", command=self.retry_failed)
-        m = menu("Player")
+        m = menu("Player", "y")  # P is Playlists
         m.add_command(label="Play / pause   (Space)", command=self.toggle_play)
         m.add_command(label="Next   (Ctrl+Right)", command=self.player.next)
         m.add_command(label="Previous   (Ctrl+Left)", command=self.player.previous)
@@ -367,6 +380,30 @@ class App(tk.Tk):
                           variable=self.close_to_tray, command=self._toggle_close_to_tray)
         m = menu("Help")
         m.add_command(label="Smart playlist query help", command=lambda: messagebox.showinfo("Smart playlists", smart.help_text()))
+
+        self._mnemonics_shown = False
+        self.bind_all("<Alt-KeyPress>", self._menu_key, add="+")
+        self.bind_all("<KeyPress-Alt_L>", lambda e: self._show_mnemonics(True), add="+")
+        self.bind_all("<KeyRelease-Alt_L>", lambda e: self._show_mnemonics(False), add="+")
+        self.bind("<FocusOut>", lambda e: self._show_mnemonics(False), add="+")
+
+    def _show_mnemonics(self, on):
+        if on != self._mnemonics_shown:
+            self._mnemonics_shown = on
+            for btn, i in self._menu_keys.values():
+                btn.configure(underline=i if on else -1)
+
+    def _menu_key(self, event):
+        """Alt + a menu's letter opens that menu."""
+        if event.state & 0x4:  # Ctrl+Alt is AltGr on many keyboards: it types a character, it is no shortcut
+            return None
+        hit = self._menu_keys.get(event.keysym.lower())
+        if hit is None:
+            return None
+        self._show_mnemonics(True)
+        hit[0].event_generate("<<Invoke>>")
+        self._show_mnemonics(False)
+        return "break"
 
     def _fill_device_menu(self):
         """Rebuilt each time it opens, so a device plugged in meanwhile shows up."""
@@ -413,7 +450,7 @@ class App(tk.Tk):
             pass
 
     def _init_tray(self):
-        self.tray = tray.Tray(lambda action: self.q.put(("tray", action)))
+        self.tray = tray.Tray(lambda action: self.q.put(("tray", action)), key=tray.instance_key(self.db_path))
         self.close_to_tray = tk.BooleanVar(value=self.lib.get_setting("close_to_tray", "1") == "1")
         self._tray_told = False
         self.tray.start()
@@ -449,6 +486,8 @@ class App(tk.Tk):
     def _tray_action(self, action):
         if action == "toggle_window":
             self.toggle_window()
+        elif action == "show_window":  # musiclib was started again on this library
+            self.show_window()
         elif action == "quit":
             self._close()
         else:
@@ -508,10 +547,13 @@ class App(tk.Tk):
 
     def _toplevel(self, title, geometry):
         win = tk.Toplevel(self)
+        win.withdraw()  # shown with its title bar already in the theme's colours
         win.title(title)
         win.geometry(geometry)
         win.configure(bg=self.p["bg"])
         win.transient(self)
+        theme.title_bar(win, self.p)
+        win.deiconify()
         return win
 
     def _listbox(self, parent, **kw):
@@ -524,8 +566,12 @@ class App(tk.Tk):
         self.lib.set_setting("theme", self.theme_name)
         self.p = theme.apply(self, self.theme_name)
         self._tree_tags()
-        for m in self._menus[1:]:
+        for m in self._menus:
             theme.style_menu(m, self.p)
+        theme.title_bar(self, self.p)
+        for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
+            if isinstance(w, tk.Toplevel) and not w.overrideredirect():
+                theme.title_bar(w, self.p)
         self._placeholder.put(self.p["surface2"], to=(0, 0, COVER, COVER))
         self.cover.configure(bg=self.p["surface"])
         self._preview_blank.put(self.p["surface2"], to=(0, 0, PREVIEW, PREVIEW))
@@ -2334,7 +2380,7 @@ class App(tk.Tk):
             return
         self.run_bg("Downloading", lambda lib, job: "ok %d, failed %d%s" % (
             lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
-            dl.download_missing(lib, dest, progress=job, failed_log=FAILED_LOG, rows=rows,
+            dl.download_missing(lib, dest, progress=job, failed_log=self.failed_log, rows=rows,
                                 on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def _confirm_download(self, n, dest, folders=0):
@@ -2376,18 +2422,18 @@ class App(tk.Tk):
             return
         self.run_bg("Downloading playlists", lambda lib, job: "ok %d, failed %d%s" % (
             lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
-            dl.download_playlists(lib, dest, names, rows=rows, progress=job, failed_log=FAILED_LOG,
+            dl.download_playlists(lib, dest, names, rows=rows, progress=job, failed_log=self.failed_log,
                                   on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def retry_failed(self):
-        entries = dl.load_failed(FAILED_LOG)
+        entries = dl.load_failed(self.failed_log)
         if not entries:
             return messagebox.showinfo("Retry", "No failed downloads are recorded.")
         dest = self._ask_dest()
         if not dest:
             return
         self.run_bg("Retrying downloads", lambda lib, job: "ok %d, still failing %d" % (
-            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, FAILED_LOG, progress=job,
+            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, self.failed_log, progress=job,
                                                          on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def export_m3u(self):
@@ -2406,8 +2452,19 @@ class App(tk.Tk):
         self.status.set(f"Dashboard written to {out}")
 
 
-def main():
-    App().mainloop()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="musiclib-gui", description="musiclib desktop app")
+    parser.add_argument("--db", help="library file (default: $MUSICLIB_DB, else library.db in the current folder if "
+                                     "there is one, else the one in the musiclib folder)")
+    db_path = os.path.abspath(parser.parse_args(argv).db or default_path())
+    if not tray.first_instance(db_path):
+        # this library is open in another musiclib, perhaps hidden in the tray: bring that one up rather than start
+        # a second player (two tray icons, both playing, both writing to the library)
+        if not tray.show_running(db_path):
+            tray.message_box(f"musiclib is already open with this library:\n{db_path}\n\nIts window did not answer; "
+                             "quit it from its tray icon (right-click > Quit) and start musiclib again.")
+        return
+    App(db_path).mainloop()
 
 
 if __name__ == "__main__":
