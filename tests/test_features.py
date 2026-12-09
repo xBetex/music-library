@@ -1561,3 +1561,57 @@ def test_cli_download_asks_for_yes_above_the_limit_on_every_path(tmp_path, monke
     assert got == [] and "add --yes" in capsys.readouterr().out
     assert cli.main(base + ["--limit", "2"]) == 0 and len(got) == 2  # under the limit: no question
     assert cli.main(base + ["--playlist", "P", "--yes"]) == 0 and len(got) == 3
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the tray icon is Windows only")
+def test_tray_double_click_toggles_the_window_once():
+    import ctypes
+
+    from musiclib import tray
+
+    got = []
+    t = tray.Tray(got.append)
+    assert t.start()
+    user32 = ctypes.WinDLL("user32")                          # private copy: argtypes must not leak
+    send = user32.SendMessageW                               # synchronous: handled before it returns
+    send.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    send.restype = ctypes.c_ssize_t
+
+    def mouse(*events):
+        got.clear()
+        for ev in events:
+            send(t.hwnd, tray.WM_TRAY, 1, ev)
+        return list(got)
+
+    down, up, dbl = 0x0201, 0x0202, 0x0203                   # WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK
+    try:
+        assert mouse(down, up) == ["toggle_window"]
+        assert mouse(down, up, dbl, up) == ["toggle_window"]  # what Windows sends for a double click
+        assert mouse(down, up) == ["toggle_window"]            # and a click after it still works
+    finally:
+        t.stop()
+
+
+def test_fpcalc_runs_without_a_console_window_and_its_output_is_read(monkeypatch):
+    import subprocess
+
+    calls = []
+    answers = iter([(0, "DURATION=215.4\nFINGERPRINT=1,-2,3\n", ""), (1, "", "Error opening the input file"),
+                    (0, "DURATION=3\n", "")])
+
+    def fake_run(args, **kw):
+        calls.append((args, kw))
+        code, out, err = next(answers)
+        return subprocess.CompletedProcess(args, code, out, err)
+
+    monkeypatch.setattr(fingerprint.subprocess, "run", fake_run)
+    assert fingerprint.compute("song.mp3", exe="fpcalc") == (215.4, [1, 0xFFFFFFFE, 3])
+    args, kw = calls[0]
+    assert args == ["fpcalc", "-raw", "-length", "120", "song.mp3"]
+    assert kw["creationflags"] == fingerprint.NO_WINDOW       # no console window per file from the app
+    if os.name == "nt":
+        assert fingerprint.NO_WINDOW == subprocess.CREATE_NO_WINDOW
+    with pytest.raises(RuntimeError, match="Error opening the input file"):
+        fingerprint.compute("broken.mp3", exe="fpcalc")
+    with pytest.raises(RuntimeError, match="no fingerprint"):
+        fingerprint.compute("silent.mp3", exe="fpcalc")

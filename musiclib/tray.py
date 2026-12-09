@@ -21,7 +21,8 @@ MENU = [("toggle_window", "Show / hide window"), None,
         ("play_pause", "Play / pause"), ("next", "Next"), ("previous", "Previous"), ("random", "Random pick"), None,
         ("quit", "Quit")]
 
-WM_USER, WM_NULL, WM_DESTROY, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP = 0x0400, 0x0000, 0x0002, 0x0202, 0x0203, 0x0205
+WM_USER, WM_NULL, WM_DESTROY, WM_RBUTTONUP = 0x0400, 0x0000, 0x0002, 0x0205
+WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x0201, 0x0202, 0x0203
 WM_TRAY = WM_USER + 20
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 0x10
@@ -59,6 +60,7 @@ class Tray:
         self._hicon = None
         self._taskbar_created = 0
         self._post = None
+        self._in_dblclick = False  # between the double-click message and the button release that ends it
 
     @property
     def running(self):
@@ -183,8 +185,17 @@ class Tray:
         def proc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAY:
                 event = lparam & 0xFFFF
-                if event == WM_LBUTTONUP:
-                    self._emit("toggle_window")
+                # a double click arrives as down, up, DBLCLK, up: the first up already toggled the window, so the
+                # second must not toggle it back (the window would open and close again at once)
+                if event == WM_LBUTTONDOWN:
+                    self._in_dblclick = False
+                elif event == WM_LBUTTONDBLCLK:
+                    self._in_dblclick = True
+                elif event == WM_LBUTTONUP:
+                    if self._in_dblclick:
+                        self._in_dblclick = False
+                    else:
+                        self._emit("toggle_window")
                 elif event == WM_RBUTTONUP:
                     menu()
                 return 0

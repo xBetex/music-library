@@ -12,6 +12,9 @@ from collections import defaultdict
 from pathlib import Path
 
 SECONDS = 120  # fingerprint the first two minutes: plenty to identify a recording, and fast
+# fpcalc is a console program: started from the app (pythonw, no console of its own) Windows would open a
+# console window for every file. 0 on other systems, where the flag does not exist.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def fpcalc_path():
@@ -34,7 +37,7 @@ def compute(path, exe=None):
         raise RuntimeError("fpcalc not found. Install Chromaprint (https://acoustid.org/chromaprint) "
                            "and put fpcalc on PATH, or set MUSICLIB_FPCALC.")
     out = subprocess.run([exe, "-raw", "-length", str(SECONDS), str(path)], capture_output=True, text=True,
-                         timeout=120)
+                         timeout=120, creationflags=NO_WINDOW)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip()[:200] or "fpcalc failed")
     duration, fp = None, []

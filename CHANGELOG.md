@@ -13,6 +13,9 @@
   `'NoneType' object has no attribute 'get'`, a single-video link is refused instead of becoming an empty playlist, and
   two different YouTube playlists with the same title are kept apart ("Mix", "Mix (1)") as Spotify ones already were.
 - Fix: `musiclib download <dest>` with no or one `--playlist` now also stops above 500 songs until you add `--yes`.
+- Fix: double-clicking the tray icon opened the window and closed it again at once (each half of the double click
+  toggled it); a double click now toggles it once, like a single click.
+- Fix: fingerprinting from the app (Windows) no longer opens a console window for every file `fpcalc` reads.
 
 ## 0.6.1 - 2026-12-08
 - **App icon and tray** (Windows): the window, dialogs and taskbar now show the musiclib icon (two beamed notes) instead of
