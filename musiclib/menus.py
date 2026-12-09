@@ -16,9 +16,10 @@ from . import theme
 
 
 class _Item:
-    def __init__(self, kind, label="", command=None, state="normal", menu=None, variable=None, value=None):
+    def __init__(self, kind, label="", command=None, state="normal", menu=None, variable=None, value=None,
+                 accelerator=""):
         self.kind, self.label, self.command, self.state = kind, label, command, state
-        self.menu, self.variable, self.value = menu, variable, value
+        self.menu, self.variable, self.value, self.accelerator = menu, variable, value, accelerator
 
     @property
     def enabled(self):
@@ -44,14 +45,16 @@ class Menu:
         self.items = []
 
     # ---- building, as with tk.Menu ----
-    def add_command(self, label, command=None, state="normal"):
-        self.items.append(_Item("command", label, command, state))
+    # `accelerator`: the key that does the same, shown dimmed at the right (it binds nothing)
+    def add_command(self, label, command=None, state="normal", accelerator=""):
+        self.items.append(_Item("command", label, command, state, accelerator=accelerator))
 
-    def add_checkbutton(self, label, variable, command=None, state="normal"):
-        self.items.append(_Item("check", label, command, state, variable=variable))
+    def add_checkbutton(self, label, variable, command=None, state="normal", accelerator=""):
+        self.items.append(_Item("check", label, command, state, variable=variable, accelerator=accelerator))
 
-    def add_radiobutton(self, label, variable, value, command=None, state="normal"):
-        self.items.append(_Item("radio", label, command, state, variable=variable, value=value))
+    def add_radiobutton(self, label, variable, value, command=None, state="normal", accelerator=""):
+        self.items.append(_Item("radio", label, command, state, variable=variable, value=value,
+                                accelerator=accelerator))
 
     def add_cascade(self, label, menu, state="normal"):
         self.items.append(_Item("cascade", label, None, state, menu=menu))
@@ -137,8 +140,12 @@ class _Level:
                              font=theme.FONT)
             mark.pack(side="left", padx=(6, 0))
             arrow.pack(side="right", padx=(0, 6))
-            text.pack(side="left", fill="x", expand=True, padx=(0, 16))
             parts = (row, mark, text, arrow)
+            if item.accelerator:
+                accel = tk.Label(row, text=item.accelerator, bg=p["surface"], fg=p["fg2"], font=theme.FONT)
+                accel.pack(side="right", padx=(24, 0))
+                parts += (accel,)
+            text.pack(side="left", fill="x", expand=True, padx=(0, 16))
             for w in parts:
                 w.bind("<Enter>", lambda e, n=i: owner.entered(self, n))
                 w.bind("<Motion>", lambda e, n=i: owner.entered(self, n))

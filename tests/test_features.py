@@ -1691,7 +1691,7 @@ def _menu(root, p, log, **kw):
     sub = menus.Menu(root, lambda: p)
     sub.add_command("Road trip", command=lambda: log.append("road trip"))
     m = menus.Menu(root, lambda: p, postcommand=lambda: log.append("filled"), **kw)
-    m.add_command("Open", command=lambda: log.append("open"))
+    m.add_command("Open", command=lambda: log.append("open"), accelerator="Ctrl+O")
     m.add_separator()
     m.add_command("(select songs first)", state="disabled")
     m.add_checkbutton("Show on Discord", variable=shown)
@@ -1718,6 +1718,8 @@ def test_menus_are_drawn_in_the_theme_colours(tk_root):
         assert level.rows[2][2].cget("fg") == p["fg2"]    # a disabled entry is dimmed
         assert level.rows[3][1].cget("text") == "✓" and level.rows[4][1].cget("text") == "•"
         assert level.rows[5][3].cget("text") == "›"       # a submenu
+        accel = level.rows[0][4]
+        assert accel.cget("text") == "Ctrl+O" and accel.cget("fg") == p["fg2"]  # its key, dimmed at the right
         s.hover(level, 0)
         assert text.cget("bg") == p["select"] and mark.cget("bg") == p["select"]
         s.close()
@@ -2013,3 +2015,144 @@ def test_launcher_starts_the_app_from_any_folder(tmp_path):
                          text=True, timeout=120)
     assert out.returncode == 0, out.stderr
     assert "musiclib-gui" in out.stdout and "--db" in out.stdout
+
+
+def _page_library(tmp_path):
+    """Three playlists of each kind, with files, lengths and listens, for the Playlists page tests."""
+    lib = Library(tmp_path / "page.db")
+    day = 86400
+    songs = [{"artist": "A", "title": f"Song {i}"} for i in range(6)]
+    lib.add_playlist("Brazil Rock", songs[:4], url="https://open.spotify.com/playlist/x", source="Spotify", owner="ana")
+    lib.add_playlist("Mix", songs[3:], url="https://www.youtube.com/playlist?list=y", source="YouTube", owner="bob")
+    ids = [lib.track_id("A", f"Song {i}") for i in range(6)]
+    lib.create_playlist("Road trip", ids[:2])
+    lib.create_playlist("Empty")
+    for i, tid in enumerate(ids):
+        lib.conn.execute("UPDATE tracks SET duration=?, local_path=? WHERE id=?",
+                         (200 + i, f"/music/{i}.mp3" if i % 2 == 0 else None, tid))
+    lib.conn.commit()
+    lib.record_play(ids[0], when=1_000_000)
+    lib.record_play(ids[0], when=1_000_000 + 3 * day)
+    lib.record_play(ids[4], when=1_000_000 + 9 * day)
+    lib.save_smart("Unheard", "plays:0")
+    lib.save_smart("Broken", "bogus:1")              # a query that no longer works
+    return lib, ids
+
+
+def test_each_playlist_is_summed_up_for_the_playlists_page(tmp_path):
+    lib, ids = _page_library(tmp_path)
+    rows = {r["name"]: r for r in lib.playlist_summaries()}
+    assert list(rows) == ["Brazil Rock", "Empty", "Mix", "Road trip"]  # by name, any case
+    br = rows["Brazil Rock"]
+    assert (br["songs"], br["local"], br["seconds"], br["plays"]) == (4, 2, 200 + 201 + 202 + 203, 2)
+    assert br["last_played"] == 1_000_000 + 3 * 86400 and br["owner"] == "ana" and br["source"] == "Spotify"
+    empty = rows["Empty"]
+    assert (empty["songs"], empty["local"], empty["seconds"], empty["plays"], empty["last_played"]) == (0, 0, 0, 0, None)
+    assert rows["Mix"]["last_played"] == 1_000_000 + 9 * 86400  # Song 4 is in Mix, not in Brazil Rock
+
+
+def test_playlists_page_data_filters_sorts_and_formats(tmp_path):
+    from musiclib import playlist_page as pp
+
+    lib, ids = _page_library(tmp_path)
+    rows = pp.summaries(lib)
+    by = {(r["kind"], r["name"]): r for r in rows}
+    assert {k for k, _ in by} == {"mine", "imported", "smart"}
+    assert by[("imported", "Mix")]["source"] == "YouTube" and by[("mine", "Road trip")]["source"] == "Mine"
+    assert by[("mine", "Road trip")]["missing"] == 1             # Song 1 has no file
+    unheard = by[("smart", "Unheard")]
+    assert unheard["songs"] == 4 and unheard["plays"] == 0 and unheard["last_played"] is None  # Songs 1, 2, 3, 5
+    assert by[("smart", "Broken")]["songs"] is None             # shown as "?", not an error dialog
+    assert pp.key(unheard) == "smart:Unheard" and pp.key(by[("mine", "Road trip")]) == "list:Road trip"
+
+    names = lambda **kw: sorted(r["name"] for r in rows if pp.matches(r, **kw))  # noqa: E731
+    assert names(kind="mine") == ["Empty", "Road trip"]
+    assert names(text="ana") == ["Brazil Rock"]                 # the owner counts
+    assert names(text="youtube") == ["Mix"]                     # and the source
+    assert names(text="ROAD tr", kind="all") == ["Road trip"]  # every word, any case
+    assert names(text="road", kind="imported") == []
+
+    order = lambda col, rev=False: [r["name"] for r in pp.sort_rows(rows, col, rev)]  # noqa: E731
+    assert order("songs", rev=True)[:3] == ["Brazil Rock", "Unheard", "Mix"]  # 4, 4 (A to Z between them), 3
+    assert order("songs")[:2] == ["Broken", "Empty"]          # no songs: also A to Z
+    assert order("last", rev=True)[0] == "Mix" and order("name")[0] == "Brazil Rock"
+
+    assert pp.fmt_length(0) == "" and pp.fmt_length(125) == "2:05" and pp.fmt_length(3 * 3600 + 7) == "3:00:07"
+    now = time.mktime((2026, 12, 9, 15, 0, 0, 0, 0, -1))
+    assert pp.fmt_last(None) == "never"
+    assert pp.fmt_last(now - 3600, now) == "today" and pp.fmt_last(now - 86400, now) == "yesterday"
+    assert pp.fmt_last(now - 10 * 86400, now) == "2026-11-29"
+    br = by[("imported", "Brazil Rock")]
+    assert pp.values(br, now)[:5] == ("Brazil Rock", 4, 2, "13:26", 2)
+    line = pp.describe(br)
+    assert line.startswith("Spotify playlist by ana") and "2 without a file" in line and br["url"] in line
+    assert "query no longer works" in pp.describe(by[("smart", "Broken")])
+
+
+def test_playlists_page_table(tk_root, tmp_path):
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from musiclib import playlist_page as pp
+    from musiclib import theme
+
+    lib, ids = _page_library(tmp_path)
+    done = []
+
+    def rename(name):
+        lib.rename_playlist(name, name + " 2")
+        return name + " 2"
+
+    def delete(name):
+        lib.delete_playlist(name)
+        return True
+
+    app = SimpleNamespace(lib=lib, p=theme.apply(tk_root, "dark"), status=tk.StringVar(tk_root),
+                          detail=tk.StringVar(tk_root), rename_playlist=rename, delete_playlist=delete,
+                          open_playlist_page_item=lambda r: done.append(("open", r["name"])),
+                          new_playlist=lambda: lib.create_playlist("Fresh") and "Fresh")
+    bar, body = tk.Frame(tk_root), tk.Frame(tk_root)
+    bar.pack()
+    body.pack()
+    page = pp.PlaylistsPage(app, bar, body)
+    page.bar.pack()
+    page.frame.pack()
+    page.refresh()
+    tree = page.tree
+    assert list(tree.get_children()) == ["list:Brazil Rock", "smart:Broken", "list:Empty", "list:Mix",
+                                         "list:Road trip", "smart:Unheard"]
+    assert app.status.get() == "6 playlist(s) shown | 2 yours, 2 imported, 2 smart"
+    assert tree.heading("name", "text").endswith("▲")
+    assert tree.item("smart:Broken", "values")[1] == "?" and "broken" in tree.item("smart:Broken", "tags")
+    page.sort_by("songs")                                  # numbers: biggest first on the first click
+    assert tree.get_children()[0] == "list:Brazil Rock" and tree.heading("songs", "text").endswith("▼")
+    assert tree.heading("name", "text") == "Playlist"
+    page.sort_by("songs")
+    assert tree.get_children()[0] == "smart:Broken"        # then smallest first: "?" counts as none
+    page.kind.set("mine")
+    page.refresh()
+    assert list(tree.get_children()) == ["list:Empty", "list:Road trip"]
+    assert app.status.get().startswith("2 playlist(s) shown")
+    page.kind.set("all")
+    page.filter.set("brazil")                              # typing filters at once
+    assert list(tree.get_children()) == ["list:Brazil Rock"]
+    tree.selection_set("list:Brazil Rock")
+    tree.update()
+    assert app.detail.get().startswith("Spotify playlist by ana")
+    page.open_selected()
+    assert done == [("open", "Brazil Rock")]
+
+    page.filter.set("")
+    page.sort_by("name")
+    tree.selection_set("list:Road trip")
+    page._on_mine(app.rename_playlist)                     # F2
+    assert tree.selection() == ("list:Road trip 2",)       # the renamed one stays highlighted
+    tree.selection_set("list:Empty")
+    page._on_mine(app.delete_playlist)                     # Del
+    assert "list:Empty" not in tree.get_children()
+    assert tree.selection() == ("list:Mix",)               # the next one takes its place, ready for the next key
+    tree.selection_set("list:Mix")
+    page._on_mine(app.delete_playlist)                     # not yours: Del does nothing
+    assert "list:Mix" in tree.get_children()
+    page.new_playlist()
+    assert tree.selection() == ("list:Fresh",)

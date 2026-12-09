@@ -114,7 +114,7 @@ Baixe apenas o que você tem direito de baixar.
 
 ### Baixar várias playlists de uma vez
 
-1. Abra a aba **Playlists** (à direita) e selecione várias playlists com **Ctrl** ou **Shift** + clique. O campo *filter* ajuda a achar playlists.
+1. Abra a página **Playlists** (**Ctrl + 2**) ou a aba **Playlists** à direita e selecione várias playlists com **Ctrl** ou **Shift** + clique. O campo de filtro ajuda a achar playlists.
 2. Clique com o botão direito numa delas → **Download N playlists (one folder each)…**.
 3. A lista mostra tudo o que falta, com a pasta de cada música. Desmarque o que não quiser e clique em **Download**.
 4. Escolha a pasta de destino. **Cada playlist vai para a sua própria pasta**, com um arquivo `.m3u` dentro. Uma música que está em duas playlists é baixada uma vez só, na primeira.
@@ -130,6 +130,8 @@ Baixe apenas o que você tem direito de baixar.
 - A aba **History** (à direita) é o seu **histórico**: tudo o que você ouviu, da mais recente para a mais antiga. Duplo clique toca de novo; botão direito: *Play next*, *Add to queue* ou *Show in the song list*. *Clear history…* apaga o histórico (a contagem de reproduções de cada música continua). No terminal: `python -m musiclib history` (e `--days 30 --top` para as mais ouvidas do mês).
 
 ### 4.5 Fila e playlists suas
+
+- A **página Playlists** mostra todas as playlists numa tabela grande: clique em **Playlists** no seletor *Songs | Playlists* (canto de cima, à esquerda) ou aperte **Ctrl + 2** (**Ctrl + 1** volta para as músicas). Cada linha mostra quantas músicas a playlist tem, quantas ainda não têm arquivo (*Missing*), a duração, quantas vezes as músicas dela foram ouvidas e quando foi a última, de onde ela veio e de quem é. Clique no título de uma coluna para ordenar; *Show* mostra só as suas, só as importadas ou só as inteligentes, e o campo *Filter* procura pelo nome ou dono. **Duplo clique** (ou **Enter**) abre a playlist na lista de músicas; **botão direito**: tocar, pôr na fila, baixar o que falta, exportar, postar no Discord, renomear (**F2**), apagar (**Del**) ou atualizar do Spotify/YouTube. Selecione várias (Ctrl/Shift) para baixar todas de uma vez. O programa abre na página que você usou por último.
 
 - A aba **Queue** (à direita) é a fila: arraste músicas de qualquer playlist para ela.
 - **Playlists → New playlist…** (ou o botão **New…** na aba *Playlists*) cria uma playlist sua. A lista de músicas **continua como estava**, e a aba *Playlists* abre com a nova playlist marcada. Para colocar músicas nela, de qualquer um destes jeitos:

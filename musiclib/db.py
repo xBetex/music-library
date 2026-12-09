@@ -342,6 +342,16 @@ class Library:
         row = self.conn.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
         return row["id"] if row else None
 
+    def playlist_summaries(self):
+        """One row per playlist, by name: name, source, owner, url, songs, local (songs with a file), seconds (their
+        known length), plays (listens of its songs, wherever they were played from) and last_played (the latest)."""
+        return self.conn.execute(
+            "SELECT p.name, p.source, COALESCE(p.owner,'') owner, p.url, COUNT(t.id) songs, "
+            "COUNT(t.local_path) local, COALESCE(SUM(t.duration),0) seconds, COALESCE(SUM(t.play_count),0) plays, "
+            "MAX(t.last_played) last_played "
+            "FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id LEFT JOIN tracks t ON t.id=pt.track_id "
+            "GROUP BY p.id ORDER BY p.name COLLATE NOCASE").fetchall()
+
     def tracks(self, playlist=None, local=None):
         """local: True = only local, False = only missing, None = all."""
         sql = "SELECT t.* FROM tracks t"

@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import dedupe as dd
 from . import download as dl
-from . import art, export, files, history, hotkeys, importers, menus, pick, presence, share, smart, stats, sync, tags, theme, tray
+from . import art, export, files, history, hotkeys, importers, menus, pick, playlist_page, presence, share, smart, stats, sync, tags, theme, tray
 from . import player as audio
 from .db import Library, beside, default_path
 
@@ -118,6 +118,7 @@ class App(tk.Tk):
         self._bind_keys()
         self.refresh_playlists()
         self.refresh()
+        self._show_view(save=False, fill=False)  # the page used last time
         self._update_preview()
         self.protocol("WM_DELETE_WINDOW", self._on_window_close)
         theme.title_bar(self, self.p)
@@ -149,8 +150,16 @@ class App(tk.Tk):
         ttk.Label(self, textvariable=self.detail, style="Dim.TLabel", anchor="w", wraplength=1100,
                   padding=(10, 4)).pack(side="bottom", fill="x")
 
-        self._top_row = top = ttk.Frame(self, padding=(10, 10, 10, 4))
-        top.pack(side="top", fill="x")
+        self._top_row = row = ttk.Frame(self, padding=(10, 10, 10, 4))
+        row.pack(side="top", fill="x")
+        # Songs | Playlists: which page fills the main area; each brings its own bar of filters
+        self.view = tk.StringVar(value="playlists" if self.lib.get_setting("view") == "playlists" else "songs")
+        switch = ttk.Frame(row)
+        switch.pack(side="left", padx=(0, 14))
+        for text, val in (("Songs", "songs"), ("Playlists", "playlists")):
+            ttk.Radiobutton(switch, text=text, value=val, variable=self.view, style="Seg.TRadiobutton",
+                            takefocus=False, command=self._show_view).pack(side="left")
+        self._songs_bar = top = ttk.Frame(row)
         ttk.Label(top, text="Playlist", style="Dim.TLabel").pack(side="left")
         self.playlist = tk.StringVar(value="(all)")
         self.pl_box = ttk.Combobox(top, textvariable=self.playlist, state="readonly", width=34)
@@ -174,8 +183,9 @@ class App(tk.Tk):
         body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 6))
         side = ttk.Frame(body, padding=(10, 0, 0, 0))
         side.pack(side="right", fill="y")
-        center = ttk.Frame(body)
-        center.pack(side="left", fill="both", expand=True)
+        main = ttk.Frame(body)
+        main.pack(side="left", fill="both", expand=True)
+        self._songs_view = center = ttk.Frame(main)
         self._build_preview(side)
         self.nb = notebook = ttk.Notebook(side)
         notebook.pack(side="top", fill="both", expand=True, pady=(8, 0))
@@ -208,6 +218,7 @@ class App(tk.Tk):
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
         self.tree.bind("<Button-3>", self._tree_menu)
         self._tree_tags()
+        self.pl_page = playlist_page.PlaylistsPage(self, row, main)
 
         def section(text):
             ttk.Label(actions, text=text.upper(), style="Section.TLabel").pack(anchor="w", pady=(8, 2))
@@ -362,6 +373,11 @@ class App(tk.Tk):
         self.device_menu = self._new_menu(postcommand=self._fill_device_menu)
         m.add_cascade(label="Audio output", menu=self.device_menu)
         m = menu("View")
+        m.add_radiobutton(label="Songs", variable=self.view, value="songs", accelerator="Ctrl+1",
+                          command=self._show_view)
+        m.add_radiobutton(label="Playlists", variable=self.view, value="playlists", accelerator="Ctrl+2",
+                          command=self._show_view)
+        m.add_separator()
         m.add_command(label="Switch dark / light theme", command=self.toggle_theme)
         m.add_separator()
         m.add_checkbutton(label="Show what I'm playing on Discord", variable=self.presence_on,
@@ -426,6 +442,8 @@ class App(tk.Tk):
 
     def _bind_keys(self):
         self.bind_all("<space>", self._space)
+        self.bind_all("<Control-Key-1>", lambda e: self.set_view("songs"))
+        self.bind_all("<Control-Key-2>", lambda e: self.set_view("playlists"))
         self.bind_all("<Control-Right>", lambda e: self.player.next())
         self.bind_all("<Control-Left>", lambda e: self.player.previous())
         # the same Ctrl+Alt+arrows as the global hotkeys, for when those are off or unavailable
@@ -560,6 +578,7 @@ class App(tk.Tk):
         self.lib.set_setting("theme", self.theme_name)
         self.p = theme.apply(self, self.theme_name)
         self._tree_tags()
+        self.pl_page.restyle()
         theme.title_bar(self, self.p)
         for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
             if isinstance(w, tk.Toplevel) and not w.overrideredirect():
@@ -942,6 +961,71 @@ class App(tk.Tk):
         self.playlist.set(name)
         self.refresh()
 
+    # ---- the two pages of the main area: Songs and Playlists (playlist_page.py) ------------------
+    def set_view(self, name):
+        self.view.set(name)
+        self._show_view()
+        return "break"
+
+    def _show_view(self, save=True, fill=True):
+        """Fill the main area with the Songs or the Playlists page, each with its own bar of filters. `fill`: read the
+        songs again (not needed right after a refresh)."""
+        page = self.pl_page
+        for w in (self._songs_bar, page.bar, self._songs_view, page.frame):
+            w.pack_forget()
+        if self.view.get() == "playlists":
+            page.bar.pack(side="left", fill="x", expand=True)
+            page.frame.pack(fill="both", expand=True)
+            page.refresh()
+            page.tree.focus_set()
+        else:
+            self._songs_bar.pack(side="left", fill="x", expand=True)
+            self._songs_view.pack(fill="both", expand=True)
+            if fill:
+                self.refresh()
+            self.show_detail()
+            self.tree.focus_set()
+        if save:
+            self.lib.set_setting("view", self.view.get())
+
+    def _focus_playlist(self, r):
+        """Make playlist `r` of the Playlists page the one the Playlist box (and the song list) has."""
+        self.owner.set("(all)")
+        self._update_playlist_values()
+        self.playlist.set(SMART + r["name"] if r["kind"] == "smart" else r["name"])
+        self.refresh()
+
+    def open_playlist_page_item(self, r):
+        """Show a playlist of the Playlists page in the song list, all of it: no search, no Local/Missing filter."""
+        self.search.set("")
+        self.show.set("all")
+        self.view.set("songs")
+        self._focus_playlist(r)
+        self._show_view()
+
+    def _page_tracks(self, r):
+        if r["kind"] == "smart":
+            return smart.run_named(self.lib, r["name"])
+        return self.lib.tracks(playlist=r["name"])  # in the playlist's order
+
+    def play_playlist(self, r, where=None):
+        """Play a playlist of the Playlists page from its first song, or add it to the queue (where="last")."""
+        try:
+            rows = self._page_tracks(r)
+        except ValueError as exc:
+            return messagebox.showerror("Play", f"Smart playlist '{r['name']}': {exc}")
+        if where:
+            return self._queue_add(rows, where)
+        local = [t for t in rows if t["local_path"]]
+        if not local:
+            return messagebox.showinfo("Play", f"'{r['name']}' has no downloaded songs yet.")
+        self._start_queue(local, 0)
+
+    def download_page_item(self, r):
+        """The missing songs of a playlist of the Playlists page, through the usual chooser."""
+        self._focus_playlist(r)
+        self.download()
+
     # ---- drag and drop: plain mouse events and a floating label, no extra package ---------------
     def _init_drag(self):
         self._press = None        # (row id, x_root, y_root) of the mouse-down on the song list
@@ -1291,6 +1375,7 @@ class App(tk.Tk):
         self._show_in_playlists_tab(name)
         self.status.set(f"Created '{name}' with {len(rows)} song(s)" if rows else
                         f"Created '{name}' - select songs and press 'Add selected songs', or drag them onto it")
+        return name
 
     def _show_in_playlists_tab(self, name):
         """Bring the Playlists tab forward with `name` highlighted, ready to receive songs."""
@@ -1303,8 +1388,8 @@ class App(tk.Tk):
         self.nb.select(1)
 
     def new_playlist(self, rows=None):
-        """A new playlist. The song list stays as it is, so you can pick songs for it right away."""
-        self._create_playlist(rows)
+        """A new playlist. The song list stays as it is, so you can pick songs for it right away. Returns its name."""
+        return self._create_playlist(rows)
 
     def _pl_tab_add_selected(self):
         sel = self._pl_tab_selected_all()
@@ -1344,30 +1429,42 @@ class App(tk.Tk):
         self.refresh()
         self.status.set(f"Removed {n} song(s) from '{pl}' (they stay in your library)")
 
-    def rename_playlist(self):
-        pl = self._my_playlist("Rename playlist")
+    def rename_playlist(self, name=None):
+        """Rename `name`, else the playlist open in the Playlist box. Returns the new name."""
+        pl = name or self._my_playlist("Rename playlist")
         if not pl:
-            return
+            return None
         new = self._ask_name("Rename playlist", pl)
         if not new or new == pl:
-            return
+            return None
         try:
             self.lib.rename_playlist(pl, new)
         except ValueError as exc:
             return messagebox.showerror("Rename playlist", str(exc))
+        was_open = self.playlist.get() == pl
         self.refresh_playlists()
-        self.playlist.set(new)
+        if was_open:
+            self.playlist.set(new)
         self.refresh()
+        return new
 
-    def delete_playlist(self):
-        pl = self._my_playlist("Delete playlist")
+    def delete_playlist(self, name=None):
+        """Delete `name`, else the playlist open in the Playlist box (after asking). Returns True if it went."""
+        pl = name or self._my_playlist("Delete playlist")
         if not pl:
-            return
+            return False
         n = self.pl_info.get(pl, ("", 0))[1]
-        if messagebox.askyesno("Delete playlist", f"Delete the playlist '{pl}'?\n\nIts {n} song(s) stay in your library."):
+        if not messagebox.askyesno("Delete playlist", f"Delete the playlist '{pl}'?\n\nIts {n} song(s) stay in your "
+                                   "library.", default="no"):
+            return False
+        try:
             self.lib.delete_playlist(pl)
-            self.refresh_playlists()
-            self.refresh()
+        except ValueError as exc:
+            messagebox.showerror("Delete playlist", str(exc))
+            return False
+        self.refresh_playlists()
+        self.refresh()
+        return True
 
     def save_shown_as_playlist(self):
         if not self._shown:
@@ -1487,6 +1584,8 @@ class App(tk.Tk):
         extra = f" (showing first {MAX_ROWS})" if len(rows) > MAX_ROWS else ""
         self.status.set(f"{len(rows)} shown{extra} | {s['tracks']} tracks, {s['playlists']} playlists, "
                         f"{s['local']} local, {s['missing']} missing")
+        if self.view.get() == "playlists":
+            self.pl_page.refresh()  # its counts follow plays, downloads and edits too
 
     def _relevant(self, tid):
         """Playlists of this track, narrowed to the active playlist/owner filter."""
@@ -1888,9 +1987,9 @@ class App(tk.Tk):
         else:
             self.status.set("No link for the selected song(s)")
 
-    def _target_playlist(self):
-        """Playlist row to act on: the dropdown choice, else the selected song's playlist."""
-        name = self._playlist_arg()
+    def _target_playlist(self, name=None):
+        """Playlist row to act on: `name`, else the dropdown choice, else the selected song's playlist."""
+        name = name or self._playlist_arg()
         if not name:
             sel = self.tree.selection()
             if sel:
@@ -1913,20 +2012,20 @@ class App(tk.Tk):
         for u in links[:5]:
             webbrowser.open(u)
 
-    def open_playlist_online(self):
-        row = self._target_playlist()
+    def open_playlist_online(self, name=None):
+        row = self._target_playlist(name)
         if row:
             webbrowser.open(row["url"])
 
-    def copy_playlist_link(self):
-        row = self._target_playlist()
+    def copy_playlist_link(self, name=None):
+        row = self._target_playlist(name)
         if row:
             self.clipboard_clear()
             self.clipboard_append(row["url"])
             self.status.set(f"Copied playlist link: {row['name']}")
 
-    def discord(self):
-        name = self._smart_name() or self._playlist_arg()
+    def discord(self, name=None):
+        name = name or self._smart_name() or self._playlist_arg()
         if not name:
             sel = self.tree.selection()
             m = self._relevant(int(sel[0])) if sel else []
@@ -1958,8 +2057,8 @@ class App(tk.Tk):
         self.run_bg("Posting to Discord", lambda lib, log: f"Sent {share.post(hook, messages)} message(s).")
 
     # ---- playlists ------------------------------------------------------------
-    def update_playlist(self):
-        row = self._target_playlist()
+    def update_playlist(self, name=None):
+        row = self._target_playlist(name)
         if not row:
             return
         name, url, source = row["name"], row["url"], row["source"]
@@ -2412,8 +2511,8 @@ class App(tk.Tk):
             lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, self.failed_log, progress=job,
                                                          on_count=job.count, cancel=job.cancel)), cancellable=True)
 
-    def export_m3u(self):
-        pl = self._smart_name() or self._playlist_arg()
+    def export_m3u(self, name=None):
+        pl = name or self._smart_name() or self._playlist_arg()
         if not pl:
             return messagebox.showinfo("Export", "Choose a playlist first.")
         out = filedialog.asksaveasfilename(defaultextension=".m3u", initialfile=f"{pl}.m3u")

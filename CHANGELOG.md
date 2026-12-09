@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0 - 2026-12-09
+- **Playlists page**: every playlist in one table in the main area, instead of only the narrow list in the side
+  panel. A *Songs | Playlists* switch at the top left (or `Ctrl+1` / `Ctrl+2`, or *View*) changes page. Each
+  playlist shows its songs, how many have no file yet, its length, how often its songs were played and when one
+  last was, its source and its owner; click a heading to sort, *Show All / Mine / Imported / Smart* and a filter
+  narrow it down, and smart playlists are listed too. Double-click or `Enter` opens a playlist in the song list;
+  the right-click menu plays it, queues it, downloads what is missing, exports it, posts it to Discord, renames or
+  deletes it (`F2`, `Del`) or updates it from Spotify/YouTube, and several highlighted ones download at once. The
+  app opens on the page you used last; the side tab stays as the quick list to drop songs on.
+- Menus show an entry's key at the right (*View > Playlists* `Ctrl+2`).
+
 ## 0.7.0 - 2026-12-09
 - The top of the window now follows the theme: on Windows 11 the title bar takes the theme's colours (Windows 10: dark or
   light), and the menu bar, which Windows always drew white, is now a flat bar of menus in the same colour. Alt + a

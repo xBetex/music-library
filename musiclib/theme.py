@@ -54,6 +54,16 @@ def apply(root, name="dark"):
     st.map("Menubar.TMenubutton", background=hover, bordercolor=hover, lightcolor=hover, darkcolor=hover,
            foreground=[("pressed", p["fg"]), ("active", p["fg"])])
 
+    # Songs | Playlists: radio buttons drawn as one segmented switch, the chosen part in the accent colour
+    st.layout("Seg.TRadiobutton", [("Radiobutton.border", {"sticky": "nswe", "children": [
+        ("Radiobutton.padding", {"sticky": "nswe", "children": [("Radiobutton.label", {"sticky": "nswe"})]})]})])
+    seg = dict(bordercolor=p["surface2"], lightcolor=p["surface2"], darkcolor=p["surface2"])
+    st.configure("Seg.TRadiobutton", background=p["surface2"], foreground=p["fg2"], padding=(14, 4), relief="flat",
+                 borderwidth=0, anchor="center", **seg)
+    on = [("selected", p["accent"]), ("active", p["border"])]
+    st.map("Seg.TRadiobutton", background=on, bordercolor=on, lightcolor=on, darkcolor=on,
+           foreground=[("selected", p["accent_fg"]), ("active", p["fg"])])
+
     st.configure("TButton", background=p["surface2"], foreground=p["fg"], bordercolor=p["surface2"],
                  relief="flat", padding=(10, 5), focusthickness=0)
     st.map("TButton", background=[("pressed", p["accent"]), ("active", p["border"])],
