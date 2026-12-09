@@ -15,9 +15,10 @@ def import_legacy_json(lib, path) -> dict:
     summary = {"playlists": 0, "tracks": 0}
     if isinstance(data, dict):
         for name, pl in data.items():
-            songs = pl.get("songs", []) if isinstance(pl, dict) else []
+            pl = pl if isinstance(pl, dict) else {}
+            name = _free_name(lib, name, pl.get("url"))
             n = lib.add_playlist(
-                name, songs,
+                name, pl.get("songs", []),
                 url=pl.get("url"), source=pl.get("source"), owner=pl.get("owner"),
             )
             summary["playlists"] += 1
@@ -49,11 +50,18 @@ def _source_id(url):
 
 def _free_name(lib, name, url):
     """Playlist names are unique in the library. Re-importing the same link updates its playlist, but a
-    different playlist that happens to have the same name gets "name (1)", "(2)"... instead of being merged."""
+    different playlist that happens to have the same name gets "name (1)", "(2)"... instead of being merged:
+    another online playlist, one you made (merged, it became read-only and took the other one's songs and owner)
+    or a smart playlist."""
     n, candidate = 0, name
     while True:
-        row = lib.conn.execute("SELECT url FROM playlists WHERE name=?", (candidate,)).fetchone()
-        if row is None or not url or not row["url"] or _source_id(row["url"]) == _source_id(url):
+        row = lib.conn.execute("SELECT url, source FROM playlists WHERE name=?", (candidate,)).fetchone()
+        if row is None:
+            if lib.smart_query(candidate) is None:
+                return candidate
+        elif row["source"] != lib.MANUAL and (
+                _source_id(row["url"]) == _source_id(url)  # the same online playlist again (or both without a link)
+                or (n == 0 and (not url or not row["url"]))):  # the old tools' JSON has no links: matched by name
             return candidate
         n += 1
         candidate = f"{name} ({n})"

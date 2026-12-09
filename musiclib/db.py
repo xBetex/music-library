@@ -206,6 +206,7 @@ class Library:
                 (url, source, owner, row["id"]),
             )
             return row["id"]
+        self._name_is_free(name, smart_too=True)
         return self.conn.execute(
             "INSERT INTO playlists(name,url,source,owner) VALUES(?,?,?,?)", (name, url, source, owner)
         ).lastrowid
@@ -241,8 +242,7 @@ class Library:
             raise ValueError("a playlist needs a name")
         if name.startswith("★"):
             raise ValueError("names cannot start with the star used for smart playlists")
-        if self.playlist_id(name) is not None:
-            raise ValueError(f"a playlist called '{name}' already exists")
+        self._name_is_free(name)
         with self.tx():
             pid = self.conn.execute("INSERT INTO playlists(name,source) VALUES(?,?)", (name, self.MANUAL)).lastrowid
             for tid in track_ids:
@@ -316,9 +316,8 @@ class Library:
         new = " ".join((new or "").split())
         if not new or new.startswith("★"):
             raise ValueError("choose a different name")
-        other = self.playlist_id(new)
-        if other is not None and other != pid:
-            raise ValueError(f"a playlist called '{new}' already exists")
+        if self.playlist_id(new) != pid:
+            self._name_is_free(new)
         with self.tx():
             self.conn.execute("UPDATE playlists SET name=? WHERE id=?", (new, pid))
 
@@ -433,7 +432,20 @@ class Library:
             return self.conn.execute("DELETE FROM plays").rowcount
 
     # --- smart playlists (saved queries, see smart.py) ---------------------
+    def _name_is_free(self, name, smart_too=True):
+        """A name means one playlist: a playlist and a smart playlist never share it, or the app, the exports and
+        Discord could act on the wrong one. Raises ValueError when `name` is taken."""
+        if self.playlist_id(name) is not None:
+            raise ValueError(f"a playlist called '{name}' already exists")
+        if smart_too and self.smart_query(name) is not None:
+            raise ValueError(f"a smart playlist called '{name}' already exists")
+
     def save_smart(self, name, query):
+        """Save a smart playlist, or change the query of one. Its name cannot be a playlist's (ValueError)."""
+        name = (name or "").strip()
+        if not name:
+            raise ValueError("a smart playlist needs a name")
+        self._name_is_free(name, smart_too=False)
         with self.tx():
             self.conn.execute(
                 "INSERT INTO smart_playlists(name,query) VALUES(?,?) "

@@ -1,20 +1,23 @@
 from pathlib import Path
 
 
-def playlist_rows(lib, name):
-    """Tracks of a regular playlist, or of a saved smart playlist with that name."""
-    if lib.playlist_id(name) is not None:
+def playlist_rows(lib, name, smart=None):
+    """Tracks of the playlist called `name` (smart=False), of the smart playlist called that (smart=True) or, with
+    smart=None, of whichever there is. An older library may have both (a name is one or the other now): then the
+    playlist."""
+    if smart is not True and lib.playlist_id(name) is not None:
         return lib.tracks(playlist=name)
-    if lib.smart_query(name):
-        from . import smart
+    query = lib.smart_query(name) if smart is not False else None
+    if query:
+        from . import smart as smart_queries
 
-        return smart.run_named(lib, name)
+        return smart_queries.run(lib, query)
     return []
 
 
-def export_m3u(lib, playlist, out):
-    """Write an .m3u of the playlist's local files; returns (written, skipped)."""
-    rows = playlist_rows(lib, playlist)
+def export_m3u(lib, playlist, out, smart=None):
+    """Write an .m3u of the playlist's local files; returns (written, skipped). `smart`: as in playlist_rows."""
+    rows = playlist_rows(lib, playlist, smart)
     lines, skipped = ["#EXTM3U"], 0
     for r in rows:
         if not r["local_path"]:

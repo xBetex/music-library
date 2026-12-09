@@ -1222,6 +1222,83 @@ def test_import_spotify_keeps_two_playlists_with_the_same_name_apart(tmp_path, m
     lib.close()
 
 
+def test_an_import_never_merges_into_your_own_or_a_smart_playlist(tmp_path, monkeypatch):
+    from musiclib import importers, spotify_scrape
+
+    lib = Library(str(tmp_path / "s.db"))
+    mine = lib.upsert_track("Me", "My song")
+    lib.create_playlist("Chill", [mine])
+    lib.save_smart("Fresh", "plays:0")
+    monkeypatch.setattr(spotify_scrape, "scrape_playlist_tracks", lambda url: {
+        "name": url.split("/")[0], "tracks": [{"artist": "Them", "title": "Their song"}], "url": url, "owner": "bob",
+        "total_tracks": 1})
+    assert importers.import_spotify(lib, "Chill/1")["playlist"] == "Chill (1)"
+    row = lib.conn.execute("SELECT source, owner, url FROM playlists WHERE name='Chill'").fetchone()
+    assert tuple(row) == (lib.MANUAL, None, None) and lib.is_manual("Chill")  # still yours, still editable
+    assert [r["title"] for r in lib.tracks(playlist="Chill")] == ["My song"]
+    assert importers.import_spotify(lib, "Fresh/1")["playlist"] == "Fresh (1)"
+    assert importers.import_spotify(lib, "Chill/1")["playlist"] == "Chill (1)"  # the same link again: updated
+
+    old = tmp_path / "playlists.json"                    # the old tools' JSON: same rule, and importing it twice
+    old.write_text(json.dumps({"Chill": {"songs": [{"artist": "Old", "title": "Tool song"}], "source": "Spotify"},
+                               "Fresh": {"songs": [{"artist": "Old", "title": "Another"}]}}), encoding="utf-8")
+    importers.import_legacy_json(lib, old)
+    importers.import_legacy_json(lib, old)                # adds nothing new
+    names = [r["name"] for r in lib.conn.execute("SELECT name FROM playlists ORDER BY name")]
+    assert names == ["Chill", "Chill (1)", "Chill (2)", "Fresh (1)", "Fresh (2)"]
+    assert [r["title"] for r in lib.tracks(playlist="Chill (2)")] == ["Tool song"]
+    assert [r["title"] for r in lib.tracks(playlist="Chill")] == ["My song"]
+    lib.close()
+
+
+def test_a_name_is_a_playlist_or_a_smart_playlist_never_both(tmp_path, capsys):
+    from musiclib import cli
+
+    db = str(tmp_path / "n.db")
+    l = Library(db)
+    l.create_playlist("Road trip")
+    l.save_smart("Fresh", "plays:0")
+    with pytest.raises(ValueError, match="smart playlist called 'Fresh'"):
+        l.create_playlist("Fresh")
+    with pytest.raises(ValueError, match="smart playlist called 'Fresh'"):
+        l.rename_playlist("Road trip", "Fresh")
+    with pytest.raises(ValueError, match="playlist called 'Road trip'"):
+        l.save_smart("Road trip", "local")
+    with pytest.raises(ValueError, match="smart playlist called 'Fresh'"):
+        l.add_playlist("Fresh", [{"artist": "A", "title": "B"}], source="Spotify")
+    with pytest.raises(ValueError, match="needs a name"):
+        l.save_smart("  ", "local")
+    l.save_smart("Fresh", "local")                       # a smart playlist's own query can change
+    assert l.smart_query("Fresh") == "local"
+    l.rename_playlist("Road trip", "Road trip")          # its own name is not a clash
+    l.close()
+    assert cli.main(["--db", db, "smart-save", "Road trip", "local"]) == 1
+    assert "a playlist called 'Road trip' already exists" in capsys.readouterr().out
+    assert Library(db).smart_query("Road trip") is None
+
+
+def test_export_and_discord_take_the_kind_of_playlist_asked_for(tmp_path):
+    from musiclib import export
+
+    l = lib()
+    plain = l.upsert_track("A", "Plain")
+    l.upsert_track("A", "Never played")
+    l.create_playlist("Fresh", [plain])
+    l.conn.execute("UPDATE tracks SET local_path='/m/' || title || '.mp3'")
+    l.record_play(plain)
+    # a library from before the name rule: a smart playlist with a playlist's name
+    l.conn.execute("INSERT INTO smart_playlists(name, query) VALUES('Fresh', 'plays:0')")
+    l.conn.commit()
+    titles = lambda rows: [r["title"] for r in rows]  # noqa: E731
+    assert titles(export.playlist_rows(l, "Fresh", smart=True)) == ["Never played"]
+    assert titles(export.playlist_rows(l, "Fresh", smart=False)) == ["Plain"]
+    assert titles(export.playlist_rows(l, "Fresh")) == ["Plain"]          # not said: the playlist, as before
+    assert export.playlist_rows(l, "Nope", smart=True) == [] and export.playlist_rows(l, "Nope") == []
+    out = tmp_path / "fresh.m3u"
+    assert export.export_m3u(l, "Fresh", out, smart=True) == (1, 0)
+    assert "Never played.mp3" in out.read_text(encoding="utf-8")
+
+
 def test_download_playlists_puts_each_playlist_in_its_own_folder(tmp_path, monkeypatch):
     l = lib()
     l.add_playlist("Rock: Best", [{"artist": "A", "title": "Shared"}, {"artist": "A", "title": "OnlyRock"}])
@@ -2170,3 +2247,33 @@ def test_playlists_page_table(tk_root, tmp_path):
     assert "list:Mix" in tree.get_children()
     page.new_playlist()
     assert tree.selection() == ("list:Fresh",)
+
+
+def test_playlists_page_reads_the_library_once_per_refresh_not_per_key(tk_root, tmp_path, monkeypatch):
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from musiclib import playlist_page as pp
+    from musiclib import theme
+
+    lib, ids = _page_library(tmp_path)
+    reads, real_tracks = [], lib.tracks
+    monkeypatch.setattr(lib, "tracks", lambda *a, **kw: reads.append(1) or real_tracks(*a, **kw))
+    rows = {r["name"]: r for r in pp.summaries(lib)}
+    assert len(reads) == 1                                # one read for both smart playlists
+    assert rows["Unheard"]["songs"] == 4 and rows["Broken"]["songs"] is None
+
+    app = SimpleNamespace(lib=lib, p=theme.apply(tk_root, "dark"), status=tk.StringVar(tk_root),
+                          detail=tk.StringVar(tk_root))
+    page = pp.PlaylistsPage(app, tk.Frame(tk_root), tk.Frame(tk_root))
+    page.refresh()
+    reads.clear()
+    for text in ("r", "ro", "roa", "road"):              # typing in the filter
+        page.filter.set(text)
+    page.kind.set("mine")
+    page.redraw()                                         # what the Show buttons do
+    page.sort_by("songs")
+    assert reads == [] and list(page.tree.get_children()) == ["list:Road trip"]
+    lib.create_playlist("Road works")
+    page.refresh()                                        # the app's refresh reads it again
+    assert len(reads) == 1 and set(page.tree.get_children()) == {"list:Road trip", "list:Road works"}

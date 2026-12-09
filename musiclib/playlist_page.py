@@ -24,7 +24,7 @@ KINDS = (("All", "all"), ("Mine", "mine"), ("Imported", "imported"), ("Smart", "
 def summaries(lib):
     """A dict per playlist and per smart playlist: name, kind ("mine", "imported", "smart"), source (what the page
     shows: Mine, Spotify, YouTube, Smart), owner, url, songs, missing, seconds, plays, last_played. A smart playlist
-    whose query no longer works has songs None."""
+    whose query no longer works has songs None. The library is read once for all the smart playlists."""
     out = []
     for r in lib.playlist_summaries():
         mine = r["source"] == lib.MANUAL
@@ -32,9 +32,12 @@ def summaries(lib):
                         source="Mine" if mine else (r["source"] or "Imported"), owner=r["owner"], url=r["url"],
                         songs=r["songs"], missing=r["songs"] - r["local"], seconds=r["seconds"], plays=r["plays"],
                         last_played=r["last_played"]))
-    for s in lib.smart_playlists():
+    saved = lib.smart_playlists()
+    everything = lib.tracks() if saved else []
+    ctx = smart.Context(lib)
+    for s in saved:
         try:
-            rows = smart.run_named(lib, s["name"])
+            rows = smart.run(lib, s["query"], tracks=everything, ctx=ctx)
         except ValueError:
             rows = None
         tracks = rows or []
@@ -136,17 +139,18 @@ class PlaylistsPage:
         self.filter = tk.StringVar()
         self._sort = ("name", False)
         self.rows = {}  # iid -> summary, of what the table shows
+        self._all = []  # every summary, as last read: typing, sorting and Show redraw from it without a re-read
 
         self.bar = bar = ttk.Frame(bar_parent)
         ttk.Label(bar, text="Show", style="Dim.TLabel").pack(side="left")
         for text, val in KINDS:
-            ttk.Radiobutton(bar, text=text, value=val, variable=self.kind, command=self.refresh).pack(side="left", padx=3)
+            ttk.Radiobutton(bar, text=text, value=val, variable=self.kind, command=self.redraw).pack(side="left", padx=3)
         ttk.Button(bar, text="New playlist...", style="Side.TButton", command=self.new_playlist).pack(
             side="left", padx=(14, 0))
         self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=30)
         self.filter_entry.pack(side="right")
         ttk.Label(bar, text="Filter", style="Dim.TLabel").pack(side="right", padx=(0, 6))
-        self.filter.trace_add("write", lambda *a: self.refresh())
+        self.filter.trace_add("write", lambda *a: self.redraw())
 
         self.frame = frame = ttk.Frame(body_parent)
         self.tree = tree = ttk.Treeview(frame, columns=[c for c, *_ in COLUMNS], show="headings", selectmode="extended")
@@ -175,12 +179,18 @@ class PlaylistsPage:
     def sort_by(self, col):
         same = self._sort[0] == col
         self._sort = (col, not self._sort[1] if same else col in NUMERIC)
-        self.refresh()
+        self.redraw()
 
     def refresh(self, keep=None):
         """Read the library again and redraw. `keep`: the key to select (else the selection stays)."""
+        self._all = summaries(self.app.lib)
+        self.redraw(keep)
+
+    def redraw(self, keep=None):
+        """Show what was last read with the current filter, Show choice and sort. Every key typed in the filter
+        comes here: the smart playlists' queries are not run again for it."""
         chosen = [keep] if keep else list(self.tree.selection())
-        everything = summaries(self.app.lib)
+        everything = self._all
         shown = [r for r in everything if matches(r, self.filter.get(), self.kind.get())]
         col, rev = self._sort
         shown = sort_rows(shown, col, rev)
@@ -267,8 +277,9 @@ class PlaylistsPage:
         m.add_separator()
         m.add_command(label="Download missing songs..." if r["missing"] else "Nothing to download",
                       state="normal" if r["missing"] else "disabled", command=lambda: app.download_page_item(r))
-        m.add_command(label="Export .m3u...", command=lambda: app.export_m3u(name))
-        m.add_command(label="Post to Discord...", command=lambda: app.discord(name))
+        smart_one = r["kind"] == "smart"  # an older library may have a playlist with the same name
+        m.add_command(label="Export .m3u...", command=lambda: app.export_m3u(name, smart_one))
+        m.add_command(label="Post to Discord...", command=lambda: app.discord(name, smart_one))
         m.add_separator()
         if r["kind"] == "mine":
             m.add_command(label="Rename...", accelerator="F2", command=lambda: self._after(app.rename_playlist, name))

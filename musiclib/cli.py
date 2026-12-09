@@ -374,8 +374,12 @@ def _run(args, lib):
         except ValueError as exc:
             print("invalid query:", exc)
             return 1
-        lib.save_smart(args.name, args.query)
-        print(f"saved '{args.name}' ({n} tracks match right now)")
+        try:
+            lib.save_smart(args.name, args.query)
+        except ValueError as exc:
+            print(f"cannot save: {exc}")
+            return 1
+        print(f"saved '{args.name.strip()}' ({n} tracks match right now)")
     elif c == "smart-list":
         from . import smart
 

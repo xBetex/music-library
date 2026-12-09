@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.2 - 2026-12-09
+- Importing a Spotify or YouTube playlist (or the old tools' JSON) with the name of one of your own playlists
+  merged it into yours: your playlist became read-only, with the other playlist's songs and owner added. The
+  import now gets its own "name (1)", as two online playlists with the same name already did, and the same
+  goes for a smart playlist's name.
+- A name is now either a playlist or a smart playlist, never both: creating, renaming or importing a playlist
+  and `smart-save` refuse a name the other kind has (the app's smart playlist editor already did). In a library
+  that already has both, *Export .m3u* and *Post to Discord* now act on the one you chose (the ★ entry in the
+  Playlist box or the Smart row on the Playlists page) instead of always the plain playlist.
+- The Playlists page no longer re-runs every smart playlist's query for each key typed in its filter, each sort
+  or *Show* click (about 270 ms a key with 9,400 songs and five smart playlists, now a few ms); a refresh reads
+  the library once for all of them.
+
 ## 0.8.1 - 2026-12-09
 - A folder scan links every file whose name matches a song exactly before it matches the rest loosely, and goes
   through the files in name order. On Linux and macOS a near miss ("One More Tyme") listed before the right file

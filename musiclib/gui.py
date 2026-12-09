@@ -2024,15 +2024,22 @@ class App(tk.Tk):
             self.clipboard_append(row["url"])
             self.status.set(f"Copied playlist link: {row['name']}")
 
-    def discord(self, name=None):
-        name = name or self._smart_name() or self._playlist_arg()
+    def _chosen_list(self):
+        """(name, smart) of the playlist in the Playlist box: a smart one shows with a star."""
+        return (self._smart_name(), True) if self._smart_name() else (self._playlist_arg(), False)
+
+    def discord(self, name=None, smart=None):
+        """Post playlist `name` (a smart playlist if `smart`), else the one in the Playlist box, else the selected
+        song's playlist."""
+        if name is None:
+            name, smart = self._chosen_list()
         if not name:
             sel = self.tree.selection()
             m = self._relevant(int(sel[0])) if sel else []
-            name = m[0][0] if m else None
+            name, smart = (m[0][0] if m else None), False
         if not name:
             return messagebox.showinfo("Discord", "Choose a playlist (or smart playlist) in the dropdown first.")
-        rows = export.playlist_rows(self.lib, name)
+        rows = export.playlist_rows(self.lib, name, smart)
         if not rows:
             return messagebox.showinfo("Discord", f"'{name}' has no songs.")
         hook = share.get_webhook(self.lib)
@@ -2047,7 +2054,7 @@ class App(tk.Tk):
                 return messagebox.showerror("Discord", "That does not look like a Discord webhook URL.")
             if messagebox.askyesno("Discord", "Remember this webhook in the library database for next time?"):
                 self.lib.set_setting("discord_webhook", hook)
-        prow = self.lib.conn.execute("SELECT url FROM playlists WHERE name=?", (name,)).fetchone()
+        prow = None if smart else self.lib.conn.execute("SELECT url FROM playlists WHERE name=?", (name,)).fetchone()
         messages = share.format_messages(name, prow["url"] if prow else None, rows)
         if not messagebox.askyesno(
                 "Post to Discord",
@@ -2511,13 +2518,15 @@ class App(tk.Tk):
             lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, self.failed_log, progress=job,
                                                          on_count=job.count, cancel=job.cancel)), cancellable=True)
 
-    def export_m3u(self, name=None):
-        pl = name or self._smart_name() or self._playlist_arg()
-        if not pl:
+    def export_m3u(self, name=None, smart=None):
+        """Export playlist `name` (a smart playlist if `smart`), else the one in the Playlist box."""
+        if name is None:
+            name, smart = self._chosen_list()
+        if not name:
             return messagebox.showinfo("Export", "Choose a playlist first.")
-        out = filedialog.asksaveasfilename(defaultextension=".m3u", initialfile=f"{pl}.m3u")
+        out = filedialog.asksaveasfilename(defaultextension=".m3u", initialfile=f"{name}.m3u")
         if out:
-            w, s = export.export_m3u(self.lib, pl, out)
+            w, s = export.export_m3u(self.lib, name, out, smart)
             messagebox.showinfo("Export", f"Wrote {w} tracks ({s} skipped without files).")
 
     def show_stats(self):

@@ -158,11 +158,12 @@ def compile_query(query):
     return [_compile_term(t) for t in tokens]
 
 
-def run(lib, query, now=None):
-    """Tracks matching the query, ordered by artist/title."""
+def run(lib, query, now=None, tracks=None, ctx=None):
+    """Tracks matching the query, ordered by artist/title. To run several queries, read `tracks` (lib.tracks())
+    and a Context once and pass them to each."""
     terms = compile_query(query)
-    ctx = Context(lib, now)
-    return [r for r in lib.tracks() if all(t(r, ctx) for t in terms)]
+    ctx = ctx or Context(lib, now)
+    return [r for r in (lib.tracks() if tracks is None else tracks) if all(t(r, ctx) for t in terms)]
 
 
 def run_named(lib, name_or_query, now=None):
