@@ -2532,8 +2532,9 @@ def test_the_app_carries_on_where_it_left_off(tmp_path, make_app):
     app.player.set_queue(app._shown, 1)
     app.player.seek(12.0)
     app.player.add_last([app._shown[3]])
-    app.geometry("1100x700+60+40")
+    app.geometry("1010x660+60+40")  # fits CI's 1024x768 screens: Windows keeps a window no wider than the screen
     app.update()
+    geometry = app.geometry()
     order = list(app.player._order)
 
     app.busy = True  # a background task is writing to the library: the half-minute save waits
@@ -2552,7 +2553,7 @@ def test_the_app_carries_on_where_it_left_off(tmp_path, make_app):
     assert p.current["title"] == "Song 1" and p.paused and abs(p.position() - pos) < 0.2
     assert [r["title"] for r in p.up_next] == ["Song 3"] and p._order == order
     assert app.shuffle_var.get() is True and p.repeat == "all" and app.repeat_text.get() == "Repeat: all"
-    assert app.playlist.get() == "Mix" and app.geometry() == "1100x700+60+40"
+    assert app.playlist.get() == "Mix" and app.geometry() == geometry == "1010x660+60+40"
     assert app.now_title.get() == "Song 1" and app.play_btn.cget("text") == "▶"
     app.toggle_play()  # Play carries on from where it was
     assert not p.paused and p._ready and pos - 0.2 < p.position() < pos + 3 and app.play_btn.cget("text") == "⏸"
