@@ -23,9 +23,10 @@ def compute(lib, top=12):
         "SELECT MIN(artist) a, COUNT(*) n FROM tracks WHERE artist<>'' GROUP BY lower(artist) "
         "ORDER BY n DESC, a LIMIT ?", (top,))]
     owners = [(r["o"], r["pl"], r["tr"]) for r in q(
-        "SELECT COALESCE(NULLIF(p.owner,''),'(unknown)') o, COUNT(DISTINCT p.id) pl, COUNT(DISTINCT pt.track_id) tr "
+        "SELECT CASE WHEN p.source=? THEN '(yours)' ELSE COALESCE(NULLIF(p.owner,''),'(unknown)') END o, "
+        "COUNT(DISTINCT p.id) pl, COUNT(DISTINCT pt.track_id) tr "
         "FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id GROUP BY o ORDER BY tr DESC, pl DESC LIMIT ?",
-        (top,))]
+        (lib.MANUAL, top))]
     playlists = [(r["name"], r["loc"] or 0, (r["n"] or 0) - (r["loc"] or 0)) for r in q(
         "SELECT p.name, COUNT(t.id) n, SUM(CASE WHEN t.local_path IS NOT NULL THEN 1 ELSE 0 END) loc "
         "FROM playlists p JOIN playlist_tracks pt ON pt.playlist_id=p.id JOIN tracks t ON t.id=pt.track_id "

@@ -12,6 +12,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import smart
+from .normalize import fold, has_words, search_words
 
 # (column, heading, width, anchor)
 COLUMNS = (("name", "Playlist", 300, "w"), ("songs", "Songs", 66, "e"), ("missing", "Missing", 72, "e"),
@@ -55,11 +56,11 @@ def key(r):
 
 
 def matches(r, text="", kind="all"):
-    """Does summary `r` pass the page's filters: the kind, and every word of `text` in its name, owner or source."""
+    """Does summary `r` pass the page's filters: the kind, and every word of `text` in its name, owner or source, in
+    any order, case and accents ignored (the song list's search works the same way)."""
     if kind != "all" and r["kind"] != kind:
         return False
-    hay = f"{r['name']} {r['owner']} {r['source']}".lower()
-    return all(w in hay for w in text.lower().split())
+    return has_words(fold(f"{r['name']} {r['owner']} {r['source']}"), search_words(text))
 
 
 def sort_key(col):

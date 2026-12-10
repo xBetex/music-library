@@ -16,6 +16,26 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def fold(text: str) -> str:
+    """For searching: lower case and no accents ("Legião Urbana" -> "legiao urbana"). Unlike norm() it keeps the
+    punctuation and noise words, so what is typed matches what is shown."""
+    text = text or ""
+    if text.isascii():
+        return text.lower()
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in text if not unicodedata.combining(c)).casefold()
+
+
+def search_words(text: str) -> list:
+    """The words typed in a search or filter box, folded. A text matches when it holds every one of them, in any
+    order: has_words(fold(text), words)."""
+    return fold(text).split()
+
+
+def has_words(folded: str, words) -> bool:
+    return all(w in folded for w in words)
+
+
 def track_key(artist: str, title: str) -> str:
     return f"{norm(artist)}|{norm(title)}"
 

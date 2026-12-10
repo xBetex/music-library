@@ -66,6 +66,7 @@ class Player:
         self._order = []         # play order of queue indices when shuffled
         self._started_at = None
         self.device = None       # name of the chosen output device, None = system default
+        self._cued = None        # seconds: the current track was put back by restore() and plays from there on resume
 
     # -- mixer ---------------------------------------------------------------------
     def _init_mixer(self, device):
@@ -121,6 +122,8 @@ class Player:
         if name == self.device:
             return
         previous, row = self.device, self.current
+        if self._cued is not None:
+            row = None  # a cued track is loaded only when it is played
         pos, was_paused, counted = self.position(), self.paused, self._counted
         if self._ready:
             import pygame
@@ -251,6 +254,36 @@ class Player:
             self.on_queue()
         return started
 
+    # -- carrying on next time -----------------------------------------------------------
+    def snapshot(self):
+        """What restore() needs to put this queue back in the next session: track ids, not rows."""
+        return {"queue": [r["id"] for r in self.queue], "order": list(self._order), "index": self.index,
+                "extra": self._extra["id"] if self._extra is not None else None,
+                "up_next": [r["id"] for r in self.up_next],
+                "pos": round(self.position(), 1), "counted": self._counted}
+
+    def restore(self, saved, rows_by_id):
+        """Put back a snapshot(): the queue, its shuffled order, up next and the track that was playing, cued at the
+        spot it had reached but silent until resume() (or toggle()). Tracks missing from `rows_by_id` (deleted, or
+        without a file now) are left out. Returns the cued track, or None."""
+        ids = list(saved.get("queue") or [])
+        keep = [k for k, tid in enumerate(ids) if tid in rows_by_id]
+        new_index = {k: n for n, k in enumerate(keep)}
+        self.queue = [rows_by_id[ids[k]] for k in keep]
+        order = [new_index[k] for k in saved.get("order") or [] if k in new_index]
+        self._order = order if sorted(order) == list(range(len(self.queue))) else list(range(len(self.queue)))
+        self.up_next = [rows_by_id[t] for t in saved.get("up_next") or [] if t in rows_by_id]
+        self.index = new_index.get(saved.get("index"), -1)
+        self._extra = rows_by_id.get(saved.get("extra"))
+        row = self.current
+        if row is not None:
+            self.paused = True
+            self._cued = max(0.0, float(saved.get("pos") or 0.0))
+            self._counted = bool(saved.get("counted"))  # a listen already counted is not counted again
+            self.duration = row["duration"] or _length(row["local_path"])
+        self.on_queue()
+        return row
+
     def set_queue(self, rows, start=0):
         """Replace the queue (only tracks that have a local file) and start at `start`
         (an index into the *given* rows)."""
@@ -311,6 +344,7 @@ class Player:
             self.on_unplayable(row, str(exc))
             return False
         self.paused = False
+        self._cued = None
         self._offset = start
         self._counted = False
         self.duration = row["duration"] if row["duration"] else _length(path)
@@ -373,6 +407,10 @@ class Player:
             self.on_change(self.current, "paused")
 
     def resume(self):
+        if self._cued is not None and self.current is not None:
+            pos, self._cued = self._cued, None
+            self._resume_at(pos, False, self._counted)
+            return
         if self._ready and self.current is not None and self.paused:
             self._mixer().music.unpause()
             self.paused = False
@@ -389,6 +427,7 @@ class Player:
             self._mixer().music.stop()
         had = self.current is not None
         self.paused = False
+        self._cued = None
         self._extra = None
         self.index = -1
         self.duration = None
@@ -403,6 +442,9 @@ class Player:
         seconds = max(0.0, float(seconds))
         if self.duration:
             seconds = min(seconds, max(self.duration - 0.5, 0.0))
+        if self._cued is not None:  # not loaded yet: it will start from there
+            self._cued = seconds
+            return True
         was_paused = self.paused
         counted = self._counted
         ok = self._play_extra(row, seconds) if self._extra is not None else self._play_index(self.index, start=seconds)
@@ -418,6 +460,8 @@ class Player:
 
     def position(self):
         """Seconds into the current track."""
+        if self._cued is not None and self.current is not None:
+            return self._cued
         if not self._ready or self.current is None:
             return 0.0
         played = self._mixer().music.get_pos()  # ms of actual playback since play(), pause-aware

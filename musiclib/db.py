@@ -467,6 +467,13 @@ class Library:
         row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return row["value"] if row else default
 
+    def set_settings(self, values):
+        """Save several settings at once (one write): {key: value}."""
+        with self.tx():
+            self.conn.executemany(
+                "INSERT INTO settings(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", list(values.items()))
+
     def set_setting(self, key, value):
         with self.tx():
             if value is None:

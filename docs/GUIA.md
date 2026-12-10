@@ -122,6 +122,7 @@ Baixe apenas o que você tem direito de baixar.
 
 ### 4.4 Ouvir
 
+- A **busca** (campo *Search*) ignora acentos, maiúsculas e a ordem das palavras: *legiao tempo* acha *Legião Urbana - Tempo Perdido*. Ela procura no artista, no título, nas playlists e nos donos, e roda quando você para de digitar (ou ao apertar **Enter**).
 - **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.
 - **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
@@ -134,6 +135,7 @@ Baixe apenas o que você tem direito de baixar.
 - A **página Playlists** mostra todas as playlists numa tabela grande: clique em **Playlists** no seletor *Songs | Playlists* (canto de cima, à esquerda) ou aperte **Ctrl + 2** (**Ctrl + 1** volta para as músicas). Cada linha mostra quantas músicas a playlist tem, quantas ainda não têm arquivo (*Missing*), a duração, quantas vezes as músicas dela foram ouvidas e quando foi a última, de onde ela veio e de quem é. Clique no título de uma coluna para ordenar; *Show* mostra só as suas, só as importadas ou só as inteligentes, e o campo *Filter* procura pelo nome ou dono. **Duplo clique** (ou **Enter**) abre a playlist na lista de músicas; **botão direito**: tocar, pôr na fila, baixar o que falta, exportar, postar no Discord, renomear (**F2**), apagar (**Del**) ou atualizar do Spotify/YouTube. Selecione várias (Ctrl/Shift) para baixar todas de uma vez. O programa abre na página que você usou por último.
 
 - A aba **Queue** (à direita) é a fila: arraste músicas de qualquer playlist para ela.
+- **O programa continua de onde você parou:** ao abrir de novo, a janela volta do mesmo tamanho e no mesmo lugar, com a mesma playlist, *Shuffle* e *Repeat*, e a fila como estava; a música que tocava fica parada no ponto onde estava: aperte ▶ para continuar. Isso é salvo a cada meio minuto, então uma queda de luz perde pouco.
 - **Playlists → New playlist…** (ou o botão **New…** na aba *Playlists*) cria uma playlist sua. A lista de músicas **continua como estava**, e a aba *Playlists* abre com a nova playlist marcada. Para colocar músicas nela, de qualquer um destes jeitos:
   1. selecione músicas na lista principal (Ctrl/Shift para várias) e clique em **Add selected songs**;
   2. arraste as músicas até o nome da playlist (as brancas são suas; as cinzas são importadas e não aceitam);

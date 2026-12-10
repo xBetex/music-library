@@ -2345,3 +2345,262 @@ def test_playlists_page_reads_the_library_once_per_refresh_not_per_key(tk_root, 
     lib.create_playlist("Road works")
     page.refresh()                                        # the app's refresh reads it again
     assert len(reads) == 1 and set(page.tree.get_children()) == {"list:Road trip", "list:Road works"}
+
+
+# ---- the real desktop app ----------------------------------------------------------------------------------------
+def _long_mp3(path, seconds=31):
+    """Silent MPEG frames lasting `seconds`: long enough that a song is still playing when a test looks."""
+    path.write_bytes((bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)) * int(seconds * 44100 / 1152 + 1))
+
+
+class _NoTray:
+    running = False
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def start(self, timeout=3.0):
+        pass
+
+    stop = set_tooltip = notify = lambda self, *a: None
+
+
+@pytest.fixture
+def make_app(monkeypatch):
+    """Start the real desktop app on a library: make_app(db_path). No tray icon, global hotkeys or Discord; sound goes
+    to SDL's silent driver; the screen is 1920x1080. Every app made is closed at the end."""
+    import tkinter as tk
+
+    from musiclib import gui, tray
+    from musiclib.ui import placement
+
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    monkeypatch.setattr(tray, "Tray", _NoTray)
+    # one 1920x1080 screen, whatever this machine has (CI's virtual display is 640x480)
+    monkeypatch.setattr(placement, "work_area_at", lambda root, x, y: (0, 0, 1920, 1040))
+    apps = []
+
+    def make(db):
+        lib = Library(db)
+        lib.set_settings({"global_hotkeys": "0", "close_to_tray": "0"})
+        lib.close()
+        for attempt in range(3):  # see tk_root: Tcl on Windows sometimes fails to start under pytest's capture
+            try:
+                app = gui.App(str(db))
+                break
+            except tk.TclError as e:
+                error = e
+        else:
+            _no_display(error)
+        apps.append(app)
+        try:  # keys and clicks meant for another window (someone using this PC during the tests) must not play songs
+            app.attributes("-disabled", True)
+        except tk.TclError:
+            pass  # Windows only; CI's Linux display has no one typing
+        app.update()
+        return app
+
+    yield make
+    for app in apps:
+        try:
+            app._close()
+        except tk.TclError:
+            pass  # closed by the test
+
+
+def _wait(app, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.update()
+        time.sleep(0.01)
+
+
+def test_search_ignores_accents_and_word_order_everywhere(tmp_path, make_app):
+    from musiclib import playlist_page
+    from musiclib.normalize import fold, has_words, search_words
+
+    assert fold("Legião Urbana – Índios") == "legiao urbana – indios" and fold("ABC") == "abc"
+    assert has_words(fold("Legião Urbana - Tempo Perdido"), search_words("  TEMPO legiao "))
+    assert not has_words(fold("Legião Urbana - Tempo Perdido"), search_words("legiao faroeste"))
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    tempo = lib.upsert_track("Legião Urbana", "Tempo Perdido")
+    lib.upsert_track("Legião Urbana", "Índios")
+    epitafio = lib.upsert_track("Titãs", "Epitáfio")
+    rock = lib.upsert_playlist("Rock Brasil", source="Spotify", owner="Caetano")
+    lib.link(rock, tempo)
+    lib.link(rock, epitafio)
+    lib.conn.commit()
+    lib.close()
+    app = make_app(db)
+    titles = lambda: sorted(r["title"] for r in app._shown)  # noqa: E731
+    assert titles() == ["Epitáfio", "Tempo Perdido", "Índios"]
+
+    calls = []
+    real_refresh = app.refresh
+    app.refresh = lambda typed=False: (calls.append(typed), real_refresh(typed=typed))
+    for text in ("t", "ti", "tit", "titas"):  # typing: the list waits for a pause
+        app.search.set(text)
+        app._search_soon()
+    assert calls == [] and len(app._shown) == 3
+    _wait(app, 0.5)
+    assert calls == [True] and titles() == ["Epitáfio"]
+    app._search_soon()  # a key that changes nothing (an arrow) searches nothing
+    _wait(app, 0.3)
+    assert calls == [True]
+
+    for text, want in (("tempo legiao", ["Tempo Perdido"]),           # any order, no accents
+                       ("INDIOS", ["Índios"]),
+                       ("brasil caetano", ["Epitáfio", "Tempo Perdido"]),  # the playlist and its owner count too
+                       ("legiao epitafio", [])):
+        app.search.set(text)
+        app._search_now()  # Enter: at once
+        assert titles() == want, text
+    app.pl_filter.set("brasil ROCK")  # the Playlists tab's filter
+    assert app._pl_names == ["Rock Brasil"]
+    app.pl_filter.set("caetano")
+    assert app._pl_names == ["Rock Brasil"]
+    summary = {"name": "Rock Brasil", "owner": "Caetano", "source": "Spotify", "kind": "imported"}
+    assert playlist_page.matches(summary, "brasil rock") and not playlist_page.matches(summary, "rock pop")
+
+
+def test_your_own_playlists_are_yours_in_the_owner_filter_dashboard_and_cli(tmp_path, make_app, capsys):
+    from musiclib import cli
+    from musiclib.ui.common import YOURS
+
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    a, b, c = (lib.upsert_track("A", t) for t in ("One", "Two", "Three"))
+    lib.create_playlist("Mine", [a])
+    lib.link(lib.upsert_playlist("Theirs", source="Spotify", owner="Ana"), b)
+    lib.link(lib.upsert_playlist("Old", source="Spotify"), c)  # imported before owners were read: no owner
+    lib.conn.commit()
+    owners = {o: (pl, tr) for o, pl, tr in stats.compute(lib)["owners"]}
+    assert owners == {"(yours)": (1, 1), "Ana": (1, 1), "(unknown)": (1, 1)}
+    lib.close()
+    assert cli.main(["--db", str(db), "playlists"]) in (None, 0)
+    out = capsys.readouterr().out
+    assert "Mine  [yours]" in out and "Theirs  [Spotify]" in out
+    app = make_app(db)
+    assert list(app.owner_box["values"]) == ["(all)", YOURS, "(unknown)", "Ana"]
+    app.owner.set(YOURS)
+    app._owner_changed()
+    assert list(app.pl_box["values"]) == ["(all)", "Mine"] and [r["title"] for r in app._shown] == ["One"]
+    online = next(m for btn, m in app.menubar.entries if btn.cget("text") == "Online")
+    assert {"Open song in Spotify / YouTube", "Open playlist in Spotify / YouTube"} <= set(online.labels())
+
+
+def test_a_restored_queue_leaves_out_songs_that_are_gone_and_waits_for_play(monkeypatch):
+    from musiclib import player as audio
+
+    rows = {i: {"id": i, "local_path": f"/music/{i}.mp3", "duration": 100, "title": str(i), "artist": ""}
+            for i in (1, 2, 4, 5)}  # song 3 was deleted since
+    p = audio.Player()
+    row = p.restore({"queue": [1, 2, 3, 4], "order": [3, 1, 0, 2], "index": 1, "extra": None, "up_next": [5, 3],
+                     "pos": 42.5, "counted": True}, rows)
+    assert row["id"] == 2 and p.current is row and p.paused and p.position() == 42.5
+    assert [r["id"] for r in p.queue] == [1, 2, 4] and p._order == [2, 1, 0]  # same shuffled order, without song 3
+    assert [r["id"] for r in p.up_next] == [5]
+    assert p.seek(10) and p.position() == 10 and not p._ready  # moves the cue; nothing is loaded yet
+    started = []
+    monkeypatch.setattr(p, "_start", lambda r, start=0.0: started.append((r["id"], start)) or True)
+    p.toggle()
+    assert started == [(2, 10.0)]
+    assert p._counted  # the listen counted last time is not counted again
+    snap = audio.Player()
+    assert snap.restore({"queue": "garbage", "index": 7}, rows) is None and snap.queue == []
+
+
+def test_the_app_carries_on_where_it_left_off(tmp_path, make_app):
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    ids = []
+    for n in range(4):
+        f = tmp_path / f"song{n}.mp3"
+        _long_mp3(f)
+        ids.append(lib.upsert_track(f"Artist {n}", f"Song {n}", local_path=str(f), duration=31))
+    lib.create_playlist("Mix", ids)
+    lib.close()
+
+    app = make_app(db)
+    assert app.player.current is None and app.shuffle_var.get() is False and app.player.repeat == "off"
+    app.playlist.set("Mix")
+    app.refresh()
+    app.shuffle_var.set(True)
+    app.player.set_shuffle(True)
+    app._cycle_repeat()
+    app.player.set_queue(app._shown, 1)
+    app.player.seek(12.0)
+    app.player.add_last([app._shown[3]])
+    app.geometry("1100x700+60+40")
+    app.update()
+    order = list(app.player._order)
+
+    app.busy = True  # a background task is writing to the library: the half-minute save waits
+    app._save_session()
+    assert Library(db).get_setting("session") is None
+    app.busy = False
+    app._save_session()
+    saved = json.loads(Library(db).get_setting("session"))  # saved while playing: a power cut loses little
+    assert saved["index"] == 1 and saved["up_next"] == [ids[3]] and 12 <= saved["pos"] < 16
+    app.player.pause()  # so the spot it is closed at stays put for the checks below
+    pos = app.player.position()
+    app._close()
+
+    app = make_app(db)
+    p = app.player
+    assert p.current["title"] == "Song 1" and p.paused and abs(p.position() - pos) < 0.2
+    assert [r["title"] for r in p.up_next] == ["Song 3"] and p._order == order
+    assert app.shuffle_var.get() is True and p.repeat == "all" and app.repeat_text.get() == "Repeat: all"
+    assert app.playlist.get() == "Mix" and app.geometry() == "1100x700+60+40"
+    assert app.now_title.get() == "Song 1" and app.play_btn.cget("text") == "▶"
+    app.toggle_play()  # Play carries on from where it was
+    assert not p.paused and p._ready and pos - 0.2 < p.position() < pos + 3 and app.play_btn.cget("text") == "⏸"
+    app._close()
+
+    lib = Library(db)
+    lib.conn.execute("UPDATE tracks SET local_path=NULL WHERE title='Song 3'")  # its file went away
+    lib.conn.commit()
+    lib.close()
+    app = make_app(db)
+    assert app.player.current["title"] == "Song 1" and app.player.up_next == []
+    app._close()
+    lib = Library(db)
+    lib.set_setting("session", "{not json")
+    lib.close()
+    app = make_app(db)
+    assert app.player.current is None and "Could not put back the last queue" in app.status.get()
+
+
+def test_the_window_opens_where_it_was_but_never_off_screen():
+    from musiclib.ui.placement import fit_geometry
+
+    def screen(x, y):  # one 1920x1080 monitor with a 40 px taskbar
+        return (0, 0, 1920, 1040) if 0 <= x < 1920 and 0 <= y < 1080 else None
+
+    assert fit_geometry("1100x700+60+40", screen) == "1100x700+60+40"
+    assert fit_geometry("1100x700+3000+40", screen) == "1100x700"            # its monitor is gone: size only
+    assert fit_geometry("1100x700+1000+500", screen) == "1100x700+804+300"   # partly off: moved back in
+    assert fit_geometry("2500x1400+0+0", screen) == "1904x1000+0+0"          # bigger than this screen: shrunk
+    assert fit_geometry("400x300+10+10", screen) == "1000x640+10+10"         # never under the minimum size
+    assert fit_geometry("1100x700+-8+-8", screen) == "1100x700+0+0"
+    assert fit_geometry(None, screen) is None and fit_geometry("zoomed", screen) is None
+
+
+def test_each_part_of_the_window_has_its_own_method_names():
+    """gui.App is put together from mixins (musiclib/ui/); a method defined in two of them, or one that hides a Tk
+    method, would silently replace the other."""
+    import tkinter as tk
+
+    from musiclib import gui
+
+    parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
+    assert len(parts) == 11
+    seen = {}
+    for cls in parts:
+        for name in vars(cls):
+            if name.startswith("__"):
+                continue
+            assert name not in seen, f"{name} is in both {seen[name]} and {cls.__name__}"
+            assert not hasattr(tk.Tk, name), f"{cls.__name__}.{name} hides Tk's"
+            seen[name] = cls.__name__

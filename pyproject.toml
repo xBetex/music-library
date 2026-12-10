@@ -43,7 +43,7 @@ musiclib = "musiclib.cli:main"
 musiclib-gui = "musiclib.gui:main"
 
 [tool.setuptools]
-packages = ["musiclib"]
+packages = ["musiclib", "musiclib.ui"]
 
 [tool.setuptools.package-data]
 musiclib = ["assets/*"]

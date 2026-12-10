@@ -329,7 +329,7 @@ def _run(args, lib):
             "SELECT p.name,p.source,COUNT(pt.track_id) n FROM playlists p "
             "LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id GROUP BY p.id ORDER BY p.name"
         ):
-            print(f"{r['name']}  [{r['source'] or '-'}]  {r['n']} tracks")
+            print(f"{r['name']}  [{'yours' if r['source'] == lib.MANUAL else r['source'] or '-'}]  {r['n']} tracks")
     elif c == "playlist-new":
         ids = []
         if args.from_query:

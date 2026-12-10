@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0 - 2026-12-10
+- Search ignores accents and word order: "legiao tempo" finds *Legião Urbana - Tempo Perdido*. The song search, the
+  Playlists page's filter and the Playlists tab's filter now match the same way (every word, anywhere in the song,
+  its playlists and their owners), as smart playlists and the commands already did.
+- The song search runs once you stop typing (or at `Enter`) and reuses the songs it read and sorted before, instead
+  of reading and sorting the whole library on every key: with 41,000 songs each key took 0.4 to 1.1 s; now the
+  search runs once per pause and takes 0.1 to 0.3 s.
+- The app carries on where you left off: the window's size and place (and whether it was maximized), Shuffle,
+  Repeat, the chosen playlist and owner, the queue, up next and the song that was playing, cued at the spot it
+  had reached: press Play to go on. It is saved every half minute as well as on close, so a power cut loses
+  little. A window saved on a monitor that is no longer there opens on the main screen.
+- Your own playlists are "(yours)" in the Owner box, in the dashboard's owners and in `playlists` (`[yours]`),
+  instead of "(unknown)" next to old imports without an owner and `[manual]`.
+- *Online > Open song / playlist in Spotify / YouTube*: the menu said Spotify but opens a YouTube link when that is
+  what the song or playlist has.
+- `gui.py` (2,700 lines in one class) is split by area of the window into `musiclib/ui/`, and the tests now start
+  the real app: searching, owners, carrying on after a restart.
+
 ## 0.8.3 - 2026-12-09
 - New commands for playlists you make: `playlist-rename`, `playlist-add` and `playlist-remove`. Songs are written
   `"Artist - Title"` (accents and case ignored) or chosen with `--from QUERY`; a song that is not in the library is
