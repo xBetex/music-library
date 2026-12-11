@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.2 - 2026-12-11
+- Playlists imported from Spotify or YouTube can be deleted like your own: *Del* or right-click > *Delete...* on the
+  Playlists page, right-click > *Delete...* in the Playlists tab, or *Playlists > Delete this playlist...*. Their
+  songs stay in the library, and importing one again brings it back. `musiclib playlist-delete` takes them too.
+- Songs' files can be deleted from the app: right-click songs > *Delete file from computer...* (or *Library >
+  Delete selected songs' files...*). The files go to the Recycle Bin (the Trash on macOS and Linux), never deleted
+  outright; a song that is playing stops first, since Windows can't move a file that is open. The songs stay in the
+  library and in their playlists, as missing, so *Download missing* can get them again. Deleting a playlist offers
+  the same for the files of its songs that are in no other playlist (`playlist-delete --files` on the command line).
+
 ## 0.9.1 - 2026-12-10
 - A song whose file you delete or move away outside musiclib becomes missing again on its own: the app looks at
   start, when you come back to its window (after deleting files in Explorer, say) and when a song can't be played

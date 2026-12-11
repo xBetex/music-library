@@ -1,5 +1,5 @@
-"""Keeping the library in order: imports, folder scans, relinking, duplicates, fingerprints, tags and the stats
-dashboard."""
+"""Keeping the library in order: imports, folder scans, relinking, duplicates, fingerprints, tags, deleting songs'
+files and the stats dashboard."""
 import sqlite3
 import tempfile
 import threading
@@ -99,6 +99,49 @@ class LibraryTools:
 
     def prune(self):
         self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")
+
+    # ---- deleting songs' files (to the Recycle Bin) -----------------------------------------------------------
+    def delete_song_files(self, rows=None):
+        """Move the files of the selected songs (or of `rows`) to the Recycle Bin, after asking. The songs stay in
+        the library and in their playlists, as missing, so Download missing can get them again."""
+        rows = rows if rows is not None else self._selected_rows()
+        have = {r["id"]: r["local_path"] for r in rows if r["local_path"]}
+        if not have:
+            return messagebox.showinfo("Delete from computer", "Select songs that have a file first.")
+        what = f"the file\n{next(iter(have.values()))}\n" if len(have) == 1 else f"the files of {len(have)} songs "
+        if messagebox.askyesno("Delete from computer", f"Move {what}to the {files.BIN}?\n\nThe songs stay in your "
+                               "library and in their playlists, as missing: Download missing can get them again.",
+                               icon="warning", default="no"):
+            self._trash_files(have)
+
+    def _trash_files(self, have, done=""):
+        """Move {track id: file} to the Recycle Bin on a background task and forget those files, so their songs
+        show as missing. A song that is playing stops first (Windows cannot move an open file). `done` starts the
+        status line."""
+        if self.busy:
+            return messagebox.showinfo("Busy", "Another task is still running.")
+        self.player.let_go(set(have.values()))
+
+        def work(lib, job):
+            left = set(files.trash(list(have.values())))
+            gone = {tid: p for tid, p in have.items() if p not in left}
+            files.forget_files(lib, gone)
+            return len(gone), sorted(left)
+
+        self.run_bg(f"Moving {len(have)} file(s) to the {files.BIN}", work,
+                    on_done=lambda res: self._files_trashed(res, done))
+
+    def _files_trashed(self, res, done=""):
+        n, left = res
+        if self.view.get() == "playlists":
+            self.pl_page.refresh()
+        self.status.set((done + "; " if done else "") + f"moved {n} file(s) to the {files.BIN}: their songs show as "
+                        "missing now")
+        if left:
+            more = f"\n...and {len(left) - 10} more" if len(left) > 10 else ""
+            messagebox.showwarning("Delete from computer", f"{len(left)} file(s) stayed where they were: another "
+                                   "program has them open, or you said no when Windows asked to delete them for good."
+                                   "\n\n" + "\n".join(left[:10]) + more)
 
     def relink(self):
         found = files.find_relinks(self.lib)

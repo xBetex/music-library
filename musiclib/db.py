@@ -233,7 +233,7 @@ class Library:
 
     # --- playlists you make yourself ---------------------------------------
     # They have source='manual'. Imported playlists mirror Spotify/YouTube (update-playlist diffs them
-    # against the live version), so editing, renaming and deleting are limited to manual ones.
+    # against the live version), so editing and renaming are limited to manual ones; any can be deleted.
     MANUAL = "manual"
 
     def create_playlist(self, name, track_ids=()) -> int:
@@ -322,10 +322,27 @@ class Library:
             self.conn.execute("UPDATE playlists SET name=? WHERE id=?", (new, pid))
 
     def delete_playlist(self, name):
-        """Deletes the playlist only; its tracks stay in the library."""
-        pid = self._manual_id(name)
+        """Deletes the playlist only, yours or imported; its tracks stay in the library. Importing an imported
+        one's link again brings it back."""
+        pid = self.playlist_id(name)
+        if pid is None:
+            raise ValueError(f"no playlist called '{name}'")
         with self.tx():
             self.conn.execute("DELETE FROM playlists WHERE id=?", (pid,))
+
+    def playlist_files(self, name):
+        """The files of playlist `name`'s songs, split in two: {track id: file} of the songs that are in no other
+        playlist, and how many of its songs with a file are in another playlist too."""
+        own, shared = {}, 0
+        for r in self.conn.execute(
+                "SELECT t.id, t.local_path, EXISTS(SELECT 1 FROM playlist_tracks o WHERE o.track_id=t.id "
+                "AND o.playlist_id<>pt.playlist_id) elsewhere FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id "
+                "JOIN playlists p ON p.id=pt.playlist_id WHERE p.name=? AND t.local_path IS NOT NULL", (name,)):
+            if r["elsewhere"]:
+                shared += 1
+            else:
+                own[r["id"]] = r["local_path"]
+        return own, shared
 
     # --- queries ----------------------------------------------------------
     def stats(self):

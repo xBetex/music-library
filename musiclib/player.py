@@ -435,6 +435,20 @@ class Player:
         if had:
             self.on_change(None, "stopped")
 
+    def let_go(self, paths):
+        """Stop, and close its file, if the current track is one of `paths`: Windows cannot move a file that is
+        open to the Recycle Bin. True if it stopped."""
+        row = self.current
+        if row is None or row["local_path"] not in paths:
+            return False
+        self.stop()
+        if self._ready:
+            try:
+                self._mixer().music.unload()
+            except Exception:  # older pygame without unload(): stop() is the most it can do
+                pass
+        return True
+
     def seek(self, seconds):
         row = self.current
         if row is None:

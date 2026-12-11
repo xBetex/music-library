@@ -328,14 +328,13 @@ class SidePanel:
             return
         m.add_command(label="Open playlist", command=lambda: self._open_playlist(name))
         m.add_command(label="Download playlist...", command=lambda: self.download_playlist(name))
+        m.add_separator()
         if name in self._pl_manual:
-            m.add_separator()
             m.add_command(label="Rename...", command=lambda: self._pl_tab_action(self.rename_playlist))
-            m.add_command(label="Delete...", command=lambda: self._pl_tab_action(self.delete_playlist))
         else:
-            m.add_separator()
             m.add_command(label="Open in Spotify / YouTube",
                           command=lambda: (self._open_playlist(name), self.open_playlist_online()))
+        m.add_command(label="Delete...", command=lambda: self._pl_tab_action(self.delete_playlist))
         m.post(event.x_root, event.y_root)
 
     def download_playlist(self, name):
@@ -346,7 +345,7 @@ class SidePanel:
     def _pl_tab_action(self, fn):
         name = self._pl_tab_selected()
         if not name:
-            return messagebox.showinfo("Playlists", "Select one of your playlists in the list first.")
+            return messagebox.showinfo("Playlists", "Select a playlist in the list first.")
         self._open_playlist(name)
         fn()
 

@@ -125,8 +125,11 @@ def build_parser():
     s.add_argument("name")
     s.add_argument("--from", dest="from_query", metavar="QUERY",
                    help="fill it with the tracks matching this smart-playlist query (e.g. 'local plays:0')")
-    s = sub.add_parser("playlist-delete", help="delete a playlist you created (its songs stay in the library)")
+    s = sub.add_parser("playlist-delete", help="delete a playlist, yours or imported (its songs stay in the library)")
     s.add_argument("name")
+    s.add_argument("--files", action="store_true",
+                   help="also move to the Recycle Bin / Trash the files of its songs that are in no other playlist "
+                        "(those songs stay in the library, as missing)")
     s = sub.add_parser("playlist-rename", help="rename a playlist you created")
     s.add_argument("name")
     s.add_argument("new_name")
@@ -347,12 +350,24 @@ def _run(args, lib):
             return 1
         print(f"created '{args.name}' with {len(ids)} track(s)")
     elif c == "playlist-delete":
+        own = lib.playlist_files(args.name)[0] if args.files else {}
         try:
             lib.delete_playlist(args.name)
         except ValueError as exc:
             print(exc)
             return 1
-        print(f"deleted '{args.name}'")
+        print(f"deleted '{args.name}' (its songs stay in the library)")
+        if own:
+            try:
+                left = set(files.trash(list(own.values())))
+            except OSError as exc:
+                print("could not delete its files:", exc)
+                return 1
+            gone = {tid: p for tid, p in own.items() if p not in left}
+            files.forget_files(lib, gone)
+            print(f"moved {len(gone)} file(s) to the {files.BIN}; those songs show as missing")
+            for p in sorted(left):
+                print("  still there (open in another program?):", p)
     elif c == "playlist-rename":
         try:
             lib.rename_playlist(args.name, args.new_name)

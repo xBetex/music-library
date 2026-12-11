@@ -1,4 +1,7 @@
 import os
+import shutil
+import subprocess
+import sys
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -242,3 +245,57 @@ def forget_files(lib, gone):
 def prune_missing_files(lib) -> int:
     """Forget the files that were deleted or moved away; songs on a drive that is not connected keep theirs."""
     return forget_files(lib, gone_files(local_paths(lib)))
+
+
+# ---- deleting files: to the Recycle Bin, never outright -------------------------------------------------------
+BIN = "Recycle Bin" if os.name == "nt" else "Trash"
+
+
+def trash(paths):
+    """Move files to the Recycle Bin (Windows) or the desktop's Trash (Finder on macOS, gio elsewhere), so a
+    mistake can be undone there. Returns the ones that are still in place: in use, or Windows asked whether to
+    delete one for good (a drive with no Recycle Bin, a file too big for it) and the answer was no. Files that
+    are not there are skipped. Raises OSError where there is no trash to move them to."""
+    todo = {p: os.path.abspath(p) for p in dict.fromkeys(paths) if p and os.path.exists(p)}
+    if todo:
+        _to_bin(list(todo.values()))
+    return [p for p, full in todo.items() if os.path.exists(full)]
+
+
+def _to_bin(paths, chunk=200):
+    if os.name == "nt":
+        return _recycle(paths)
+    for i in range(0, len(paths), chunk):  # keeps each command line short
+        part = paths[i:i + chunk]
+        if sys.platform == "darwin":
+            quoted = ", ".join('POSIX file "%s"' % p.replace("\\", "\\\\").replace('"', '\\"') for p in part)
+            cmd = ["osascript", "-e", f'tell application "Finder" to delete {{{quoted}}}']
+        elif shutil.which("gio"):
+            cmd = ["gio", "trash", "--", *part]
+        else:
+            raise OSError("there is no Trash to move files to here (the gio command was not found)")
+        subprocess.run(cmd, capture_output=True, check=False)
+
+
+def _recycle(paths):
+    """SHFileOperationW with FOF_ALLOWUNDO: the Recycle Bin. FOF_WANTNUKEWARNING lets Windows ask before deleting
+    for good a file that cannot go there; no other window shows."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Op(ctypes.Structure):
+        if ctypes.sizeof(ctypes.c_void_p) == 4:
+            _pack_ = 1  # shellapi.h packs it to one byte on 32-bit Windows
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", ctypes.c_void_p),
+                    ("pTo", ctypes.c_void_p), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", ctypes.c_void_p)]
+
+    fo_delete, silent, no_confirmation, allow_undo, no_error_ui, want_nuke_warning = 3, 0x4, 0x10, 0x40, 0x400, 0x4000
+    # pFrom is the names one after the other, each ending in a NUL, and one NUL more at the end
+    names = ctypes.create_string_buffer(("\0".join(paths) + "\0\0").encode("utf-16-le", "surrogatepass"))
+    op = Op(None, fo_delete, ctypes.cast(names, ctypes.c_void_p), None,
+            silent | no_confirmation | allow_undo | no_error_ui | want_nuke_warning, False, None, None)
+    shell32 = ctypes.WinDLL("shell32")  # its own handle: setting argtypes does not touch ctypes.windll's
+    shell32.SHFileOperationW.argtypes = [ctypes.POINTER(Op)]
+    shell32.SHFileOperationW.restype = ctypes.c_int
+    shell32.SHFileOperationW(ctypes.byref(op))  # what is still there afterwards is what did not go

@@ -271,6 +271,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_separator()
         m.add_command(label="Write artist/title tags to files...", command=self.tag_files)
         m.add_command(label="Forget deleted files (prune)", command=self.prune)
+        m.add_command(label="Delete selected songs' files...", command=self.delete_song_files)
         m = menu("Online")
         m.add_command(label="Open song in Spotify / YouTube", command=self.open_song_online)
         m.add_command(label="Open playlist in Spotify / YouTube", command=self.open_playlist_online)

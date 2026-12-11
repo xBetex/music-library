@@ -852,11 +852,52 @@ def test_imported_playlists_cannot_be_edited():
     l.add_playlist("Mirror", [{"artist": "A", "title": "One"}], source="Spotify", url="https://open.spotify.com/playlist/x")
     tid = l.upsert_track("B", "Two")
     for call in (lambda: l.add_to_playlist("Mirror", [tid]), lambda: l.remove_from_playlist("Mirror", [tid]),
-                 lambda: l.rename_playlist("Mirror", "X"), lambda: l.delete_playlist("Mirror"),
-                 lambda: l.add_to_playlist("Nope", [tid])):
+                 lambda: l.rename_playlist("Mirror", "X"), lambda: l.add_to_playlist("Nope", [tid])):
         with pytest.raises(ValueError):
             call()
     assert len(l.tracks(playlist="Mirror")) == 1
+
+
+def test_any_playlist_can_be_deleted_its_songs_stay_and_the_files_only_it_has_are_told_apart(tmp_path):
+    l = lib()
+    l.add_playlist("Mirror", [{"artist": "A", "title": "One"}, {"artist": "B", "title": "Two"},
+                              {"artist": "C", "title": "Three"}], source="Spotify", url="https://open.spotify.com/playlist/x")
+    one, two = l.track_id("A", "One"), l.track_id("B", "Two")
+    for tid, name in ((one, "one.mp3"), (two, "two.mp3")):
+        l.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (str(tmp_path / name), tid))
+    l.create_playlist("Mine", [two])
+    # Two is in Mine too, Three has no file: only One's file is Mirror's alone
+    assert l.playlist_files("Mirror") == ({one: str(tmp_path / "one.mp3")}, 1)
+    assert l.playlist_files("Mine") == ({}, 1) and l.playlist_files("Nope") == ({}, 0)
+    l.delete_playlist("Mirror")                                         # imported: it can go too
+    assert l.playlist_id("Mirror") is None and l.stats()["tracks"] == 3  # its songs stay
+    assert [r["title"] for r in l.tracks(playlist="Mine")] == ["Two"]
+    with pytest.raises(ValueError):
+        l.delete_playlist("Mirror")
+
+
+def test_deleting_files_sends_them_to_the_bin_and_tells_which_stayed(tmp_path, monkeypatch):
+    a, b = tmp_path / "a.mp3", tmp_path / "b é.mp3"
+    a.write_bytes(b"x")
+    b.write_bytes(b"y")
+    binned = []
+
+    def to_bin(paths):
+        binned.append(paths)
+        for p in paths:
+            if not p.endswith("b é.mp3"):  # b is open in another program
+                os.remove(p)
+
+    monkeypatch.setattr(files, "_to_bin", to_bin)
+    assert files.trash([str(a), str(b), str(a), str(tmp_path / "never.mp3"), None]) == [str(b)]
+    assert binned == [[str(a), str(b)]] and not a.exists() and b.exists()  # once each; what is not there is skipped
+    assert files.trash([str(tmp_path / "never.mp3")]) == [] and len(binned) == 1
+    monkeypatch.undo()
+    if os.name == "nt" and os.environ.get("CI"):  # the real Recycle Bin, on CI's throwaway Windows machines only
+        c = tmp_path / "c ♪.mp3"
+        c.write_bytes(b"z")
+        with open(b, "rb"):                        # an open file stays where it is, and nothing waits for an answer
+            assert files.trash([str(c), str(b)]) == [str(b)] and not c.exists()
 
 
 # --- up next queue ------------------------------------------------------------------
@@ -1465,6 +1506,33 @@ def test_history_top_since():
     l.record_play(b, when=now - 2 * DAY)
     assert history.top_since(l, 7) == [("Y - Hot", 2)]
     assert history.top_since(l, 90)[0] == ("Y - Hot", 2) and len(history.top_since(l, 90)) == 2
+
+
+def test_cli_deletes_imported_playlists_and_with_files_the_files_only_they_have(tmp_path, capsys, monkeypatch):
+    from musiclib import cli
+
+    db = str(tmp_path / "c.db")
+    l = Library(db)
+    l.add_playlist("Mirror", [{"artist": "A", "title": "One"}, {"artist": "B", "title": "Two"}], source="YouTube",
+                   url="https://www.youtube.com/playlist?list=PLx")
+    l.add_playlist("Keep", [{"artist": "C", "title": "Three"}], source="Spotify")
+    one, two = l.track_id("A", "One"), l.track_id("B", "Two")
+    for tid, name in ((one, "one.mp3"), (two, "two.mp3")):
+        (tmp_path / name).write_bytes(b"x")
+        l.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (str(tmp_path / name), tid))
+    l.create_playlist("Mine", [two])
+    l.close()
+    monkeypatch.setattr(files, "_to_bin", lambda paths: [os.remove(p) for p in paths])
+    run = lambda *a: cli.main(["--db", db, *a])  # noqa: E731
+    assert run("playlist-delete", "Keep") == 0 and run("playlist-delete", "Mirror", "--files") == 0
+    out = capsys.readouterr().out
+    assert "deleted 'Keep'" in out and "deleted 'Mirror'" in out and "moved 1 file(s)" in out
+    assert not (tmp_path / "one.mp3").exists() and (tmp_path / "two.mp3").exists()  # Two is in Mine too
+    l = Library(db)
+    assert [r[0] for r in l.conn.execute("SELECT name FROM playlists")] == ["Mine"] and l.stats()["tracks"] == 3
+    assert _row(l, one)["local_path"] is None and _row(l, two)["local_path"]
+    l.close()
+    assert run("playlist-delete", "Nope") == 1
 
 
 def test_cli_history(tmp_path, capsys):
@@ -2311,15 +2379,20 @@ def test_playlists_page_table(tk_root, tmp_path):
     page.filter.set("")
     page.sort_by("name")
     tree.selection_set("list:Road trip")
-    page._on_mine(app.rename_playlist)                     # F2
+    page.rename_selected()                                 # F2
     assert tree.selection() == ("list:Road trip 2",)       # the renamed one stays highlighted
     tree.selection_set("list:Empty")
-    page._on_mine(app.delete_playlist)                     # Del
+    page.delete_selected()                                 # Del
     assert "list:Empty" not in tree.get_children()
     assert tree.selection() == ("list:Mix",)               # the next one takes its place, ready for the next key
-    tree.selection_set("list:Mix")
-    page._on_mine(app.delete_playlist)                     # not yours: Del does nothing
+    page.rename_selected()                                 # imported: F2 does nothing
     assert "list:Mix" in tree.get_children()
+    tree.selection_set("smart:Broken")
+    page.delete_selected()                                 # smart ones are deleted in their own window
+    assert "smart:Broken" in tree.get_children()
+    tree.selection_set("list:Mix")
+    page.delete_selected()                                 # but Del deletes an imported one
+    assert "list:Mix" not in tree.get_children()
     page.new_playlist()
     assert tree.selection() == ("list:Fresh",)
 
@@ -2766,3 +2839,81 @@ def test_retry_failed_in_the_app_starts_with_the_shown_playlists_songs(tmp_path,
     chosen = real_choose(asked["rows"], [there], exact=True, extra=asked["extra"])
     assert [r["title"] for r in chosen] == ["There"] and seen["selected"] == (str(there),)
     assert seen["values"][1] == ["B", "There", "Other", "private video"]
+
+
+def _row(lib, tid):
+    return lib.conn.execute("SELECT * FROM tracks WHERE id=?", (tid,)).fetchone()
+
+
+def _texts(widget):
+    """The text of every label and button in a window."""
+    out = []
+    for w in widget.winfo_children():
+        try:
+            out.append(str(w.cget("text")))
+        except Exception:
+            pass
+        out += _texts(w)
+    return out
+
+
+def test_the_app_deletes_imported_playlists_and_songs_files_to_the_bin(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    lib.add_playlist("Mirror", [{"artist": "A", "title": t} for t in ("One", "Two", "Three", "Four")],
+                     source="Spotify", url="https://open.spotify.com/playlist/x")
+    ids = {t: lib.track_id("A", t) for t in ("One", "Two", "Three", "Four")}
+    for t in ("One", "Two", "Four"):                       # Three has no file
+        _long_mp3(tmp_path / f"{t}.mp3")
+        lib.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (str(tmp_path / f"{t}.mp3"), ids[t]))
+    lib.create_playlist("Mine", [ids["Two"]])
+    lib.conn.commit()
+    lib.close()
+    app = make_app(db)
+
+    def to_bin(paths):  # a stand-in for the Recycle Bin that, like it, cannot take a file some program has open
+        for p in paths:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+    monkeypatch.setattr(files, "_to_bin", to_bin)
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw: True)
+    warned = []
+    monkeypatch.setattr(messagebox, "showwarning", lambda *a, **kw: warned.append(a))
+    local = lambda t: _row(app.lib, ids[t])["local_path"]  # noqa: E731
+
+    one = _row(app.lib, ids["One"])
+    app.player.set_queue([one], 0)                         # it is playing: the player lets go of it first
+    app.delete_song_files([one, _row(app.lib, ids["Three"])])
+    assert _wait_until(app, lambda: not app.busy) and app.player.current is None
+    assert not (tmp_path / "One.mp3").exists() and local("One") is None and not warned
+    assert "moved 1 file(s) to the" in app.status.get()
+
+    seen = {}
+
+    def answer():  # the real dialog: an imported playlist; the box for the files only it has
+        win = app._last_ask
+        seen["texts"] = " ".join(_texts(win))
+        win.ask["files"].set(True)
+        win.ask["delete"]()
+
+    app.after(300, answer)
+    assert app.delete_playlist("Mirror") is True
+    assert "It was imported" in seen["texts"] and "files of the 1 song(s) no other" in seen["texts"]  # Four
+    assert "1 song(s) are in another playlist too" in seen["texts"]                        # Two, in Mine
+    assert _wait_until(app, lambda: not app.busy)
+    assert app.lib.playlist_id("Mirror") is None and app.lib.stats()["tracks"] == 4
+    assert not (tmp_path / "Four.mp3").exists() and local("Four") is None
+    assert (tmp_path / "Two.mp3").exists() and local("Two")
+    assert app.status.get().startswith("Deleted the playlist 'Mirror'; moved 1 file(s)")
+
+    app.after(300, lambda: app._last_ask.destroy())        # closing the dialog keeps the playlist
+    assert app.delete_playlist("Mine") is False and app.lib.playlist_id("Mine")
+    app.busy = True                                        # a task may be using it: wait for it
+    monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: warned.append(a))
+    assert app.delete_playlist("Mine") is False and "Wait for the task" in warned[-1][1]
+    app.busy = False

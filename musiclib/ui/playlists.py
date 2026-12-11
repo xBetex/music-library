@@ -1,5 +1,5 @@
-"""Making and changing playlists: yours (new, add, remove, rename, delete), updating imported ones from Spotify or
-YouTube, and smart playlists."""
+"""Making and changing playlists: yours (new, add, remove, rename), deleting any (and, if asked, the files only it
+has), updating imported ones from Spotify or YouTube, and smart playlists."""
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -70,6 +70,9 @@ class Playlists:
         todo = [r for r in rows if not r["local_path"]]
         m.add_command(label="Download song" if len(todo) == 1 else f"Download {len(todo)} songs",
                       state="normal" if todo else "disabled", command=lambda: self.download(rows=todo))
+        have = [r for r in rows if r["local_path"]]
+        m.add_command(label="Delete file from computer..." if len(have) < 2 else f"Delete {len(have)} files from computer...",
+                      state="normal" if have else "disabled", command=lambda: self.delete_song_files(have))
         m.post(event.x_root, event.y_root)
 
     def _ask_name(self, title, initial=""):
@@ -166,13 +169,20 @@ class Playlists:
         return new
 
     def delete_playlist(self, name=None):
-        """Delete `name`, else the playlist open in the Playlist box (after asking). Returns True if it went."""
-        pl = name or self._my_playlist("Delete playlist")
-        if not pl:
+        """Delete `name`, else the playlist open in the Playlist box, yours or imported, after asking; the dialog
+        offers to move the files of the songs no other playlist has to the Recycle Bin too. Returns True if it went."""
+        pl = name or self._playlist_arg()
+        if not pl or self.lib.playlist_id(pl) is None:
+            messagebox.showinfo("Delete playlist", "Open a playlist in the Playlist box first.\n\nSmart playlists "
+                                "are deleted with the Smart playlists... button.")
             return False
-        n = self.pl_info.get(pl, ("", 0))[1]
-        if not messagebox.askyesno("Delete playlist", f"Delete the playlist '{pl}'?\n\nIts {n} song(s) stay in your "
-                                   "library.", default="no"):
+        if self.busy:
+            messagebox.showinfo("Delete playlist", "Wait for the task that is running to finish first: it may be "
+                                "using this playlist.")
+            return False
+        own, shared = self.lib.playlist_files(pl)
+        go, with_files = self._ask_delete_playlist(pl, own, shared)
+        if not go:
             return False
         try:
             self.lib.delete_playlist(pl)
@@ -181,7 +191,51 @@ class Playlists:
             return False
         self.refresh_playlists()
         self.refresh()
+        self.status.set(f"Deleted the playlist '{pl}'; its songs stay in your library")
+        if with_files and own:
+            self._trash_files(own, done=f"Deleted the playlist '{pl}'")
         return True
+
+    def _ask_delete_playlist(self, pl, own, shared):
+        """The delete question, with a tick box for the files only this playlist has ({track id: file}) when there
+        are any. Returns (delete?, its files too?)."""
+        n = self.pl_info.get(pl, ("", 0))[1]
+        text = f"Delete the playlist '{pl}'?\n\nIts {n} song(s) stay in your library."
+        if not self.lib.is_manual(pl):
+            text += " It was imported: importing it again brings it back."
+        win = self._toplevel("Delete playlist", "")
+        win.resizable(False, False)
+        win.grab_set()
+        ttk.Label(win, text=text, wraplength=460, justify="left").pack(anchor="w", padx=16, pady=(14, 8))
+        files_too = tk.BooleanVar(win, value=False)
+        if own:
+            ttk.Checkbutton(win, variable=files_too, text=f"Also delete the files of the {len(own)} song(s) no other "
+                            "playlist has").pack(anchor="w", padx=16)
+            more = f" {shared} song(s) are in another playlist too and keep their files." if shared else ""
+            ttk.Label(win, text=f"They go to the {files.BIN}; the songs stay in your library, as missing.{more}",
+                      style="Dim.TLabel", wraplength=440).pack(anchor="w", padx=36, pady=(2, 0))
+        answer = {"go": False}
+
+        def delete():
+            answer["go"] = True
+            win.destroy()
+
+        bar = ttk.Frame(win)
+        bar.pack(fill="x", padx=16, pady=(14, 14))
+        cancel = ttk.Button(bar, text="Cancel", width=9, command=win.destroy)
+        cancel.pack(side="right")
+        ttk.Button(bar, text="Delete", width=9, command=delete).pack(side="right", padx=6)
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.bind("<Return>", lambda e: e.widget.invoke() if isinstance(e.widget, ttk.Button) else None)
+        win.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - win.winfo_reqheight()) // 3
+        win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        cancel.focus_set()  # deleting is never one key away
+        win.ask = dict(delete=delete, files=files_too)  # lets tests answer it
+        self._last_ask = win
+        self.wait_window(win)
+        return answer["go"], answer["go"] and files_too.get()
 
     def save_shown_as_playlist(self):
         if not self._shown:

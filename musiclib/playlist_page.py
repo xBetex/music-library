@@ -166,8 +166,8 @@ class PlaylistsPage:
         tree.bind("<Return>", lambda e: self.open_selected())
         tree.bind("<Button-3>", self._menu)
         tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
-        tree.bind("<Delete>", lambda e: self._on_mine(self.app.delete_playlist))
-        tree.bind("<F2>", lambda e: self._on_mine(self.app.rename_playlist))
+        tree.bind("<Delete>", lambda e: self.delete_selected())
+        tree.bind("<F2>", lambda e: self.rename_selected())
         self.restyle()
 
     # ---- showing ----
@@ -247,10 +247,17 @@ class PlaylistsPage:
         if name:
             self.select(dict(name=name, kind="mine"))
 
-    def _on_mine(self, action):
-        """Delete / F2 on one of your playlists."""
+    def delete_selected(self):
+        """Del: delete the one highlighted playlist, yours or imported (smart ones have their own window)."""
+        return self._on_one(self.app.delete_playlist, ("mine", "imported"))
+
+    def rename_selected(self):
+        """F2: rename the one highlighted playlist if it is yours."""
+        return self._on_one(self.app.rename_playlist, ("mine",))
+
+    def _on_one(self, action, kinds):
         sel = self.selected()
-        if len(sel) == 1 and sel[0]["kind"] == "mine":
+        if len(sel) == 1 and sel[0]["kind"] in kinds:
             self._after(action, sel[0]["name"])
         return "break"
 
@@ -294,6 +301,7 @@ class PlaylistsPage:
                           command=lambda: app.open_playlist_online(name))
             m.add_command(label="Copy link", state="normal" if r["url"] else "disabled",
                           command=lambda: app.copy_playlist_link(name))
+            m.add_command(label="Delete...", accelerator="Del", command=lambda: self._after(app.delete_playlist, name))
         m.post(event.x_root, event.y_root)
 
     def _after(self, action, name):
