@@ -13,7 +13,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")  # no real sound device needed
 
 import pytest
 
-from musiclib import dedupe, download, export, fingerprint, pick, resolver, share, smart, stats, tags
+from musiclib import dedupe, download, export, files, fingerprint, pick, resolver, share, smart, stats, tags
 from musiclib.db import Library
 
 DAY = 86400.0
@@ -205,7 +205,8 @@ def test_download_missing_and_retry_failed_update_the_log(tmp_path, monkeypatch)
 def test_download_missing_with_explicit_rows_skips_local(tmp_path, monkeypatch):
     l = lib()
     l.add_playlist("P", [{"artist": "A", "title": "One"}, {"artist": "A", "title": "Two"}])
-    set_cols(l, "One", local_path="x.mp3")
+    (tmp_path / "x.mp3").write_bytes(b"x")
+    set_cols(l, "One", local_path=str(tmp_path / "x.mp3"))
     seen = []
     monkeypatch.setattr(download, "download_track",
                         lambda row, dest, **kw: seen.append(row["title"]) or str(dest / "f.mp3"))
@@ -1704,7 +1705,13 @@ def test_cli_download_asks_for_yes_above_the_limit_on_every_path(tmp_path, monke
     l.close()
     monkeypatch.setattr(download, "LARGE_DOWNLOAD", 2)
     got = []
-    monkeypatch.setattr(download, "download_track", lambda row, dest, **kw: got.append(row["title"]) or str(dest / "f.mp3"))
+
+    def fake_download(row, dest, **kw):  # writes the file: a song whose file is not there counts as missing
+        got.append(row["title"])
+        (dest / f"{row['title']}.mp3").write_bytes(b"x")
+        return str(dest / f"{row['title']}.mp3")
+
+    monkeypatch.setattr(download, "download_track", fake_download)
     base = ["--db", db, "download", str(tmp_path / "out"), "--failed-log", str(tmp_path / "f.json")]
     assert cli.main(base) == 1                                    # everything missing: 3 > 2
     assert cli.main(base + ["--playlist", "P"]) == 1              # one playlist
@@ -2605,3 +2612,144 @@ def test_each_part_of_the_window_has_its_own_method_names():
             assert name not in seen, f"{name} is in both {seen[name]} and {cls.__name__}"
             assert not hasattr(tk.Tk, name), f"{cls.__name__}.{name} hides Tk's"
             seen[name] = cls.__name__
+
+
+# ---- files deleted outside musiclib, and retrying failed downloads ------------------------------------------------
+def _on_a_missing_drive():
+    """A path on a drive (or disk) that is not connected here."""
+    if os.name == "nt":
+        letter = next(c for c in "ZYXWVUTSRQPONMLKJIHG" if not os.path.exists(f"{c}:\\"))
+        return f"{letter}:\\Music\\A - Away.mp3"
+    return "/mnt/musiclib-no-such-disk/A - Away.mp3"
+
+
+def _writing_download(got):
+    """A stand-in for download_track that writes the file, as the real one does."""
+    def fake(row, dest, **kw):
+        got.append(row["title"])
+        (dest / f"{row['title']}.mp3").write_bytes(b"x")
+        return str(dest / f"{row['title']}.mp3")
+    return fake
+
+
+def test_a_deleted_file_makes_its_song_missing_but_an_unplugged_drive_does_not(tmp_path, monkeypatch):
+    l = lib()
+    l.add_playlist("P", [{"artist": "A", "title": t} for t in ("Kept", "Deleted", "Away", "Never")])
+    (tmp_path / "kept.mp3").write_bytes(b"x")
+    set_cols(l, "Kept", local_path=str(tmp_path / "kept.mp3"))
+    set_cols(l, "Deleted", local_path=str(tmp_path / "deleted.mp3"))  # downloaded, then deleted in Explorer
+    set_cols(l, "Away", local_path=_on_a_missing_drive())              # on an external disk that is unplugged
+    assert sorted(r["title"] for r in l.tracks() if download.is_missing(r)) == ["Deleted", "Never"]
+    assert sorted(r["title"] for r in download.plan_playlists(l, ["P"])["P"]) == ["Deleted", "Never"]
+    got = []
+    monkeypatch.setattr(download, "download_track", _writing_download(got))
+    download.download_missing(l, tmp_path / "out", playlist="P", progress=lambda m: None)
+    assert sorted(got) == ["Deleted", "Never"]                         # downloaded again, into its new file
+    local = {r["title"]: r["local_path"] for r in l.tracks()}
+    assert local["Deleted"] == str(tmp_path / "out" / "Deleted.mp3")
+
+    (tmp_path / "out" / "Deleted.mp3").unlink()
+    assert files.gone_files(files.local_paths(l)) == {l.track_id("A", "Deleted"): local["Deleted"]}
+    assert files.prune_missing_files(l) == 1                           # Library > Forget deleted files
+    local = {r["title"]: r["local_path"] for r in l.tracks()}
+    assert local["Deleted"] is None and local["Away"] == _on_a_missing_drive() and local["Kept"]
+
+
+def test_retry_failed_retries_only_the_songs_chosen_and_drops_entries_no_longer_needed(tmp_path, monkeypatch):
+    l = lib()
+    l.add_playlist("Mine", [{"artist": "A", "title": "Here"}])
+    l.add_playlist("Other", [{"artist": "B", "title": "There"}, {"artist": "C", "title": "Done"}])
+    (tmp_path / "done.mp3").write_bytes(b"x")
+    set_cols(l, "Done", local_path=str(tmp_path / "done.mp3"))
+    log = tmp_path / "failed.json"
+    log.write_text(json.dumps([
+        {"artist": "A", "title": "Here", "error": "ERROR: unable to download video data: HTTP Error 403: Forbidden"},
+        {"artist": "B", "title": "There", "error": "no convincing YouTube match (use --loose to take the first ...)"},
+        {"artist": "B", "title": "There", "error": "logged twice"},
+        {"artist": "C", "title": "Done", "error": "it has a file now"},
+        {"artist": "Z", "title": "No longer in the library", "error": "x"}]), encoding="utf-8")
+    todo, stale = download.failed_rows(l, log)
+    assert [r["title"] for r, _ in todo] == ["Here", "There"] and len(stale) == 2
+    assert download.failure_reason(todo[0][1]["error"]).startswith("YouTube refused the download (403)")
+    assert download.failure_reason(todo[1][1]["error"]) == "no YouTube video matched well enough"
+    assert download.failure_reason("something new") == "something new" and download.failure_reason(None) == "unknown"
+    got = []
+    monkeypatch.setattr(download, "download_track", _writing_download(got))
+    here = todo[0][0]["id"]
+    assert download.retry_failed(l, tmp_path / "out", log, progress=lambda m: None, only={here}) == (1, [], 2)
+    assert got == ["Here"]
+    assert [e["title"] for e in download.load_failed(log)] == ["There", "There"]  # not chosen: still listed
+
+
+def test_the_app_notices_files_deleted_while_it_runs(tmp_path, make_app):
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    for n in range(2):
+        _mp3(tmp_path / f"s{n}.mp3")
+        lib.upsert_track("A", f"S{n}", local_path=str(tmp_path / f"s{n}.mp3"))
+    lib.conn.commit()
+    lib.close()
+    app = make_app(db)
+    local = lambda: {r["title"]: r["local_path"] for r in app.lib.tracks()}  # noqa: E731
+
+    (tmp_path / "s1.mp3").unlink()             # deleted in Explorer while the app runs
+    app._files_checked_at = 0.0
+    app._check_files_soon()                    # what coming back to the window does
+    _wait(app, 0.6)
+    assert local()["S1"] is None and local()["S0"]
+    assert "1 song(s) lost their file" in app.status.get()
+    app.show.set("missing")
+    app.refresh()
+    assert [r["title"] for r in app._shown] == ["S1"]
+
+    (tmp_path / "s0.mp3").unlink()
+    app._check_files_soon()                    # looked a moment ago: not again yet
+    _wait(app, 0.3)
+    assert local()["S0"]
+    app._unplayable(app.lib.tracks()[0], "file not found")  # but a song that can't be played looks at once
+    _wait(app, 0.6)
+    assert local()["S0"] is None
+
+
+def test_retry_failed_in_the_app_starts_with_the_shown_playlists_songs(tmp_path, make_app):
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    lib.add_playlist("Mine", [{"artist": "A", "title": "Here"}])
+    lib.add_playlist("Other", [{"artist": "B", "title": "There"}])
+    lib.close()
+    (tmp_path / "failed_downloads.json").write_text(json.dumps([
+        {"artist": "A", "title": "Here", "error": "HTTP Error 403: Forbidden"},
+        {"artist": "B", "title": "There", "error": "Private video"}]), encoding="utf-8")
+    app = make_app(db)
+    asked = {}
+    real_choose = app.choose_tracks
+    app.choose_tracks = lambda rows, pre, **kw: asked.update(rows=rows, pre=list(pre), **kw)  # cancel
+    app.playlist.set("Other")
+    app.refresh()
+    app.retry_failed()
+    there = app.lib.track_id("B", "There")
+    assert [r["title"] for r in asked["rows"]] == ["Here", "There"] and asked["pre"] == [there] and asked["exact"]
+    assert "1 of them are in 'Other'" in asked["header"]
+    (_, where, _), (_, why, _) = asked["extra"]
+    assert where[there] == "Other" and why[there] == "private video"
+
+    lib = Library(db)
+    lib.create_playlist("Empty")
+    lib.close()
+    app.refresh_playlists()
+    app.playlist.set("Empty")
+    app.retry_failed()
+    assert asked["pre"] == [] and "None of them is in 'Empty'" in asked["header"]
+
+    seen = {}
+
+    def press_ok():  # the real dialog: only the preselected song is ticked, with its playlist and reason shown
+        tree = app._last_chooser.choose["tree"]
+        seen["values"] = [list(tree.item(i, "values")) for i in tree.get_children()]
+        seen["selected"] = tree.selection()
+        app._last_chooser.choose["ok"]()
+
+    app.after(300, press_ok)
+    chosen = real_choose(asked["rows"], [there], exact=True, extra=asked["extra"])
+    assert [r["title"] for r in chosen] == ["There"] and seen["selected"] == (str(there),)
+    assert seen["values"][1] == ["B", "There", "Other", "private video"]

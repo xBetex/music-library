@@ -1,13 +1,16 @@
 """Keeping the library in order: imports, folder scans, relinking, duplicates, fingerprints, tags and the stats
 dashboard."""
+import sqlite3
 import tempfile
+import threading
+import time
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .. import dedupe as dd
 from .. import files, importers, stats, tags
-from .common import _import_summary, _fmt
+from .common import FILE_CHECK_EVERY, _fmt, _import_summary
 
 
 class LibraryTools:
@@ -54,6 +57,39 @@ class LibraryTools:
         if folder:
             self.run_bg("Scanning", lambda lib, job: files.scan_folder(lib, folder, on_count=job.count, cancel=job.cancel),
                         cancellable=True)
+
+    # ---- files deleted or moved away outside musiclib --------------------------------------------------------
+    def _check_files_soon(self, event=None):
+        """Look, on a thread of its own, for songs whose file was deleted or moved away: at start, when the window
+        comes back to the front (after deleting files in Explorer, say; at most every FILE_CHECK_EVERY seconds) and
+        when a song can't be played for want of its file. Those songs become missing (_files_gone)."""
+        now = time.monotonic()
+        if self._files_checking or now < self._files_checked_at + FILE_CHECK_EVERY:
+            return
+        self._files_checking, self._files_checked_at = True, now
+        paths = files.local_paths(self.lib)
+        threading.Thread(target=lambda: self.q.put(("gone", files.gone_files(paths))), daemon=True).start()
+
+    def _files_gone(self, gone):
+        """The check found these {track id: file} gone: forget the files, so the Local column, the Missing filter and
+        Download missing see those songs as missing. Songs on a drive that is not connected are never among them."""
+        self._files_checking = False
+        if not gone:
+            return
+        if self.busy:  # a background task is writing to the library: once it is done
+            return self.after(5000, lambda: self._files_gone(gone))
+        try:
+            n = files.forget_files(self.lib, gone)
+        except sqlite3.Error:
+            return self.after(5000, lambda: self._files_gone(gone))
+        if n:
+            self._base = None
+            self.refresh_playlists()
+            self.refresh()
+            if self.view.get() == "playlists":
+                self.pl_page.refresh()
+            self.status.set(f"{n} song(s) lost their file (deleted or moved): they show as missing now, and "
+                            "Download > Download missing can get them again.")
 
     def prune(self):
         self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")

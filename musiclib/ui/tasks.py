@@ -85,6 +85,8 @@ class Tasks:
                     self._hotkey(rest[0])
                 elif kind == "tray":
                     self._tray_action(rest[0])
+                elif kind == "gone":
+                    self._files_gone(rest[0])
                 else:
                     cancelled = self._job is not None and self._job.cancel.is_set()
                     self.busy = False

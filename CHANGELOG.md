@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.1 - 2026-12-10
+- A song whose file you delete or move away outside musiclib becomes missing again on its own: the app looks at
+  start, when you come back to its window (after deleting files in Explorer, say) and when a song can't be played
+  for want of its file. Before, it kept saying *Local: yes*, the Missing filter left it out and no download would
+  get it again. Downloads, in the app and with `musiclib download`, also count such a song as missing. A song on a
+  drive that is not connected (an unplugged external disk) keeps its file, and *Forget deleted files (prune)* now
+  leaves those alone too instead of forgetting them all.
+- *Retry failed downloads* shows the list first: each song with its playlists and why it failed in plain words
+  (YouTube refused it, age-restricted, no good match...). The songs of the playlist shown start selected, so a
+  retry no longer quietly goes after other playlists' old failures. Entries for songs that have a file now leave
+  the list. `musiclib retry-failed` drops those too.
+
 ## 0.9.0 - 2026-12-10
 - Search ignores accents and word order: "legiao tempo" finds *Legião Urbana - Tempo Perdido*. The song search, the
   Playlists page's filter and the Playlists tab's filter now match the same way (every word, anywhere in the song,

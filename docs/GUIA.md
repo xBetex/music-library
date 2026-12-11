@@ -108,7 +108,9 @@ Cada importação roda em segundo plano; a barra de progresso aparece embaixo. A
 1. Escolha uma playlist na lista da esquerda e o filtro **Missing** (faltando).
 2. Menu **Download → Download missing…**: abre uma lista com as músicas que faltam. **Escolha quais baixar** (clique, Ctrl/Shift para várias, ou *Select all* / *Select none*) e clique em *Download*. As que você já tinha destacado na tabela vêm marcadas.
 3. Escolha a pasta de destino e confirme.
-4. As músicas baixam como mp3 com capa e tags. Quem falhar fica anotado: use **Download → Retry failed downloads…** depois.
+4. As músicas baixam como mp3 com capa e tags. Quem falhar fica anotado: use **Download → Retry failed downloads…** depois. Ele mostra a lista das que falharam, com a playlist de cada uma e o motivo (YouTube recusou, restrição de idade, nenhum vídeo bateu…); as da playlist aberta já vêm marcadas, e você escolhe quais tentar de novo.
+
+Se você apagar (ou mover) músicas baixadas pelo Explorer, o programa percebe sozinho, ao abrir ou quando você volta para a janela dele: elas passam a aparecer como faltando (*Missing*) e o **Download missing** baixa de novo. Músicas num HD externo desconectado não são esquecidas.
 
 Baixe apenas o que você tem direito de baixar.
 

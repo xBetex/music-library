@@ -16,40 +16,51 @@ class Downloads:
         return dest
 
     def _missing_rows(self):
+        """The songs of the shown list to download: those without a file, and those whose file was deleted or moved
+        away since (the check that notices those may not have run yet)."""
         sm = self._smart_name()
         if sm:
             try:
-                return [r for r in smart.run_named(self.lib, sm) if not r["local_path"]]
+                rows = smart.run_named(self.lib, sm)
             except ValueError:
                 return []
-        return self.lib.tracks(playlist=self._playlist_arg(), local=False)
+        else:
+            rows = self.lib.tracks(playlist=self._playlist_arg())
+        return [r for r in rows if dl.is_missing(r)]
 
-    def choose_tracks(self, rows, preselect=(), title="Choose songs to download", groups=None, header=None):
+    def choose_tracks(self, rows, preselect=(), title="Choose songs to download", groups=None, header=None,
+                      extra=(), exact=False):
         """Modal list of `rows` where the user ticks the songs to keep; returns the chosen rows in list order,
-        or None when the dialog is cancelled. `preselect` is a set of track ids that start selected (all when empty).
-        `groups` ({track id: playlist name}) adds a Playlist column; `header` replaces the instruction line."""
-        win = self._toplevel(title, "680x520")
+        or None when the dialog is cancelled. `preselect` is a set of track ids that start selected (all when empty,
+        unless `exact`). `groups` ({track id: playlist name}) adds a Folder / playlist column, and `extra` more
+        columns as (heading, {track id: text}, width); `header` replaces the instruction line."""
+        extra = ([("Folder / playlist", groups, 190)] if groups else []) + list(extra)
+        win = self._toplevel(title, "680x520" if len(extra) < 2 else "960x520")
         win.grab_set()
         ttk.Label(win, text=(header + " " if header else "") + "Click songs to select them (Ctrl/Shift for several). "
-                  "Only the selected ones are downloaded.", style="Dim.TLabel", wraplength=640).pack(anchor="w", padx=12, pady=(10, 4))
+                  "Only the selected ones are downloaded.", style="Dim.TLabel",
+                  wraplength=640 if len(extra) < 2 else 920).pack(anchor="w", padx=12, pady=(10, 4))
         body = ttk.Frame(win)
         body.pack(fill="both", expand=True, padx=12, pady=4)
-        cols = ("artist", "title", "playlist") if groups else ("artist", "title")
+        cols = ("artist", "title") + tuple(f"extra{n}" for n in range(len(extra)))
         tv = ttk.Treeview(body, columns=cols, show="headings", selectmode="extended")
         tv.heading("artist", text="Artist")
         tv.heading("title", text="Title")
-        tv.column("artist", width=170 if groups else 200)
-        tv.column("title", width=270 if groups else 360)
-        if groups:
-            tv.heading("playlist", text="Folder / playlist")
-            tv.column("playlist", width=190)
+        tv.column("artist", width=170 if extra else 200)
+        tv.column("title", width=270 if extra else 360)
+        for n, (heading, _, width) in enumerate(extra):
+            tv.heading(f"extra{n}", text=heading)
+            tv.column(f"extra{n}", width=width)
         sb = ttk.Scrollbar(body, orient="vertical", command=tv.yview)
         tv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         tv.pack(side="left", fill="both", expand=True)
         for r in rows:
-            tv.insert("", "end", iid=str(r["id"]), values=(r["artist"] or "", r["title"]) + ((groups.get(r["id"], ""),) if groups else ()))
-        keep = [str(i) for i in preselect if tv.exists(str(i))] or list(tv.get_children())
+            tv.insert("", "end", iid=str(r["id"]), values=(r["artist"] or "", r["title"]) + tuple(
+                texts.get(r["id"], "") for _, texts, _ in extra))
+        keep = [str(i) for i in preselect if tv.exists(str(i))]
+        if not keep and not exact:
+            keep = list(tv.get_children())
         tv.selection_set(keep)
         if keep:
             tv.see(keep[0])
@@ -148,12 +159,36 @@ class Downloads:
                                   on_count=job.count, cancel=job.cancel)), cancellable=True)
 
     def retry_failed(self):
-        entries = dl.load_failed(self.failed_log)
-        if not entries:
-            return messagebox.showinfo("Retry", "No failed downloads are recorded.")
-        dest = self._ask_dest()
-        if not dest:
+        """Choose which of the songs that failed to download to try again. The list says where each one is and why it
+        failed; the songs of the list shown (a playlist or smart playlist) start selected, or all of them when every
+        song is shown. The failure list is the whole library's, kept until a song gets its file."""
+        todo, _ = dl.failed_rows(self.lib, self.failed_log)
+        if not todo:
+            return messagebox.showinfo("Retry", "No failed downloads are waiting: every song that failed has a file "
+                                       "now (or is no longer in the library).")
+        rows = [r for r, _ in todo]
+        why = {r["id"]: dl.failure_reason(e.get("error")) for r, e in todo}
+        where = {r["id"]: ", ".join(n for n, _ in self.membership.get(r["id"], [])) or "-" for r in rows}
+        shown = self._smart_name() or self._playlist_arg()
+        header = f"{len(rows)} song(s) failed to download before."
+        pre = ()
+        if shown:
+            try:
+                ids = {r["id"] for r in (smart.run_named(self.lib, shown) if self._smart_name()
+                                         else self.lib.tracks(playlist=shown))}
+            except ValueError:
+                ids = set()
+            pre = [r["id"] for r in rows if r["id"] in ids]
+            header += (f" {len(pre)} of them are in '{shown}' and start selected." if pre else
+                       f" None of them is in '{shown}'; select the ones to try again.")
+        chosen = self.choose_tracks(rows, pre, title="Retry failed downloads", header=header, exact=bool(shown),
+                                    extra=[("Playlist", where, 180), ("Why it failed", why, 280)])
+        if not chosen:
             return
+        dest = self._ask_dest()
+        if not dest or not self._confirm_download(len(chosen), dest):
+            return
+        only = {r["id"] for r in chosen}
         self.run_bg("Retrying downloads", lambda lib, job: "ok %d, still failing %d" % (
-            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, self.failed_log, progress=job,
-                                                         on_count=job.count, cancel=job.cancel)), cancellable=True)
+            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, self.failed_log, progress=job, on_count=job.count,
+                                                         cancel=job.cancel, only=only)), cancellable=True)

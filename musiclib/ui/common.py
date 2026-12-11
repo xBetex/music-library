@@ -5,6 +5,7 @@ import time
 
 MAX_ROWS = 3000
 SESSION_EVERY = 30.0  # seconds between saves of the queue, the window and the player's switches (see _save_session)
+FILE_CHECK_EVERY = 30.0  # seconds: the songs' files are looked at again at most this often (see _check_files_soon)
 SEARCH_PAUSE_MS = 200  # the song list is searched this long after the last key, not on every key
 SMART = "★ "          # prefix that marks a smart playlist in the playlist dropdown
 YOURS = "(yours)"     # the owner of the playlists you made, in the Owner box, the Owner column and the search

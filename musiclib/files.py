@@ -189,12 +189,56 @@ def apply_relinks(lib, relinks) -> int:
     return len(relinks)
 
 
-def prune_missing_files(lib) -> int:
-    """Forget local_path entries whose file no longer exists."""
+# ---- files deleted or moved away outside musiclib --------------------------------------------------------------
+def _volume(path):
+    """The drive, share or plugged-in disk a file lives on: "F:\\" or "\\\\server\\share\\" on Windows; elsewhere
+    the mount point of a disk under /media, /run/media, /mnt or /Volumes, else "/"."""
+    p = Path(path)
+    if p.drive:
+        return p.anchor
+    parts = p.parts
+    depth = {"media": 3, "mnt": 2, "Volumes": 2}.get(parts[1] if len(parts) > 2 else "", 0)
+    if parts[1:3] == ("run", "media"):
+        depth = 4
+    return str(Path(*parts[:depth + 1])) if depth and len(parts) > depth + 1 else (p.anchor or ".")
+
+
+def gone_files(paths):
+    """Of {track id: file}, the ones whose file was deleted or moved away: it is not there, but the drive (or disk)
+    it was on is. A file on a drive that is not connected, say an external disk that was unplugged, is not gone.
+    Reads the disk only, not the library, so it can run on a thread of its own."""
+    there = {}
+
+    def volume_there(path):
+        v = _volume(path)
+        if v not in there:
+            there[v] = os.path.isdir(v)
+        return there[v]
+
+    return {tid: p for tid, p in paths.items() if p and not os.path.exists(p) and volume_there(p)}
+
+
+def file_gone(path):
+    """True when `path` was deleted or moved away (see gone_files)."""
+    return bool(gone_files({0: path}))
+
+
+def local_paths(lib):
+    """{track id: file} of every song that has a file."""
+    return {r["id"]: r["local_path"] for r in
+            lib.conn.execute("SELECT id,local_path FROM tracks WHERE local_path IS NOT NULL")}
+
+
+def forget_files(lib, gone):
+    """Forget the files of {track id: file} (from gone_files), so those songs count as missing again: the Missing
+    filter shows them and downloads get them. A song whose file changed meanwhile is left alone. Returns how many."""
     n = 0
     with lib.tx():
-        for r in lib.conn.execute("SELECT id,local_path FROM tracks WHERE local_path IS NOT NULL").fetchall():
-            if not os.path.exists(r["local_path"]):
-                lib.conn.execute("UPDATE tracks SET local_path=NULL WHERE id=?", (r["id"],))
-                n += 1
+        for tid, path in gone.items():
+            n += lib.conn.execute("UPDATE tracks SET local_path=NULL WHERE id=? AND local_path=?", (tid, path)).rowcount
     return n
+
+
+def prune_missing_files(lib) -> int:
+    """Forget the files that were deleted or moved away; songs on a drive that is not connected keep theirs."""
+    return forget_files(lib, gone_files(local_paths(lib)))

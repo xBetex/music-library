@@ -4,7 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import resolver, tags
+from . import files, resolver, tags
 from .normalize import safe_filename, track_key
 
 LARGE_DOWNLOAD = 500   # more songs than this ask for an explicit OK (app) or --yes (command line)
@@ -157,6 +157,28 @@ def load_failed(failed_log):
         return []
 
 
+_REASONS = (  # (text in the error, what it means), first match wins
+    ("HTTP Error 403", "YouTube refused the download (403); a newer yt-dlp usually fixes this"),
+    ("confirm your age", "age-restricted video"),
+    ("Private video", "private video"),
+    ("not available", "the video is not available any more"),
+    ("unavailable", "the video is not available any more"),
+    ("no convincing YouTube match", "no YouTube video matched well enough"),
+    ("timed out", "the connection timed out"),
+)
+
+
+def failure_reason(error):
+    """A short, plain reason for an error recorded in the failure log."""
+    error = error or ""
+    return next((text for needle, text in _REASONS if needle in error), error[:120] or "unknown")
+
+
+def is_missing(row):
+    """A song to download: it has no file, or its file was deleted or moved away since (files.gone_files)."""
+    return not row["local_path"] or files.file_gone(row["local_path"])
+
+
 def _update_failed_log(failed_log, attempted_keys, failures):
     """Drop entries for tracks we just retried, then add this run's failures."""
     if not failed_log:
@@ -208,8 +230,8 @@ def download_missing(lib, dest, playlist=None, limit=None, workers=4, failed_log
     on_count(done, total) reports progress; set `cancel` (an Event) to stop starting new downloads.
     Returns (ok, failed list)."""
     if rows is None:
-        rows = lib.tracks(playlist=playlist, local=False)
-    rows = [r for r in rows if not r["local_path"]]
+        rows = lib.tracks(playlist=playlist)
+    rows = [r for r in rows if is_missing(r)]
     if limit:
         rows = rows[:limit]
     return _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
@@ -237,8 +259,8 @@ def plan_playlists(lib, playlists, rows=None):
     plan, taken = {}, set()
     for name in playlists:
         mine = []
-        for r in lib.tracks(playlist=name, local=False):
-            if r["id"] in taken or (want is not None and r["id"] not in want):
+        for r in lib.tracks(playlist=name):
+            if r["id"] in taken or (want is not None and r["id"] not in want) or not is_missing(r):
                 continue
             taken.add(r["id"])
             mine.append(r)
@@ -276,23 +298,32 @@ def download_playlists(lib, dest, playlists, rows=None, workers=4, failed_log=No
     return ok, failed
 
 
-def retry_failed(lib, dest, failed_log="failed_downloads.json", workers=4, progress=print,
-                 cookies_from_browser=None, cookies_file=None, auto_cookies=True, embed_art=True,
-                 strict_match=True, on_count=None, cancel=None):
-    """Retry every track listed in the failure log that still has no local file.
-    Returns (ok, failed list, skipped) - skipped = log entries no longer relevant."""
-    rows, skipped = [], 0
+def failed_rows(lib, failed_log):
+    """The failure log against the library: ([(row, entry)] of the songs still to get, one per song, and the entries
+    no longer needed - the song has a file now, or is not in the library any more)."""
+    todo, stale, seen = [], [], set()
     for e in load_failed(failed_log):
         tid = lib.track_id(e.get("artist", ""), e.get("title", ""))  # also finds a song merged since it failed
         row = lib.conn.execute("SELECT * FROM tracks WHERE id=?", (tid,)).fetchone() if tid is not None else None
-        if row is None or row["local_path"]:
-            skipped += 1
-            continue
-        rows.append(row)
+        if row is None or not is_missing(row):
+            stale.append(e)
+        elif row["id"] not in seen:
+            seen.add(row["id"])
+            todo.append((row, e))
+    return todo, stale
+
+
+def retry_failed(lib, dest, failed_log="failed_downloads.json", workers=4, progress=print,
+                 cookies_from_browser=None, cookies_file=None, auto_cookies=True, embed_art=True,
+                 strict_match=True, on_count=None, cancel=None, only=None):
+    """Retry the songs of the failure log that are still missing; with `only` (track ids), just those. Entries no
+    longer needed leave the log. Returns (ok, failed list, skipped) - skipped = those entries."""
+    todo, stale = failed_rows(lib, failed_log)
+    if stale:
+        _update_failed_log(failed_log, {track_key(e.get("artist", ""), e.get("title", "")) for e in stale}, [])
+    rows = [r for r, _ in todo if only is None or r["id"] in only]
     if not rows:
-        _update_failed_log(failed_log, {track_key(e.get("artist", ""), e.get("title", ""))
-                                        for e in load_failed(failed_log)}, [])
-        return 0, [], skipped
+        return 0, [], len(stale)
     ok, failed = _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser,
                                 cookies_file, auto_cookies, embed_art, strict_match, on_count, cancel)
-    return ok, failed, skipped
+    return ok, failed, len(stale)

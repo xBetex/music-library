@@ -1,5 +1,6 @@
 """The player bar and playback: what plays next, play counts, and putting the queue back as the last session left it."""
 import json
+import os
 import sqlite3
 import time
 import tkinter as tk
@@ -183,6 +184,9 @@ class Playing:
 
     def _unplayable(self, row, reason):
         self.status.set(f"Skipped '{_fmt(row)}': {reason}")
+        if not os.path.exists(row["local_path"] or ""):  # deleted or moved: look for others like it now
+            self._files_checked_at = 0.0
+            self.after_idle(self._check_files_soon)
 
     def toggle_play(self):
         if self.player.current is None:

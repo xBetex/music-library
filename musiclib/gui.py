@@ -45,6 +45,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._window_zoomed = self.lib.get_setting("window_zoomed") == "1"
         self.geometry(self._window_geometry)
         self._session_saved = {}     # what _save_session last wrote, so an unchanged value is not written again
+        self._files_checking, self._files_checked_at = False, 0.0  # see _check_files_soon
         self._session_due = time.monotonic() + SESSION_EVERY
         self.q = queue.Queue()
         self.busy = False
@@ -86,6 +87,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._update_preview()
         self.protocol("WM_DELETE_WINDOW", self._on_window_close)
         self.bind("<Configure>", self._window_changed, add="+")
+        self.bind("<FocusIn>", self._check_files_soon, add="+")  # back from Explorer: were files deleted?
+        self.after(1500, self._check_files_soon)
         theme.title_bar(self, self.p)
         tray.enable_pinning(self, self.db_path)  # before the taskbar button exists, which reads it
         self.deiconify()
