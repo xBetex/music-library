@@ -45,7 +45,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._window_zoomed = self.lib.get_setting("window_zoomed") == "1"
         self.geometry(self._window_geometry)
         self._session_saved = {}     # what _save_session last wrote, so an unchanged value is not written again
-        self._files_checking, self._files_checked_at = False, 0.0  # see _check_files_soon
+        self._files_checking, self._files_checked_at, self._files_again = False, 0.0, False  # see _check_files_soon
         self._session_due = time.monotonic() + SESSION_EVERY
         self.q = queue.Queue()
         self.busy = False

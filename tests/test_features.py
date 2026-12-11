@@ -2681,6 +2681,17 @@ def test_retry_failed_retries_only_the_songs_chosen_and_drops_entries_no_longer_
     assert [e["title"] for e in download.load_failed(log)] == ["There", "There"]  # not chosen: still listed
 
 
+def _wait_until(app, ok, seconds=3.0):
+    """Let the app run until ok() holds (True), or `seconds` pass (False)."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.update()
+        if ok():
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def test_the_app_notices_files_deleted_while_it_runs(tmp_path, make_app):
     db = tmp_path / "lib.db"
     lib = Library(db)
@@ -2692,11 +2703,14 @@ def test_the_app_notices_files_deleted_while_it_runs(tmp_path, make_app):
     app = make_app(db)
     local = lambda: {r["title"]: r["local_path"] for r in app.lib.tracks()}  # noqa: E731
 
-    (tmp_path / "s1.mp3").unlink()             # deleted in Explorer while the app runs
     app._files_checked_at = 0.0
-    app._check_files_soon()                    # what coming back to the window does
-    _wait(app, 0.6)
-    assert local()["S1"] is None and local()["S0"]
+    app._check_files_soon()                    # a look is under way (at start the app looks too)...
+    assert app._files_checking
+    (tmp_path / "s1.mp3").unlink()             # ...when a file is deleted in Explorer
+    app._files_checked_at = 0.0
+    app._check_files_soon()                    # coming back to the window asks again: done after the first look
+    assert _wait_until(app, lambda: local()["S1"] is None) and local()["S0"]
+    _wait_until(app, lambda: not app._files_checking)
     assert "1 song(s) lost their file" in app.status.get()
     app.show.set("missing")
     app.refresh()
@@ -2707,8 +2721,7 @@ def test_the_app_notices_files_deleted_while_it_runs(tmp_path, make_app):
     _wait(app, 0.3)
     assert local()["S0"]
     app._unplayable(app.lib.tracks()[0], "file not found")  # but a song that can't be played looks at once
-    _wait(app, 0.6)
-    assert local()["S0"] is None
+    assert _wait_until(app, lambda: local()["S0"] is None)
 
 
 def test_retry_failed_in_the_app_starts_with_the_shown_playlists_songs(tmp_path, make_app):

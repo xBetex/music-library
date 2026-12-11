@@ -64,7 +64,10 @@ class LibraryTools:
         comes back to the front (after deleting files in Explorer, say; at most every FILE_CHECK_EVERY seconds) and
         when a song can't be played for want of its file. Those songs become missing (_files_gone)."""
         now = time.monotonic()
-        if self._files_checking or now < self._files_checked_at + FILE_CHECK_EVERY:
+        if now < self._files_checked_at + FILE_CHECK_EVERY:
+            return
+        if self._files_checking:  # a look began before this was asked for (files may have gone since): look again
+            self._files_again = True
             return
         self._files_checking, self._files_checked_at = True, now
         paths = files.local_paths(self.lib)
@@ -74,6 +77,9 @@ class LibraryTools:
         """The check found these {track id: file} gone: forget the files, so the Local column, the Missing filter and
         Download missing see those songs as missing. Songs on a drive that is not connected are never among them."""
         self._files_checking = False
+        if self._files_again:
+            self._files_again, self._files_checked_at = False, 0.0
+            self.after_idle(self._check_files_soon)
         if not gone:
             return
         if self.busy:  # a background task is writing to the library: once it is done
