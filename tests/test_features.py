@@ -2917,3 +2917,121 @@ def test_the_app_deletes_imported_playlists_and_songs_files_to_the_bin(tmp_path,
     monkeypatch.setattr(messagebox, "showinfo", lambda *a, **kw: warned.append(a))
     assert app.delete_playlist("Mine") is False and "Wait for the task" in warned[-1][1]
     app.busy = False
+
+
+# --- the song list draws only the rows on screen ------------------------------------------------------------------
+def test_the_song_table_holds_any_number_of_rows_but_draws_only_those_on_screen(tk_root):
+    from types import SimpleNamespace
+    from tkinter import ttk
+
+    from musiclib.ui.song_table import SongTable
+
+    tk_root.geometry("420x320")
+    table = SongTable(tk_root, columns=("n", "name"), show="headings")
+    table.pack(fill="both", expand=True)
+    scrolled = []
+    table.set_scroll_command(lambda *f: scrolled.append(tuple(float(x) for x in f)))
+    selects = []
+    table.bind("<<TreeviewSelect>>", lambda e: selects.append(table.selection()))
+    made = []
+
+    def values_of(i):
+        made.append(i)
+        return (i, f"song {i}")
+
+    ids = [str(i) for i in range(100_000)]
+    table.set_rows(ids, values_of)
+    _wait_for(tk_root, lambda: table._row_h)              # the real row height, once it is on screen
+    assert ttk.Treeview.identify_region(table, 5, table._head_h - 2) == "heading"  # measured below the headings
+    assert table._head_h + table._fit * table._row_h <= table.winfo_height()     # every row it counts is whole
+    slots = ttk.Treeview.get_children(table)
+    assert len(table.get_children()) == 100_000 and 3 <= len(slots) <= table._fit + 1 < 40
+    assert len(set(made)) <= 21                           # only rows on screen were made (20 before it knew)
+    assert table.identify_row(table.bbox("0")[1] + 2) == "0" and table.bbox("500") == ""
+    assert scrolled[-1][0] == 0.0 and scrolled[-1][1] < 0.001
+
+    table.yview_moveto(0.5)                               # the scrollbar dragged halfway
+    top = table.yview()[0]
+    assert abs(top - 0.5) < 0.001 and table.identify_row(table.bbox(str(table._top))[1] + 2) == str(table._top)
+    table.see("99999")
+    assert table.yview()[1] == 1.0 and table.bbox("99999")
+    table._wheel(SimpleNamespace(delta=120))              # one notch up: three rows
+    assert table._top == 100_000 - table._fit - 3
+
+    def click(iid, how="one"):
+        table.see(iid)
+        x, y, w, h = table.bbox(iid)
+        return table._click(SimpleNamespace(x=x + 5, y=y + h // 2), how)
+
+    assert click("10") == "break" and table.selection() == ("10",)
+    click("14", "range")                                  # Shift+click
+    assert table.selection() == ("10", "11", "12", "13", "14")
+    click("12", "toggle")                                 # Ctrl+click
+    assert table.selection() == ("10", "11", "13", "14")
+    table._key(1)                                         # Down from the last click
+    assert table.selection() == ("13",) and table.focus() == "13"
+    table._key("last", extend=True)                       # Shift+End: from 13 to the end
+    assert len(table.selection()) == 100_000 - 13 and table.yview()[1] == 1.0
+    table._key("first")
+    assert table.selection() == ("0",) and table.yview()[0] == 0.0
+    table._select_all()                                   # Ctrl+A
+    assert table.selection() == tuple(ids)
+    tk_root.update()
+    assert selects and selects[-1] == tuple(ids)          # <<TreeviewSelect>> as the Treeview's own selection sends
+
+    table.selection_set("3")
+    table.mark("3")                                       # the song playing: its own colours, also when selected
+    tk_root.update()
+    tag_of = {table.identify_row(ttk.Treeview.bbox(table, s)[1] + 2): ttk.Treeview.item(table, s, "tags")[0]
+              for s in ttk.Treeview.get_children(table) if ttk.Treeview.bbox(table, s)}  # the extra one may be hidden
+    assert tag_of["3"] == "sel_playing" and tag_of["4"] == "even" and tag_of["5"] == "odd"
+    table.set("4", "name", "renamed")
+    assert table.set("4", "name") == "renamed" and table.set("4") == {"n": 4, "name": "renamed"}
+    table.set_rows(["3", "x", "4"], lambda i: (i, "again"))  # rows still there stay selected
+    assert table.selection() == ("3",) and table.get_children() == ("3", "x", "4") and table.index("x") == 1
+    assert table.next("x") == "4" and table.next("4") == "" and not table.exists("5")
+    assert len(ttk.Treeview.get_children(table)) == 3 and table.yview() == (0.0, 1.0)
+
+
+def _wait_for(root, ok, seconds=3.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not ok():
+        root.update()
+        time.sleep(0.01)
+    assert ok()
+
+
+def test_the_song_list_shows_every_song_of_a_big_library(tmp_path, make_app, monkeypatch):
+    from tkinter import ttk
+
+    db = tmp_path / "lib.db"
+    lib = Library(db)
+    for n in range(5000):                                 # more than the 3000 the list used to stop at
+        lib.upsert_track(f"Artist {n % 97:02d}", f"Song {n:04d}")
+    lib.conn.commit()
+    lib.close()
+    app = make_app(db)
+    assert len(app._shown) == 5000 and len(app.tree.get_children()) == 5000
+    assert app.status.get().startswith("5000 shown | 5000 tracks")
+    assert len(ttk.Treeview.get_children(app.tree)) < 60  # the Treeview itself holds only what is on screen
+
+    reads = []
+    real_tracks = app.lib.tracks
+    monkeypatch.setattr(app.lib, "tracks", lambda *a, **kw: (reads.append(1), real_tracks(*a, **kw))[1])
+    app._sort_by("title")                                 # another order: the songs are not read again
+    assert reads == [] and [r["title"] for r in app._shown[:2]] == ["Song 0000", "Song 0001"]
+    app._sort_by("title")
+    assert app._shown[0]["title"] == "Song 4999" and app.tree.get_children()[0] == str(app._shown[0]["id"])
+    app.search.set("song 4321")
+    app.refresh(typed=True)
+    assert reads == [] and [r["title"] for r in app._shown] == ["Song 4321"]
+    app.search.set("")
+    app.refresh(typed=True)
+
+    app.tree.selection_set(app.tree.get_children())       # all 5000 selected: read in list order
+    rows = app._selected_rows()
+    assert len(rows) == 5000 and [r["id"] for r in rows] == [r["id"] for r in app._shown]
+    last = app._shown[-1]
+    app._mark_playing(last)                               # the playing song comes into view, marked
+    assert app._playing_iid == str(last["id"]) and app.tree.bbox(str(last["id"]))
+    assert _wait_until(app, lambda: len(app._hay) == 5000)  # the search texts are made while the app is idle

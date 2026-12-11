@@ -4,7 +4,7 @@ from tkinter import messagebox
 
 from .. import smart
 from ..normalize import fold, has_words, search_words
-from .common import MAX_ROWS, SEARCH_PAUSE_MS, SMART, YOURS, _mmss
+from .common import SEARCH_PAUSE_MS, SMART, WARM_BATCH, WARM_EVERY_MS, YOURS, _mmss
 
 
 class MainArea:
@@ -158,6 +158,16 @@ class MainArea:
             h = self._hay[r["id"]] = (r["artist"], r["title"], text)
         return h[2]
 
+    def _warm_search(self, start=0):
+        """Make the search text of the songs listed while the app is idle, a few thousand at a time, so the first key
+        typed in Search does not have to make it for every song of a big library."""
+        self._warm_after = None
+        rows = self._base[1] if self._base else []
+        for r in rows[start:start + WARM_BATCH]:
+            self._hay_of(r)
+        if start + WARM_BATCH < len(rows):
+            self._warm_after = self.after(WARM_EVERY_MS, lambda: self._warm_search(start + WARM_BATCH))
+
     def _search_soon(self, event=None):
         """A key in the search box: search once typing pauses (keys that change nothing, like arrows, are ignored)."""
         if self.search.get() == self._searched:
@@ -174,7 +184,7 @@ class MainArea:
 
     def _sort_by(self, col):
         self._sort = (col, not self._sort[1] if self._sort[0] == col else False)
-        self.refresh()
+        self.refresh(typed=True)  # the same songs in another order: no need to read them again
 
     def _sorted(self, rows):
         col, rev = self._sort
@@ -191,44 +201,47 @@ class MainArea:
         return sorted(rows, key=key, reverse=rev)
 
     def refresh(self, typed=False):
-        """Fill the song list. `typed`: only the search text changed since the last time, so the rows read and sorted
-        then are searched again instead of being read anew (a key in Search stays quick in a big library)."""
+        """Fill the song list, all of it: the table draws only the rows on screen (song_table.py), so its length
+        costs nothing. `typed`: only the search or the sort changed since the last time, so the rows read then are
+        searched and sorted again instead of being read anew (a key in Search or a click on a column heading stays
+        quick in a big library)."""
         selected = self.tree.selection()
-        self.tree.delete(*self.tree.get_children())
         cur = self.playlist.get()
         if cur != getattr(self, "_sort_for", None):  # a playlist opens in its own order, the rest by artist
             self._sort_for = cur
             self._sort = ("order", False) if self._playlist_arg() else ("artist", False)
-        key = (cur, self.owner.get(), self.show.get(), self._sort)
+        key = (cur, self.owner.get(), self.show.get())
         if not (typed and self._base is not None and self._base[0] == key):
             pl = self._playlist_arg()
             self._rank = {tid: n for n, tid in enumerate(self.lib.playlist_order(pl), 1)} if pl else {}
-            self._base = (key, self._sorted(self._base_rows()))
-        rows = self._search_filter(self._base[1])
+            self._base = (key, self._base_rows(), None, None)
+            self._stats = self.lib.stats()
+            if self._warm_after is None:
+                self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
+        if self._base[2] != self._sort:
+            self._base = (*self._base[:2], self._sort, self._sorted(self._base[1]))
+        rows = self._search_filter(self._base[3])
         self._searched = self.search.get()
-        self._shown = rows[:MAX_ROWS]
-        self._row_tag = {}
-        for i, r in enumerate(self._shown):
-            src = "/".join(n for n, v in (("S", r["spotify_url"]), ("Y", r["youtube_url"])) if v)
-            m = self._relevant(r["id"])
-            first = m[0] if m else ("", "")
-            more = f" (+{len(m) - 1})" if len(m) > 1 else ""
-            iid = str(r["id"])
-            tag = "odd" if i % 2 else "even"
-            self._row_tag[iid] = tag
-            self.tree.insert("", "end", iid=iid, tags=(tag,),
-                             values=(self._rank.get(r["id"], ""), r["artist"], r["title"], r["play_count"] or "", "yes" if r["local_path"] else "",
-                                     src, first[0] + more, first[1]))
+        self._shown = rows
+        self.tree.set_rows([str(r["id"]) for r in rows], lambda i: self._row_values(rows[i]))
         self._mark_playing(self.player.current)
         keep = [i for i in selected if self.tree.exists(i)]
         if keep:
             self.tree.selection_set(keep)
-        s = self.lib.stats()
-        extra = f" (showing first {MAX_ROWS})" if len(rows) > MAX_ROWS else ""
-        self.status.set(f"{len(rows)} shown{extra} | {s['tracks']} tracks, {s['playlists']} playlists, "
+        s = self._stats
+        self.status.set(f"{len(rows)} shown | {s['tracks']} tracks, {s['playlists']} playlists, "
                         f"{s['local']} local, {s['missing']} missing")
         if self.view.get() == "playlists":
             self.pl_page.refresh()  # its counts follow plays, downloads and edits too
+
+    def _row_values(self, r):
+        """The columns of a song's row, made when it first comes on screen."""
+        src = "/".join(n for n, v in (("S", r["spotify_url"]), ("Y", r["youtube_url"])) if v)
+        m = self._relevant(r["id"])
+        first = m[0] if m else ("", "")
+        more = f" (+{len(m) - 1})" if len(m) > 1 else ""
+        return (self._rank.get(r["id"], ""), r["artist"], r["title"], r["play_count"] or "",
+                "yes" if r["local_path"] else "", src, first[0] + more, first[1])
 
     def _relevant(self, tid):
         """Playlists of this track, narrowed to the active playlist/owner filter."""
@@ -263,9 +276,12 @@ class MainArea:
             f"{n} (yours)" if n in mine else f"{n} (owner: {o or 'unknown'})" for n, o in m))
 
     def _selected_rows(self):
-        out = []
-        for iid in sorted(self.tree.selection(), key=self.tree.index):
-            r = self.lib.conn.execute("SELECT * FROM tracks WHERE id=?", (int(iid),)).fetchone()
-            if r:
-                out.append(r)
-        return out
+        """The selected songs as the library has them now, in list order (read a few hundred at a time: all of a
+        big library can be selected)."""
+        ids = [int(i) for i in self.tree.selection()]
+        found = {}
+        for k in range(0, len(ids), 500):
+            part = ids[k:k + 500]
+            for r in self.lib.conn.execute(f"SELECT * FROM tracks WHERE id IN ({','.join('?' * len(part))})", part):
+                found[r["id"]] = r
+        return [found[i] for i in ids if i in found]

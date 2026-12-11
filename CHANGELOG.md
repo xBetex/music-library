@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.3 - 2026-12-11
+- The song list shows every song, however big the library: it used to stop at the first 3,000. It now draws only
+  the rows on screen, so its length costs nothing: on a library of 41,700 songs, showing all of them takes about a
+  quarter of a second (it was two thirds of a second for 3,000), a key in Search 0.03-0.07 s, a click on a column
+  heading about 0.1 s (it no longer reads the library again just to sort) and scrolling 0.02 s. The app opens in
+  about half the time. The search text of every song is made while the app is idle, so the first key typed is as
+  quick as the rest.
+- In the song list, `Shift` with the arrows, `Page Up/Down` and `Home/End` selects from where you started, and
+  `Ctrl+A` selects every song shown. Working on a selection of thousands of songs (all of them, say) no longer
+  stalls: getting the selected songs used to slow down with every song selected.
+
 ## 0.9.2 - 2026-12-11
 - Playlists imported from Spotify or YouTube can be deleted like your own: *Del* or right-click > *Delete...* on the
   Playlists page, right-click > *Delete...* in the Playlists tab, or *Playlists > Delete this playlist...*. Their

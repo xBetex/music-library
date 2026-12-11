@@ -23,6 +23,7 @@ from .ui.sharing import Sharing
 from .ui.tasks import Tasks
 from .ui.library_tools import LibraryTools
 from .ui.downloads import Downloads
+from .ui.song_table import SongTable
 
 
 class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, tk.Tk):
@@ -51,15 +52,16 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.busy = False
         self.theme_name = self.lib.get_setting("theme", "dark")
         self.p = theme.apply(self, self.theme_name)
-        self._shown = []
-        self._row_tag = {}
+        self._shown = []             # the songs the list has, all of them, in its order
         self._playing_iid = None
         self._dragging = False
         self._sort = ("artist", False)
         self._cover_img = None
         self._unsaved_plays = []     # (track id, time) of listens the database was too busy to take yet
-        self._base = None            # ((playlist, owner, show, sort), sorted rows) the search narrows down
+        self._base = None            # ((playlist, owner, show), rows read, sort, those rows sorted): searched
+        self._stats = None           # the library's counts for the status line, read with those rows
         self._hay = {}               # track id -> (artist, title, folded text the search looks in)
+        self._warm_after = None      # the next batch of search texts made while idle (_warm_search)
         self._pl_fold = {}           # playlist -> its folded "name owner", for the searches and filters
         self._searched = ""          # the search text the song list shows
         self._search_after = None
@@ -177,14 +179,14 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._build_history_tab(history_tab)
 
         cols = ("order", "artist", "title", "plays", "local", "sources", "playlist", "owner")
-        self.tree = ttk.Treeview(center, columns=cols, show="headings", selectmode="extended")
+        self.tree = SongTable(center, columns=cols, show="headings")  # every song, drawing only those on screen
         widths = (("order", 46, "e"), ("artist", 200, "w"), ("title", 280, "w"), ("plays", 62, "e"), ("local", 60, "center"),
                   ("sources", 76, "center"), ("playlist", 200, "w"), ("owner", 140, "w"))
         for c, w, anchor in widths:
             self.tree.heading(c, text="#" if c == "order" else c.capitalize(), command=lambda c=c: self._sort_by(c))
             self.tree.column(c, width=w, anchor=anchor)
         sb = ttk.Scrollbar(center, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.set_scroll_command(sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
         self.tree.bind("<Double-1>", lambda e: self.play_selected())
@@ -361,6 +363,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.tree.tag_configure("even", background=p["surface"])
         self.tree.tag_configure("odd", background=p["stripe"])
         self.tree.tag_configure("playing", background=p["playing"], foreground=p["accent"])
+        self.tree.tag_configure("sel", background=p["select"], foreground=p["fg"])
+        self.tree.tag_configure("sel_playing", background=p["select"], foreground=p["accent"])
 
     def _toplevel(self, title, geometry):
         win = tk.Toplevel(self)

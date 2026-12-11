@@ -126,6 +126,7 @@ Baixe apenas o que você tem direito de baixar.
 
 ### 4.4 Ouvir
 
+- A lista mostra **todas** as músicas, por maior que seja a biblioteca (ela desenha só as linhas que aparecem na tela, então 40 mil músicas rolam, ordenam e buscam tão rápido quanto 40). Na lista: **↑ / ↓**, **Page Up / Page Down**, **Home / End** andam (com **Shift**, selecionam do ponto onde você estava); **Ctrl + A** seleciona todas; **Ctrl + clique** marca ou desmarca uma, **Shift + clique** marca um trecho.
 - A **busca** (campo *Search*) ignora acentos, maiúsculas e a ordem das palavras: *legiao tempo* acha *Legião Urbana - Tempo Perdido*. Ela procura no artista, no título, nas playlists e nos donos, e roda quando você para de digitar (ou ao apertar **Enter**).
 - **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.
 - **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.

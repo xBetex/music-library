@@ -145,15 +145,11 @@ class Playing:
         self.cover.configure(image=self._cover_img)
 
     def _mark_playing(self, row):
-        if self._playing_iid and self.tree.exists(self._playing_iid):
-            self.tree.item(self._playing_iid, tags=(self._row_tag.get(self._playing_iid, "even"),))
-        self._playing_iid = None
-        if row is not None:
-            iid = str(row["id"])
-            if self.tree.exists(iid):
-                self.tree.item(iid, tags=("playing",))
-                self.tree.see(iid)
-                self._playing_iid = iid
+        iid = str(row["id"]) if row is not None else None
+        self._playing_iid = iid if iid and self.tree.exists(iid) else None
+        self.tree.mark(self._playing_iid, "playing")
+        if self._playing_iid:
+            self.tree.see(self._playing_iid)
 
     def _play_counted(self, row):
         self._unsaved_plays.append((row["id"], time.time()))
