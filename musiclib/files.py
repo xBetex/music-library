@@ -251,6 +251,23 @@ def prune_missing_files(lib) -> int:
 BIN = "Recycle Bin" if os.name == "nt" else "Trash"
 
 
+FILE_MANAGER = "Explorer" if os.name == "nt" else "Finder" if sys.platform == "darwin" else "the file manager"
+
+
+def reveal(path):
+    """Show a file in Explorer (Finder, the file manager), selected in its folder. False if it is not there."""
+    path = os.path.abspath(path)
+    if not os.path.isfile(path):
+        return False
+    if os.name == "nt":  # one string: Explorer wants the quotes around the path only, not around "/select,..."
+        subprocess.Popen(f'explorer.exe /select,"{path}"')
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", path])
+    else:
+        subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    return True
+
+
 def trash(paths):
     """Move files to the Recycle Bin (Windows) or the desktop's Trash (Finder on macOS, gio elsewhere), so a
     mistake can be undone there. Returns the ones that are still in place: in use, or Windows asked whether to

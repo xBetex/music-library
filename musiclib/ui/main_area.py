@@ -5,6 +5,7 @@ from tkinter import messagebox
 from .. import smart
 from ..normalize import fold, has_words, search_words
 from .common import SEARCH_PAUSE_MS, SMART, WARM_BATCH, WARM_EVERY_MS, YOURS, _mmss
+from .side_scroll import place_text
 
 
 class MainArea:
@@ -233,6 +234,13 @@ class MainArea:
                         f"{s['local']} local, {s['missing']} missing")
         if self.view.get() == "playlists":
             self.pl_page.refresh()  # its counts follow plays, downloads and edits too
+
+    def _scrolled_to(self):
+        """What the song list's scrollbar says while dragged: the first song on screen, by the column the list is
+        sorted by (its artist, when that column says little by itself), and its place."""
+        col = self._sort[0] if self._sort[0] in ("title", "playlist", "owner") else "artist"
+        return place_text(self.tree.yview(), len(self._shown),
+                          lambda i: self.tree.set(str(self._shown[i]["id"]), col) or self._shown[i]["title"])
 
     def _row_values(self, r):
         """The columns of a song's row, made when it first comes on screen."""

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4 - 2026-12-15
+- Right-click a song (in the song list or the History tab) > *Show in Explorer* opens its folder with the file selected.
+- New scrollbar beside every list. Its handle stays big enough to grab however long the list is, a click beside it goes
+  straight there, and while dragging a bubble says where you are ("Gorillaz, 12,345 of 41,692").
+- The song list's scrollbar no longer disappears past the edge when the columns need more room than the window has.
+
 ## 0.9.3 - 2026-12-11
 - The song list shows every song, however big the library: it used to stop at the first 3,000. It now draws only
   the rows on screen, so its length costs nothing: on a library of 41,700 songs, showing all of them takes about a

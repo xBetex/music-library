@@ -23,6 +23,7 @@ from .ui.sharing import Sharing
 from .ui.tasks import Tasks
 from .ui.library_tools import LibraryTools
 from .ui.downloads import Downloads
+from .ui.side_scroll import SideScroll
 from .ui.song_table import SongTable
 
 
@@ -185,10 +186,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         for c, w, anchor in widths:
             self.tree.heading(c, text="#" if c == "order" else c.capitalize(), command=lambda c=c: self._sort_by(c))
             self.tree.column(c, width=w, anchor=anchor)
-        sb = ttk.Scrollbar(center, command=self.tree.yview)
+        sb = SideScroll(center, self.tree.yview, lambda: self.p, self._scrolled_to)
         self.tree.set_scroll_command(sb.set)
+        sb.pack(side="right", fill="y")  # before the table, whose columns may ask for more room than there is
         self.tree.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
         self.tree.bind("<Double-1>", lambda e: self.play_selected())
         self.tree.bind("<Return>", lambda e: self.play_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
@@ -404,12 +405,12 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
     def _scrolled(self, parent):
         """A frame inside `parent` that scrolls vertically when it is taller than the window allows."""
         canvas = tk.Canvas(parent, highlightthickness=0, borderwidth=0, bg=self.p["bg"], width=250)
-        bar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        bar = SideScroll(parent, canvas.yview, lambda: self.p)
         inner = ttk.Frame(canvas, padding=(8, 0, 8, 6))
         window = canvas.create_window((0, 0), window=inner, anchor="nw")
         canvas.configure(yscrollcommand=bar.set)
-        canvas.pack(side="left", fill="both", expand=True)
         bar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
 

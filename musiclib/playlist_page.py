@@ -13,6 +13,7 @@ from tkinter import ttk
 
 from . import smart
 from .normalize import fold, has_words, search_words
+from .ui.side_scroll import SideScroll, place_text
 
 # (column, heading, width, anchor)
 COLUMNS = (("name", "Playlist", 300, "w"), ("songs", "Songs", 66, "e"), ("missing", "Missing", 72, "e"),
@@ -158,10 +159,10 @@ class PlaylistsPage:
         for c, text, width, anchor in COLUMNS:
             tree.heading(c, text=text, command=lambda c=c: self.sort_by(c))
             tree.column(c, width=width, anchor=anchor, stretch=c in ("name", "owner"))
-        sb = ttk.Scrollbar(frame, command=tree.yview)
+        sb = SideScroll(frame, tree.yview, lambda: app.p, self._scrolled_to)
         tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
         tree.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
         tree.bind("<Double-1>", self._double)
         tree.bind("<Return>", lambda e: self.open_selected())
         tree.bind("<Button-3>", self._menu)
@@ -171,6 +172,11 @@ class PlaylistsPage:
         self.restyle()
 
     # ---- showing ----
+    def _scrolled_to(self):
+        """What the scrollbar's bubble says: the playlist at the top of the table and its place."""
+        shown = list(self.rows.values())
+        return place_text(self.tree.yview(), len(shown), lambda i: shown[i]["name"])
+
     def restyle(self):
         p = self.app.p
         self.tree.tag_configure("even", background=p["surface"])

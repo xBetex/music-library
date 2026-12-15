@@ -3035,3 +3035,57 @@ def test_the_song_list_shows_every_song_of_a_big_library(tmp_path, make_app, mon
     app._mark_playing(last)                               # the playing song comes into view, marked
     assert app._playing_iid == str(last["id"]) and app.tree.bbox(str(last["id"]))
     assert _wait_until(app, lambda: len(app._hay) == 5000)  # the search texts are made while the app is idle
+
+
+def test_the_side_scrollbar_keeps_a_handle_to_grab_and_goes_where_it_is_clicked(tk_root):
+    import tkinter as tk
+
+    from musiclib import theme
+    from musiclib.ui import side_scroll
+    from musiclib.ui.song_table import SongTable
+
+    for n in (30, 41692):  # whatever the list's length, the two ends are reachable and places convert back
+        for first in (0, 0.25, 1 - 20 / n):
+            top, length = side_scroll.handle(500, first, first + 20 / n)
+            assert length >= side_scroll.MIN_HANDLE and 0 <= top <= 500 - length
+            assert abs(side_scroll.fraction(500, top, first, first + 20 / n) - first) < 0.005
+    assert side_scroll.handle(500, 0, 1) == (0, 500)
+
+    p = theme.PALETTES["dark"]
+    tk_root.geometry("300x500")
+    tree = SongTable(tk_root, columns=("a",), show="headings")
+    tree.column("a", width=900)  # wider than the window: the bar must stay on screen
+    bar = side_scroll.SideScroll(tk_root, tree.yview, lambda: p,
+                                 lambda: side_scroll.place_text(tree.yview(), 10000, lambda i: f"song {i}"))
+    tree.set_scroll_command(bar.set)
+    bar.pack(side="right", fill="y")
+    tree.pack(side="left", fill="both", expand=True)
+    tree.set_rows([str(i) for i in range(10000)], lambda i: (i,))
+    tk_root.deiconify()
+    tk_root.update()
+    h = bar.winfo_height()
+    assert bar.winfo_x() + bar.winfo_width() <= tk_root.winfo_width() and len(bar.find_all()) == 1
+    bar.event_generate("<ButtonPress-1>", x=8, y=h // 2)
+    tk_root.update()
+    assert abs(tree.yview()[0] - 0.5) < 0.02
+    assert bar._bubble.cget("text").startswith("song ") and bar._bubble.cget("text").endswith("of 10,000")
+    bar.event_generate("<B1-Motion>", x=8, y=h + 50, rootx=1, rooty=1)
+    tk_root.update()
+    assert tree.yview()[1] == 1.0
+    bar.event_generate("<ButtonRelease-1>", x=8, y=h + 50)
+    tk_root.update()
+    assert bar._bubble is None and not [w for w in tk_root.winfo_children() if isinstance(w, tk.Label)]
+    tree.set_rows(["1"], lambda i: (i,))
+    tk_root.update()
+    assert not bar.find_all()  # everything is on screen: no handle
+
+
+def test_show_in_explorer_selects_the_songs_file(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(files.subprocess, "Popen", ran.append)
+    song = tmp_path / "Ação, é & co.mp3"
+    assert not files.reveal(str(song)) and not ran
+    song.write_bytes(b"x")
+    assert files.reveal(str(song)) and len(ran) == 1
+    if os.name == "nt":
+        assert ran == [f'explorer.exe /select,"{song}"']

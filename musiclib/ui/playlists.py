@@ -66,6 +66,7 @@ class Playlists:
         m.add_separator()
         m.add_command(label="Open in Spotify / YouTube", command=self.open_song_online)
         m.add_command(label="Copy link(s)", command=self.copy_links)
+        self._add_show_file(m, next((r for r in rows if str(r["id"]) == iid), rows[0]))
         m.add_separator()
         todo = [r for r in rows if not r["local_path"]]
         m.add_command(label="Download song" if len(todo) == 1 else f"Download {len(todo)} songs",
@@ -74,6 +75,20 @@ class Playlists:
         m.add_command(label="Delete file from computer..." if len(have) < 2 else f"Delete {len(have)} files from computer...",
                       state="normal" if have else "disabled", command=lambda: self.delete_song_files(have))
         m.post(event.x_root, event.y_root)
+
+    def _add_show_file(self, menu, row):
+        """The menu entry that shows the file of the song clicked (the first of several has no more claim to it)."""
+        menu.add_command(label=f"Show in {files.FILE_MANAGER}", state="normal" if row["local_path"] else "disabled",
+                         command=lambda: self.show_file(row["local_path"]))
+
+    def show_file(self, path):
+        """Open the song's folder with its file selected; say so if the file is no longer there."""
+        try:
+            if not files.reveal(path):
+                messagebox.showinfo(f"Show in {files.FILE_MANAGER}", f"This file is not there any more:\n\n{path}\n\n"
+                                    "If it was moved, Library > Scan folder... finds it again.")
+        except OSError as exc:
+            messagebox.showerror(f"Show in {files.FILE_MANAGER}", str(exc))
 
     def _ask_name(self, title, initial=""):
         name = simpledialog.askstring(title, "Name:", initialvalue=initial, parent=self)

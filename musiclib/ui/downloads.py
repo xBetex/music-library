@@ -4,6 +4,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .. import download as dl
 from .. import smart
+from .side_scroll import SideScroll, place_text
 
 
 class Downloads:
@@ -51,7 +52,8 @@ class Downloads:
         for n, (heading, _, width) in enumerate(extra):
             tv.heading(f"extra{n}", text=heading)
             tv.column(f"extra{n}", width=width)
-        sb = ttk.Scrollbar(body, orient="vertical", command=tv.yview)
+        sb = SideScroll(body, tv.yview, lambda: self.p, lambda: place_text(
+            tv.yview(), len(rows), lambda i: rows[i]["artist"] or rows[i]["title"]))
         tv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         tv.pack(side="left", fill="both", expand=True)

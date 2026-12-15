@@ -7,6 +7,7 @@ from .. import history, tags
 from .. import player as audio
 from ..normalize import fold, has_words, search_words
 from .common import PREVIEW, _fmt
+from .side_scroll import SideScroll, place_text
 
 
 class SidePanel:
@@ -102,10 +103,10 @@ class SidePanel:
         wrap.pack(side="top", fill="both", expand=True, pady=(4, 4))
         self.queue_list = self._listbox(wrap, width=24, height=4, selectmode="extended", activestyle="none",
                                         exportselection=False)
-        sb = ttk.Scrollbar(wrap, command=self.queue_list.yview)
+        sb = SideScroll(wrap, self.queue_list.yview, lambda: self.p)
         self.queue_list.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
         self.queue_list.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
         self.queue_list.bind("<Double-1>", lambda e: self._queue_play())
         self.queue_list.bind("<Delete>", lambda e: self._queue_remove())
         self._refresh_queue()
@@ -187,10 +188,10 @@ class SidePanel:
         wrap.pack(side="top", fill="both", expand=True, pady=(4, 0))
         self.history_list = self._listbox(wrap, width=24, height=4, selectmode="extended", activestyle="none",
                                           exportselection=False)
-        sb = ttk.Scrollbar(wrap, command=self.history_list.yview)
+        sb = SideScroll(wrap, self.history_list.yview, lambda: self.p)
         self.history_list.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
         self.history_list.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
         self.history_list.bind("<Double-1>", lambda e: self._history_play())
         self.history_list.bind("<Button-3>", self._history_menu)
         self._history_rows = []
@@ -234,6 +235,7 @@ class SidePanel:
             m.add_command(label="Play next", command=lambda: self._queue_add(playable, "next"))
             m.add_command(label="Add to queue", command=lambda: self._queue_add(playable, "last"))
         m.add_command(label="Show in the song list", command=lambda: self._show_song(rows[0]))
+        self._add_show_file(m, self._history_rows[i])
         m.post(event.x_root, event.y_root)
 
     def _show_song(self, r):
@@ -270,10 +272,11 @@ class SidePanel:
         wrap.pack(side="top", fill="both", expand=True, pady=(4, 0))
         self.pl_list = self._listbox(wrap, width=24, height=4, selectmode="extended", activestyle="none",
                                      exportselection=False)
-        sb = ttk.Scrollbar(wrap, command=self.pl_list.yview)
+        sb = SideScroll(wrap, self.pl_list.yview, lambda: self.p,
+                        lambda: place_text(self.pl_list.yview(), len(self._pl_names), self._pl_names.__getitem__))
         self.pl_list.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
         self.pl_list.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
         self.pl_list.bind("<Double-1>", lambda e: self._pl_tab_open())
         self.pl_list.bind("<Button-3>", self._pl_menu)
         self._pl_names = []
