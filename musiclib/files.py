@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,36 @@ def read_tags(path: Path):
     else:
         title = strip_video_id(title)
     return artist, clean_title(artist, title), duration
+
+
+def read_details(path):
+    """(album, year, duration) from a file's tags, each None if the file does not say."""
+    try:
+        import mutagen
+
+        f = mutagen.File(path, easy=True)
+        tag = lambda name: str((f.get(name) or [""])[0]).strip()  # noqa: E731
+        year = re.search(r"\d{4}", tag("date"))
+        return tag("album") or None, year and year.group(), getattr(f.info, "length", None) or None
+    except Exception:  # not an audio file mutagen knows, or a damaged one
+        return None, None, None
+
+
+def unread_details(lib):
+    """[(track id, file)] of the songs whose file has not been read for its album and year: new files, and files
+    that replaced another."""
+    return [tuple(r) for r in lib.conn.execute(
+        "SELECT id,local_path FROM tracks WHERE local_path IS NOT NULL AND local_path IS NOT tags_path")]
+
+
+def save_details(lib, found):
+    """Keep what read_details found: [(track id, file, album, year, duration)]. A file that says nothing takes
+    nothing away, and a song whose file changed meanwhile is left for the next time."""
+    with lib.tx():
+        lib.conn.executemany(
+            "UPDATE tracks SET album=COALESCE(?,album), year=COALESCE(?,year), duration=COALESCE(duration,?), "
+            "tags_path=local_path WHERE id=? AND local_path=?",
+            [(album, year, length, tid, path) for tid, path, album, year, length in found])
 
 
 def _name(artist, title):

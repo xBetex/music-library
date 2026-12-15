@@ -1,11 +1,34 @@
 """The main area: the song list with its Playlist, Owner and Show filters, the search and the sort, and the switch to
 the Playlists page (playlist_page.py)."""
+import json
+import time
+import tkinter as tk
 from tkinter import messagebox
 
 from .. import smart
 from ..normalize import fold, has_words, search_words
 from .common import SEARCH_PAUSE_MS, SMART, WARM_BATCH, WARM_EVERY_MS, YOURS, _mmss
 from .side_scroll import place_text
+
+
+# The song list's columns, in the order shown: name, menu text, width, alignment, whether it shares the window's
+# width with the others like it, and whether it shows until you choose. Title always shows.
+COLUMNS = (
+    ("order", "# (place in the playlist)", 46, "e", False, True),
+    ("artist", "Artist", 190, "w", True, True),
+    ("title", "Title", 250, "w", True, True),
+    ("album", "Album", 170, "w", True, True),
+    ("year", "Year", 54, "center", False, False),
+    ("duration", "Duration", 74, "e", False, True),
+    ("plays", "Plays", 56, "e", False, True),
+    ("local", "Local", 54, "center", False, True),
+    ("sources", "Sources", 70, "center", False, True),
+    ("playlist", "Playlist", 170, "w", True, True),
+    ("owner", "Owner", 110, "w", True, True),
+    ("added", "Date added", 94, "center", False, True),
+    ("path", "File path", 300, "w", True, False),
+)
+MIN_SHARED = 60  # pixels: a column that shares the width gets no narrower by itself
 
 
 class MainArea:
@@ -183,12 +206,81 @@ class MainArea:
         self._search_after = None
         self.refresh(typed=True)
 
+    # ---- the columns ----
+    def _init_columns(self):
+        """The columns chosen last time (setting "columns": a JSON list of names), and their switches."""
+        try:
+            chosen = set(json.loads(self.lib.get_setting("columns") or ""))
+        except (ValueError, TypeError):
+            chosen = {name for name, *_, on in COLUMNS if on}
+        self._column_on = {name: tk.BooleanVar(self, value=name in chosen) for name, *_ in COLUMNS if name != "title"}
+        for name, text, width, anchor, *_ in COLUMNS:
+            heading = {"order": "#", "added": "Added"}.get(name, text)
+            self.tree.heading(name, text=heading, command=lambda c=name: self._sort_by(c))
+            self.tree.column(name, width=width, minwidth=30, anchor=anchor, stretch=False)
+        self._fitted = None
+        self._apply_columns()
+        self.tree.bind("<Configure>", self._fit_columns, add="+")
+
+    def _columns_changed(self):
+        self.lib.set_setting("columns", json.dumps([n for n, v in self._column_on.items() if v.get()]))
+        self._apply_columns()
+
+    def _apply_columns(self):
+        self.tree.configure(displaycolumns=[n for n, *_ in COLUMNS if n == "title" or self._column_on[n].get()])
+        self._fitted = None
+        self._fit_columns()
+
+    def _fit_columns(self, _event=None):
+        """Share the window's width among the text columns, in proportion to what each has (so widths set by hand
+        keep their proportions), leaving the narrow ones alone. Only when the width or the columns changed."""
+        room = self.tree.winfo_width()
+        if room < 200 or room == self._fitted:  # not on screen yet, or nothing changed
+            return
+        self._fitted = room
+        shown = set(self.tree["displaycolumns"])
+        width = {n: self.tree.column(n, "width") for n in shown}
+        sharing = [n for n, _, _, _, shares, _ in COLUMNS if shares and n in shown]
+        left = room - 4 - sum(w for n, w in width.items() if n not in sharing)
+        while sharing:
+            total = sum(width[n] for n in sharing)
+            small = [n for n in sharing if width[n] * left / total < MIN_SHARED]
+            for n in small or sharing:
+                self.tree.column(n, width=MIN_SHARED if small else int(width[n] * left / total))
+            if not small:
+                break
+            left -= MIN_SHARED * len(small)
+            sharing = [n for n in sharing if n not in small]
+
+    def _fill_columns_menu(self, m):
+        m.delete(0, "end")
+        for name, text, *_ in COLUMNS:
+            if name != "title":
+                m.add_checkbutton(label=text, variable=self._column_on[name], command=self._columns_changed)
+
+    def _columns_menu(self, event):
+        m = self._new_menu()
+        self._fill_columns_menu(m)
+        m.post(event.x_root, event.y_root)
+
+    def _show_changed(self):
+        """All / Local / Missing was clicked: remembered for the next start."""
+        self.lib.set_setting("show", self.show.get())
+        self.refresh()
+
     def _sort_by(self, col):
-        self._sort = (col, not self._sort[1] if self._sort[0] == col else False)
+        self._sort = (col, not self._sort[1] if self._sort[0] == col else col == "added")  # the newest first
         self.refresh(typed=True)  # the same songs in another order: no need to read them again
 
     def _sorted(self, rows):
         col, rev = self._sort
+        field = {"album": "album", "year": "year", "duration": "duration", "added": "added_at",
+                 "path": "local_path"}.get(col)
+        if field:  # the songs that have none come last, whichever way it is sorted
+            have = [r for r in rows if r[field]]
+            text = col in ("album", "path")
+            have.sort(key=lambda r: (r[field].lower() if text else r[field]), reverse=rev)
+            return have + [r for r in rows if not r[field]]
         key = {
             "order": lambda r: self._rank.get(r["id"], 0),
             "artist": lambda r: (r["artist"].lower(), r["title"].lower()),
@@ -217,6 +309,7 @@ class MainArea:
             self._rank = {tid: n for n, tid in enumerate(self.lib.playlist_order(pl), 1)} if pl else {}
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
+            self._read_details_soon()
             if self._warm_after is None:
                 self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
         if self._base[2] != self._sort:
@@ -238,7 +331,7 @@ class MainArea:
     def _scrolled_to(self):
         """What the song list's scrollbar says while dragged: the first song on screen, by the column the list is
         sorted by (its artist, when that column says little by itself), and its place."""
-        col = self._sort[0] if self._sort[0] in ("title", "playlist", "owner") else "artist"
+        col = self._sort[0] if self._sort[0] in ("title", "playlist", "owner", "album", "year", "added") else "artist"
         return place_text(self.tree.yview(), len(self._shown),
                           lambda i: self.tree.set(str(self._shown[i]["id"]), col) or self._shown[i]["title"])
 
@@ -248,8 +341,10 @@ class MainArea:
         m = self._relevant(r["id"])
         first = m[0] if m else ("", "")
         more = f" (+{len(m) - 1})" if len(m) > 1 else ""
-        return (self._rank.get(r["id"], ""), r["artist"], r["title"], r["play_count"] or "",
-                "yes" if r["local_path"] else "", src, first[0] + more, first[1])
+        added = time.strftime("%Y-%m-%d", time.localtime(r["added_at"])) if r["added_at"] else ""
+        return (self._rank.get(r["id"], ""), r["artist"], r["title"], r["album"] or "", r["year"] or "",
+                _mmss(r["duration"]) if r["duration"] else "", r["play_count"] or "",
+                "yes" if r["local_path"] else "", src, first[0] + more, first[1], added, r["local_path"] or "")
 
     def _relevant(self, tid):
         """Playlists of this track, narrowed to the active playlist/owner filter."""
@@ -275,7 +370,6 @@ class MainArea:
             if r["duration"]:
                 bits.append(_mmss(r["duration"]))
             if r["play_count"]:
-                import time
                 bits.append(f"played {r['play_count']}x, last {time.strftime('%Y-%m-%d', time.localtime(r['last_played']))}")
             else:
                 bits.append("never played")

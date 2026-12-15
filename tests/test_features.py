@@ -3089,3 +3089,76 @@ def test_show_in_explorer_selects_the_songs_file(tmp_path, monkeypatch):
     assert files.reveal(str(song)) and len(ran) == 1
     if os.name == "nt":
         assert ran == [f'explorer.exe /select,"{song}"']
+
+
+def test_the_song_list_has_columns_to_choose_and_reads_album_and_year_from_the_files(tmp_path, make_app):
+    from mutagen.easyid3 import EasyID3
+
+    db, song = tmp_path / "l.db", tmp_path / "a.mp3"
+    lib_ = Library(db)
+    a = lib_.upsert_track("A", "Has a file", local_path=str(song), duration=61)
+    b = lib_.upsert_track("B", "No file")
+    lib_.conn.commit()
+    lib_.close()
+    song.write_bytes((b"\xff\xfb\x90\x00" + b"\0" * 413) * 20)
+    tag = EasyID3()
+    tag["album"], tag["date"] = "Transa", "1972-01-01"
+    tag.save(str(song))
+
+    app = make_app(db)
+    cell = lambda tid, col: str(app.tree.set(str(tid), col))  # noqa: E731
+    assert _wait_until(app, lambda: cell(a, "album") == "Transa", 5)
+    assert cell(a, "year") == "1972" and cell(a, "duration") == "1:01" and cell(a, "path") == str(song)
+    assert cell(a, "added") == time.strftime("%Y-%m-%d") and cell(b, "album") == "" == cell(b, "path")
+    assert not files.unread_details(app.lib)
+    for _ in range(2):  # both ways, the song without an album is last
+        app._sort_by("album")
+        assert app.tree.get_children() == (str(a), str(b))
+
+    shown = lambda: [str(c) for c in app.tree["displaycolumns"]]  # noqa: E731
+    assert "album" in shown() and "path" not in shown()
+    app._column_on["path"].set(True)
+    app._column_on["owner"].set(False)
+    app._columns_changed()
+    app.update()
+    assert "path" in shown() and "owner" not in shown()
+    assert sum(app.tree.column(c, "width") for c in shown()) <= app.tree.winfo_width()
+    from types import SimpleNamespace
+
+    from musiclib import menus
+    opened = []
+    real, menus.Menu.post = menus.Menu.post, lambda self, *a, **kw: opened.append(self)
+    try:  # a right click on a heading lists the columns instead of a song's actions
+        app._tree_menu(SimpleNamespace(x=80, y=15, x_root=0, y_root=0))
+    finally:
+        menus.Menu.post = real
+    item = next(i for i in opened[0].items if i.label == "Year")
+    assert "Title" not in opened[0].labels() and not item.variable.get()
+    item.variable.set(True)
+    item.command()
+    assert "year" in shown()
+    app.show.set("local")
+    app._show_changed()
+    app._close()
+    again = make_app(db)
+    columns = [str(c) for c in again.tree["displaycolumns"]]
+    assert "path" in columns and "owner" not in columns and again.show.get() == "local"
+    assert again.tree.get_children() == (str(a),)
+
+
+def test_album_and_year_survive_a_file_without_tags_and_an_older_library_gets_the_columns(tmp_path):
+    db = tmp_path / "old.db"
+    Library(db).close()
+    c = sqlite3.connect(db)
+    for col in ("album", "year", "tags_path"):
+        c.execute(f"ALTER TABLE tracks DROP COLUMN {col}")
+    c.close()
+    lib_ = Library(db)
+    t = lib_.upsert_track("A", "S", local_path="x.mp3")
+    files.save_details(lib_, [(t, "x.mp3", "Album", "1999", 5.0), (t, "other.mp3", "Wrong", "1", 1.0)])
+    lib_.conn.execute("UPDATE tracks SET local_path='y.mp3'")
+    assert files.unread_details(lib_) == [(t, "y.mp3")]
+    files.save_details(lib_, [(t, "y.mp3", None, None, None)])
+    r = _row(lib_, t)
+    assert (r["album"], r["year"], r["duration"]) == ("Album", "1999", 5.0) and not files.unread_details(lib_)
+    lib_.close()

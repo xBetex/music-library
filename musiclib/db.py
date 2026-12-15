@@ -51,7 +51,10 @@ CREATE TABLE IF NOT EXISTS tracks(
     play_count INTEGER NOT NULL DEFAULT 0,
     last_played REAL,
     added_at REAL,
-    fingerprint TEXT
+    fingerprint TEXT,
+    album TEXT,
+    year TEXT,
+    tags_path TEXT  -- the file album and year were read from (files.read_details)
 );
 CREATE TABLE IF NOT EXISTS playlists(
     id INTEGER PRIMARY KEY,
@@ -97,6 +100,9 @@ _TRACK_MIGRATIONS = {
     "last_played": "REAL",
     "added_at": "REAL",
     "fingerprint": "TEXT",
+    "album": "TEXT",
+    "year": "TEXT",
+    "tags_path": "TEXT",
 }
 
 
@@ -399,7 +405,7 @@ class Library:
         self.conn.execute("UPDATE track_aliases SET track_id=? WHERE track_id=?", (keep_id, drop_id))
         self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (d["key"], keep_id))
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
-        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint"):
+        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year"):
             if k[col] is None and d[col] is not None:
                 self.conn.execute(f"UPDATE tracks SET {col}=? WHERE id=?", (d[col], keep_id))
         # listening history and age are combined, not lost

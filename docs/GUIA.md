@@ -133,6 +133,7 @@ Baixe apenas o que você tem direito de baixar.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
 - **Fechar a janela (X) não fecha o programa**: ele vai para a **bandeja do sistema** (perto do relógio) e a música continua. Clique no ícone da bandeja para abrir de novo; botão direito nele: tocar/pausar, próxima, anterior, aleatória e **Quit** (sair de verdade). Para o X fechar mesmo, desmarque **View → Close button hides the window to the tray**.
 - Botão direito numa música → *Show in Explorer* abre a pasta dela com o arquivo selecionado.
+- **Colunas**: botão direito no título de uma coluna (ou **View → Columns in the song list**) escolhe quais aparecem: álbum, ano, duração, data de adição, caminho do arquivo… Clique no título para ordenar. Para ver só o que está no computador, marque **Local** no alto; a escolha fica para a próxima vez.
 - **Barra de rolagem** ao lado das listas: clique nela para ir direto àquele ponto; ao arrastar, um balão mostra em que artista ou playlist você está.
 - Botão direito numa música: *Play next*, *Add to queue*, *Add to playlist*…
 - A aba **History** (à direita) é o seu **histórico**: tudo o que você ouviu, da mais recente para a mais antiga. Duplo clique toca de novo; botão direito: *Play next*, *Add to queue* ou *Show in the song list*. *Clear history…* apaga o histórico (a contagem de reproduções de cada música continua). No terminal: `python -m musiclib history` (e `--days 30 --top` para as mais ouvidas do mês).

@@ -16,7 +16,7 @@ from .ui.common import COVER, FAILED_LOG, PREVIEW, SESSION_EVERY
 from .ui.desktop import Desktop
 from .ui.side_panel import SidePanel
 from .ui.drag_drop import DragDrop
-from .ui.main_area import MainArea
+from .ui.main_area import COLUMNS, MainArea
 from .ui.playlists import Playlists
 from .ui.playing import Playing
 from .ui.sharing import Sharing
@@ -48,6 +48,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.geometry(self._window_geometry)
         self._session_saved = {}     # what _save_session last wrote, so an unchanged value is not written again
         self._files_checking, self._files_checked_at, self._files_again = False, 0.0, False  # see _check_files_soon
+        self._details_reading = False  # the files' album and year are being read (_read_details)
         self._session_due = time.monotonic() + SESSION_EVERY
         self.q = queue.Queue()
         self.busy = False
@@ -146,9 +147,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.owner_box = ttk.Combobox(top, textvariable=self.owner, state="readonly", width=24)
         self.owner_box.pack(side="left", padx=(4, 10))
         self.owner_box.bind("<<ComboboxSelected>>", lambda e: self._owner_changed())
-        self.show = tk.StringVar(value="all")
+        show = self.lib.get_setting("show")
+        self.show = tk.StringVar(value=show if show in ("local", "missing") else "all")
         for text, val in (("All", "all"), ("Local", "local"), ("Missing", "missing")):
-            ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self.refresh).pack(side="left", padx=3)
+            ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self._show_changed).pack(side="left", padx=3)
         self.search = tk.StringVar()
         self.search_entry = ttk.Entry(top, textvariable=self.search, width=30)
         self.search_entry.pack(side="right")
@@ -179,13 +181,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._build_playlists_tab(playlists_tab)
         self._build_history_tab(history_tab)
 
-        cols = ("order", "artist", "title", "plays", "local", "sources", "playlist", "owner")
-        self.tree = SongTable(center, columns=cols, show="headings")  # every song, drawing only those on screen
-        widths = (("order", 46, "e"), ("artist", 200, "w"), ("title", 280, "w"), ("plays", 62, "e"), ("local", 60, "center"),
-                  ("sources", 76, "center"), ("playlist", 200, "w"), ("owner", 140, "w"))
-        for c, w, anchor in widths:
-            self.tree.heading(c, text="#" if c == "order" else c.capitalize(), command=lambda c=c: self._sort_by(c))
-            self.tree.column(c, width=w, anchor=anchor)
+        self.tree = SongTable(center, columns=[c for c, *_ in COLUMNS], show="headings")  # draws only the rows on screen
+        self._init_columns()
         sb = SideScroll(center, self.tree.yview, lambda: self.p, self._scrolled_to)
         self.tree.set_scroll_command(sb.set)
         sb.pack(side="right", fill="y")  # before the table, whose columns may ask for more room than there is
@@ -306,6 +303,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_radiobutton(label="Playlists", variable=self.view, value="playlists", accelerator="Ctrl+2",
                           command=self._show_view)
         m.add_separator()
+        columns = self._new_menu()
+        columns.postcommand = lambda: self._fill_columns_menu(columns)
+        m.add_cascade(label="Columns in the song list", menu=columns)
         m.add_command(label="Switch dark / light theme", command=self.toggle_theme)
         m.add_separator()
         m.add_checkbutton(label="Show what I'm playing on Discord", variable=self.presence_on,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.5 - 2026-12-15
+- New columns in the song list: Album, Year, Duration, Date added and File path. Right-click the column headings (or
+  View > *Columns in the song list*) to choose the ones that show; the choice is kept. They all sort, songs without a
+  value always last, and Date added starts with the newest.
+- Album and year come from the files' tags, read in the background the first time and for new files after that.
+- The columns share the window's width, so none is left outside it.
+- All / Local / Missing stays as you left it the next time the app opens.
+
 ## 0.9.4 - 2026-12-15
 - Right-click a song (in the song list or the History tab) > *Show in Explorer* opens its folder with the file selected.
 - New scrollbar beside every list. Its handle stays big enough to grab however long the list is, a click beside it goes

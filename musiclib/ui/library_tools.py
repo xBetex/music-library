@@ -1,5 +1,6 @@
 """Keeping the library in order: imports, folder scans, relinking, duplicates, fingerprints, tags, deleting songs'
 files and the stats dashboard."""
+import os
 import sqlite3
 import tempfile
 import threading
@@ -96,6 +97,45 @@ class LibraryTools:
                 self.pl_page.refresh()
             self.status.set(f"{n} song(s) lost their file (deleted or moved): they show as missing now, and "
                             "Download > Download missing can get them again.")
+
+    # ---- the album and year in the files' tags ----------------------------------------------------------------
+    def _read_details_soon(self):
+        """Read the album and year of songs with a file not read yet, quietly, on a thread of its own: the whole
+        library the first time, new files after that."""
+        if not self._details_reading:
+            self._details_reading = True
+            self.after(1000, self._read_details)
+
+    def _read_details(self):
+        todo = files.unread_details(self.lib)
+
+        def work():
+            found = []
+            for tid, path in todo:
+                if os.path.exists(path):  # else its drive is not connected, or the file check will say it is gone
+                    found.append((tid, path, *files.read_details(path)))
+                    time.sleep(0.001)  # the window goes first
+            self.q.put(("details", found))
+
+        if todo:
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            self._details_reading = False
+
+    def _details_read(self, found):
+        try:
+            if self.busy:  # a background task is writing to the library: once it is done
+                raise sqlite3.OperationalError("busy")
+            if found:
+                files.save_details(self.lib, found)
+        except sqlite3.Error:
+            return self.after(3000, lambda: self._details_read(found))
+        self._details_reading = False
+        if any(album or year or length for _, _, album, year, length in found):
+            top = self.tree.yview()[0]
+            self._base = None
+            self.refresh()
+            self.tree.yview_moveto(top)  # the list stays where it was
 
     def prune(self):
         self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")

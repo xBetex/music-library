@@ -43,6 +43,8 @@ class Playlists:
         m.post(self.winfo_pointerx(), self.winfo_pointery())
 
     def _tree_menu(self, event):
+        if self.tree.identify_region(event.x, event.y) == "heading":
+            return self._columns_menu(event)
         iid = self.tree.identify_row(event.y)
         if not iid:
             return
