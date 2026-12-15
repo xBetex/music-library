@@ -217,7 +217,7 @@ class MainArea:
         for name, text, width, anchor, *_ in COLUMNS:
             heading = {"order": "#", "added": "Added"}.get(name, text)
             self.tree.heading(name, text=heading, command=lambda c=name: self._sort_by(c))
-            self.tree.column(name, width=width, minwidth=30, anchor=anchor, stretch=False)
+            self.tree.column(name, width=width, minwidth=20, anchor=anchor, stretch=False)
         self._fitted = None
         self._apply_columns()
         self.tree.bind("<Configure>", self._fit_columns, add="+")
@@ -242,7 +242,7 @@ class MainArea:
         width = {n: self.tree.column(n, "width") for n in shown}
         sharing = [n for n, _, _, _, shares, _ in COLUMNS if shares and n in shown]
         left = room - 4 - sum(w for n, w in width.items() if n not in sharing)
-        least = max(30, min(MIN_SHARED, left // max(1, len(sharing))))  # less in a window too narrow for that
+        least = max(20, min(MIN_SHARED, left // max(1, len(sharing))))  # less in a window too narrow for that
         while sharing:
             total = sum(width[n] for n in sharing)
             small = [n for n in sharing if width[n] * left / total < least]

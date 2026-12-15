@@ -3129,7 +3129,13 @@ def test_the_song_list_has_columns_to_choose_and_reads_album_and_year_from_the_f
         _wait(app, 0.2)
         app._apply_columns()
         widths = [app.tree.column(c, "width") for c in shown()]
-        assert len(widths) == 13 and sum(widths) <= app.tree.winfo_width() and min(widths) >= 30
+        assert len(widths) == 13 and sum(widths) <= app.tree.winfo_width() and min(widths) >= 20
+    real_width = app.tree.winfo_width
+    for room in (580, 626, 692, 950, 1900):  # the room differs between systems: the side panel's fonts do
+        app.tree.winfo_width = lambda room=room: room
+        app._apply_columns()
+        assert sum(app.tree.column(c, "width") for c in shown()) <= room
+    app.tree.winfo_width = real_width
     app._column_on["owner"].set(False)
     app._column_on["year"].set(False)
     app._columns_changed()
