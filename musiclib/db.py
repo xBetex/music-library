@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS tracks(
     fingerprint TEXT,
     album TEXT,
     year TEXT,
+    track_no INTEGER,  -- in its album; the second disc's start at 1001
     tags_path TEXT  -- the file album and year were read from (files.read_details)
 );
 CREATE TABLE IF NOT EXISTS playlists(
@@ -103,6 +104,7 @@ _TRACK_MIGRATIONS = {
     "album": "TEXT",
     "year": "TEXT",
     "tags_path": "TEXT",
+    "track_no": "INTEGER",
 }
 
 
@@ -145,6 +147,8 @@ class Library:
         for col, decl in _TRACK_MIGRATIONS.items():
             if col not in have:
                 self.conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
+        if "track_no" not in have:  # files read before there were track numbers are read again
+            self.conn.execute("UPDATE tracks SET tags_path=NULL, year=NULLIF(year,'0000')")
         # playlist order: older databases get the position column; their existing order is the order
         # the songs were added in (for imported playlists that is the order of the online playlist)
         links = {r["name"] for r in self.conn.execute("PRAGMA table_info(playlist_tracks)")}
@@ -405,7 +409,7 @@ class Library:
         self.conn.execute("UPDATE track_aliases SET track_id=? WHERE track_id=?", (keep_id, drop_id))
         self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (d["key"], keep_id))
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
-        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year"):
+        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year", "track_no"):
             if k[col] is None and d[col] is not None:
                 self.conn.execute(f"UPDATE tracks SET {col}=? WHERE id=?", (d[col], keep_id))
         # listening history and age are combined, not lost

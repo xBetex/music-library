@@ -175,8 +175,7 @@ class Playing:
         if saved:
             self._base = None  # the play counts changed: the next search reads them again
             self._refresh_history()
-            if self.view.get() == "playlists":
-                self.pl_page.refresh()  # its Plays and Last played columns count this listen too
+            self._refresh_page()  # its Plays and Last played columns count this listen too
 
     def _unplayable(self, row, reason):
         self.status.set(f"Skipped '{_fmt(row)}': {reason}")

@@ -38,16 +38,18 @@ def read_tags(path: Path):
 
 
 def read_details(path):
-    """(album, year, duration) from a file's tags, each None if the file does not say."""
+    """(album, year, track number, duration) from a file's tags, each None if the file does not say."""
     try:
         import mutagen
 
         f = mutagen.File(path, easy=True)
         tag = lambda name: str((f.get(name) or [""])[0]).strip()  # noqa: E731
-        year = re.search(r"\d{4}", tag("date"))
-        return tag("album") or None, year and year.group(), getattr(f.info, "length", None) or None
+        year = re.search(r"[12]\d{3}", tag("date"))  # some files say 0000
+        track, disc = (re.match(r"\d+", tag(t)) for t in ("tracknumber", "discnumber"))
+        number = track and int(track.group()) + 1000 * (max(1, int(disc.group())) - 1 if disc else 0)
+        return tag("album") or None, year and year.group(), number or None, getattr(f.info, "length", None) or None
     except Exception:  # not an audio file mutagen knows, or a damaged one
-        return None, None, None
+        return None, None, None, None
 
 
 def unread_details(lib):
@@ -58,13 +60,14 @@ def unread_details(lib):
 
 
 def save_details(lib, found):
-    """Keep what read_details found: [(track id, file, album, year, duration)]. A file that says nothing takes
-    nothing away, and a song whose file changed meanwhile is left for the next time."""
+    """Keep what read_details found: [(track id, file, album, year, track number, duration)]. A file that says
+    nothing takes nothing away, and a song whose file changed meanwhile is left for the next time."""
     with lib.tx():
         lib.conn.executemany(
-            "UPDATE tracks SET album=COALESCE(?,album), year=COALESCE(?,year), duration=COALESCE(duration,?), "
+            "UPDATE tracks SET album=COALESCE(?,album), year=COALESCE(?,year), "
+            "track_no=COALESCE(?,track_no), duration=COALESCE(duration,?), "
             "tags_path=local_path WHERE id=? AND local_path=?",
-            [(album, year, length, tid, path) for tid, path, album, year, length in found])
+            [(album, year, number, length, tid, path) for tid, path, album, year, number, length in found])
 
 
 def _name(artist, title):
@@ -288,7 +291,7 @@ FILE_MANAGER = "Explorer" if os.name == "nt" else "Finder" if sys.platform == "d
 def reveal(path):
     """Show a file in Explorer (Finder, the file manager), selected in its folder. False if it is not there."""
     path = os.path.abspath(path)
-    if not os.path.isfile(path):
+    if not os.path.exists(path):
         return False
     if os.name == "nt":  # one string: Explorer wants the quotes around the path only, not around "/select,..."
         subprocess.Popen(f'explorer.exe /select,"{path}"')

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.7 - 2026-12-15
+- Two new pages beside Songs and Playlists: *Albums* (Ctrl+3) and *Folders* (Ctrl+4). Double-click one to see it in the
+  song list, or right-click to play or queue it. An album plays in track order; a folder includes the folders inside it.
+- Right-click a song > *Album* or *Folder* shows, plays or queues the album or folder it is in.
+- Search looks in album names too.
+- An arrow on the column heading shows how the song list is sorted.
+- In a small window the Playlist and Owner boxes get narrower instead of pushing Search out.
+
 ## 0.9.6 - 2026-12-15
 - Drag a column heading in the song list to move the column; the order is kept. *Reset columns*, in the headings'
   right-click menu, brings back the usual columns, order and widths.

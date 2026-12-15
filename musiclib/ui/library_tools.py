@@ -93,8 +93,7 @@ class LibraryTools:
             self._base = None
             self.refresh_playlists()
             self.refresh()
-            if self.view.get() == "playlists":
-                self.pl_page.refresh()
+            self._refresh_page()
             self.status.set(f"{n} song(s) lost their file (deleted or moved): they show as missing now, and "
                             "Download > Download missing can get them again.")
 
@@ -131,7 +130,7 @@ class LibraryTools:
         except sqlite3.Error:
             return self.after(3000, lambda: self._details_read(found))
         self._details_reading = False
-        if any(album or year or length for _, _, album, year, length in found):
+        if any(any(details) for _, _, *details in found):
             top = self.tree.yview()[0]
             self._base = None
             self.refresh()
@@ -173,8 +172,7 @@ class LibraryTools:
 
     def _files_trashed(self, res, done=""):
         n, left = res
-        if self.view.get() == "playlists":
-            self.pl_page.refresh()
+        self._refresh_page()
         self.status.set((done + "; " if done else "") + f"moved {n} file(s) to the {files.BIN}: their songs show as "
                         "missing now")
         if left:

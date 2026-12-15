@@ -1,11 +1,11 @@
 """The main area: the song list with its Playlist, Owner and Show filters, the search and the sort, and the switch to
-the Playlists page (playlist_page.py)."""
+the Playlists page (playlist_page.py) and the Albums and Folders pages (browse.py)."""
 import json
 import time
 import tkinter as tk
 from tkinter import messagebox
 
-from .. import smart
+from .. import browse, smart
 from ..normalize import fold, has_words, search_words
 from .common import SEARCH_PAUSE_MS, SMART, WARM_BATCH, WARM_EVERY_MS, YOURS, _mmss
 from .side_scroll import place_text
@@ -19,13 +19,13 @@ COLUMNS = (
     ("title", "Title", 250, "w", True, True),
     ("album", "Album", 170, "w", True, True),
     ("year", "Year", 54, "center", False, False),
-    ("duration", "Duration", 74, "e", False, True),
-    ("plays", "Plays", 56, "e", False, True),
-    ("local", "Local", 54, "center", False, True),
-    ("sources", "Sources", 70, "center", False, True),
+    ("duration", "Duration", 80, "e", False, True),
+    ("plays", "Plays", 58, "e", False, True),
+    ("local", "Local", 58, "center", False, True),
+    ("sources", "Sources", 74, "center", False, True),
     ("playlist", "Playlist", 170, "w", True, True),
     ("owner", "Owner", 110, "w", True, True),
-    ("added", "Date added", 94, "center", False, True),
+    ("added", "Date added", 88, "center", False, True),
     ("path", "File path", 300, "w", True, False),
 )
 MIN_SHARED = 60  # pixels: a column that shares the width gets no narrower by itself
@@ -40,12 +40,12 @@ class MainArea:
         return "break"
 
     def _show_view(self, save=True, fill=True):
-        """Fill the main area with the Songs or the Playlists page, each with its own bar of filters. `fill`: read the
+        """Fill the main area with the Songs page or one of the others, each with its own bar of filters. `fill`: read the
         songs again (not needed right after a refresh)."""
-        page = self.pl_page
-        for w in (self._songs_bar, page.bar, self._songs_view, page.frame):
+        for w in (self._songs_bar, self._songs_view, *(w for p in self.pages.values() for w in (p.bar, p.frame))):
             w.pack_forget()
-        if self.view.get() == "playlists":
+        page = self.pages.get(self.view.get())
+        if page:
             page.bar.pack(side="left", fill="x", expand=True)
             page.frame.pack(fill="both", expand=True)
             page.refresh()
@@ -59,6 +59,62 @@ class MainArea:
             self.tree.focus_set()
         if save:
             self.lib.set_setting("view", self.view.get())
+
+    def _refresh_page(self):
+        """Read the page on screen again, if it is not the song list."""
+        page = self.pages.get(self.view.get())
+        if page:
+            page.refresh()
+
+    # ---- one album or folder in the song list ----
+    def open_group(self, kind, key):
+        """Show an album or a folder (with the folders inside it) in the song list: all of it, in its own order."""
+        self.search.set("")
+        self.show.set("all")
+        self.owner.set("(all)")
+        self._update_playlist_values()
+        self.playlist.set("(all)")  # choosing a playlist or an owner ends it: _end_group
+        self._group = (kind, key)
+        self.view.set("songs")
+        self._show_view()
+        self.tree.yview_moveto(0)
+
+    def _end_group(self, *_):
+        self._group = None
+
+    def _close_group(self):
+        self._end_group()
+        self.refresh()
+
+    def _show_group_bar(self, rows):
+        """The line above the song list that says which album or folder it shows, with the way back to every song."""
+        if self._group is None:
+            return self._group_bar.pack_forget()
+        kind, key = self._group
+        self._group_text.set(f"{kind.capitalize()}:  {browse.label(kind, key, rows)}")
+        self._group_bar.pack(side="top", fill="x", pady=(0, 4), before=self._songs_scroll)
+
+    def play_groups(self, kind, keys, where=None):
+        """Play albums or folders one after another, or queue them (where="next" / "last")."""
+        rows = list({r["id"]: r for key in keys for r in browse.songs_of(self.lib, kind, key)}.values())
+        if where:
+            return self._queue_add(rows, where)
+        local = [r for r in rows if r["local_path"]]
+        if not local:
+            return messagebox.showinfo("Play", f"No song of this {kind} has a file.")
+        self._start_queue(local, 0)
+
+    def _add_group_menus(self, m, row):
+        """The Album and Folder entries of a song's right-click menu."""
+        for kind in ("album", "folder"):
+            key = browse.key_of(self.lib, kind, row)
+            sub = self._new_menu(m)
+            if key:
+                sub.add_command(label=f"Show this {kind}", command=lambda k=kind, key=key: self.open_group(k, key))
+                sub.add_command(label=f"Play this {kind}", command=lambda k=kind, key=key: self.play_groups(k, [key]))
+                sub.add_command(label=f"Add this {kind} to the queue",
+                                command=lambda k=kind, key=key: self.play_groups(k, [key], "last"))
+            m.add_cascade(label=kind.capitalize(), menu=sub, state="normal" if key else "disabled")
 
     def _focus_playlist(self, r):
         """Make playlist `r` of the Playlists page the one the Playlist box (and the song list) has."""
@@ -154,7 +210,9 @@ class MainArea:
         """The songs the Playlist, Owner and All/Local/Missing choices give, before the search narrows them."""
         local = {"all": None, "local": True, "missing": False}[self.show.get()]
         sm = self._smart_name()
-        if sm:
+        if self._group is not None:  # no playlist is chosen then (open_group)
+            rows = [r for r in browse.songs_of(self.lib, *self._group) if local is None or bool(r["local_path"]) == local]
+        elif sm:
             try:
                 rows = smart.run_named(self.lib, sm)
             except ValueError as exc:
@@ -169,18 +227,18 @@ class MainArea:
         return rows
 
     def _search_filter(self, rows):
-        """The rows whose artist, title, playlists or owners hold every word of the search, in any order, case and
+        """The rows whose artist, title, album, playlists or owners hold every word of the search, in any order, case and
         accents ignored ("legiao tempo" finds Legião Urbana - Tempo Perdido)."""
         words = search_words(self.search.get())
         return [r for r in rows if has_words(self._hay_of(r), words)] if words else rows
 
     def _hay_of(self, r):
         h = self._hay.get(r["id"])
-        if h is None or h[0] != r["artist"] or h[1] != r["title"]:
-            text = fold(f"{r['artist']} {r['title']}") + "".join(
+        if h is None or h[:3] != (r["artist"], r["title"], r["album"]):
+            text = fold(f"{r['artist']} {r['title']} {r['album'] or ''}") + "".join(
                 " " + self._pl_fold.get(n, "") for n, _ in self.membership.get(r["id"], ()))
-            h = self._hay[r["id"]] = (r["artist"], r["title"], text)
-        return h[2]
+            h = self._hay[r["id"]] = (r["artist"], r["title"], r["album"], text)
+        return h[3]
 
     def _warm_search(self, start=0):
         """Make the search text of the songs listed while the app is idle, a few thousand at a time, so the first key
@@ -223,8 +281,7 @@ class MainArea:
             self._column_order = saved
         self._heading_drag = None  # [column, x of the press, where it would go or None] (_heading_press)
         for name, text, width, anchor, *_ in COLUMNS:
-            heading = {"order": "#", "added": "Added"}.get(name, text)
-            self.tree.heading(name, text=heading, command=lambda c=name: self._sort_by(c))
+            self.tree.heading(name, command=lambda c=name: self._sort_by(c))
             self.tree.column(name, width=width, minwidth=20, anchor=anchor, stretch=False)
         self._fitted = None
         self._apply_columns()
@@ -353,6 +410,13 @@ class MainArea:
         self._sort = (col, not self._sort[1] if self._sort[0] == col else col == "added")  # the newest first
         self.refresh(typed=True)  # the same songs in another order: no need to read them again
 
+    def _show_sort(self):
+        """An arrow on the column the list is sorted by."""
+        for name, text, *_ in COLUMNS:
+            text = {"order": "#", "added": "Added"}.get(name, text)
+            arrow = ("▼" if self._sort[1] else "▲") if name == self._sort[0] else ""
+            self.tree.heading(name, text=text + arrow)
+
     def _sorted(self, rows):
         col, rev = self._sort
         field = {"album": "album", "year": "year", "duration": "duration", "added": "added_at",
@@ -380,14 +444,18 @@ class MainArea:
         searched and sorted again instead of being read anew (a key in Search or a click on a column heading stays
         quick in a big library)."""
         selected = self.tree.selection()
-        cur = self.playlist.get()
-        if cur != getattr(self, "_sort_for", None):  # a playlist opens in its own order, the rest by artist
-            self._sort_for = cur
-            self._sort = ("order", False) if self._playlist_arg() else ("artist", False)
+        cur = (self.playlist.get(), self._group)
+        if cur != getattr(self, "_sort_for", None):  # a playlist, an album or a folder opens in its own order, the
+            self._sort_for = cur                     # rest by artist
+            self._sort = ("order", False) if self._playlist_arg() or self._group else ("artist", False)
         key = (cur, self.owner.get(), self.show.get())
         if not (typed and self._base is not None and self._base[0] == key):
             pl = self._playlist_arg()
             self._rank = {tid: n for n, tid in enumerate(self.lib.playlist_order(pl), 1)} if pl else {}
+            if self._group is not None:
+                songs = browse.songs_of(self.lib, *self._group)
+                self._rank = {r["id"]: n for n, r in enumerate(songs, 1)}
+            self._show_group_bar(songs if self._group is not None else [])
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
             self._read_details_soon()
@@ -395,6 +463,7 @@ class MainArea:
                 self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
         if self._base[2] != self._sort:
             self._base = (*self._base[:2], self._sort, self._sorted(self._base[1]))
+        self._show_sort()
         rows = self._search_filter(self._base[3])
         self._searched = self.search.get()
         self._shown = rows
@@ -406,8 +475,7 @@ class MainArea:
         s = self._stats
         self.status.set(f"{len(rows)} shown | {s['tracks']} tracks, {s['playlists']} playlists, "
                         f"{s['local']} local, {s['missing']} missing")
-        if self.view.get() == "playlists":
-            self.pl_page.refresh()  # its counts follow plays, downloads and edits too
+        self._refresh_page()  # its counts follow plays, downloads and edits too
 
     def _scrolled_to(self):
         """What the song list's scrollbar says while dragged: the first song on screen, by the column the list is

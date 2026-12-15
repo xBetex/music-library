@@ -1640,8 +1640,7 @@ def test_app_keeps_a_play_the_busy_database_refused_and_saves_it_later(tmp_path)
     refreshed, page = [], []
     fake = SimpleNamespace(lib=app_lib, _unsaved_plays=[(tid, 1000.0)], _plays_retry_at=0.0,
                            tree=SimpleNamespace(exists=lambda iid: False), _refresh_history=lambda: refreshed.append(1),
-                           view=SimpleNamespace(get=lambda: "playlists"), pl_page=SimpleNamespace(
-                               refresh=lambda: page.append(app_lib.history_count())))
+                           _refresh_page=lambda: page.append(app_lib.history_count()))
     gui.App._save_plays(fake)
     assert fake._unsaved_plays == [(tid, 1000.0)] and fake._plays_retry_at > time.monotonic()
     assert app_lib.history_count() == 0 and page == []
@@ -3166,15 +3165,15 @@ def test_album_and_year_survive_a_file_without_tags_and_an_older_library_gets_th
     db = tmp_path / "old.db"
     Library(db).close()
     c = sqlite3.connect(db)
-    for col in ("album", "year", "tags_path"):
+    for col in ("album", "year", "tags_path", "track_no"):
         c.execute(f"ALTER TABLE tracks DROP COLUMN {col}")
     c.close()
     lib_ = Library(db)
     t = lib_.upsert_track("A", "S", local_path="x.mp3")
-    files.save_details(lib_, [(t, "x.mp3", "Album", "1999", 5.0), (t, "other.mp3", "Wrong", "1", 1.0)])
+    files.save_details(lib_, [(t, "x.mp3", "Album", "1999", 3, 5.0), (t, "other.mp3", "Wrong", "1", 1, 1.0)])
     lib_.conn.execute("UPDATE tracks SET local_path='y.mp3'")
     assert files.unread_details(lib_) == [(t, "y.mp3")]
-    files.save_details(lib_, [(t, "y.mp3", None, None, None)])
+    files.save_details(lib_, [(t, "y.mp3", None, None, None, None)])
     r = _row(lib_, t)
     assert (r["album"], r["year"], r["duration"]) == ("Album", "1999", 5.0) and not files.unread_details(lib_)
     lib_.close()
@@ -3223,3 +3222,93 @@ def test_dragging_a_heading_moves_its_column_and_a_click_still_sorts(tmp_path, m
     assert [str(c) for c in again.tree["displaycolumns"]] == order
     again._reset_columns()
     assert [str(c) for c in again.tree["displaycolumns"]] == before
+
+
+def _album_library(db, root):
+    """Two artists' "Greatest Hits", a soundtrack, and files in nested folders. {title: id}"""
+    lib_ = Library(db)
+    ids = {}
+    for n, (artist, title, album, number, where) in enumerate([
+            ("Queen", "Second", "Greatest Hits", 2, "rock/queen"), ("Queen, Bowie", "First", "Greatest Hits", 1, "rock/queen"),
+            ("Cartola", "Alvorada", "Greatest Hits", 1, "samba"),
+            ("X", "s1", "The Film", 1, "2024"), ("Y", "s2", "The Film", 2, "2024"), ("Z", "s3", "The Film", 3, "2024"),
+            ("W", "Loose", None, None, "")]):
+        path = root / where / f"{n}.mp3"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+        ids[title] = lib_.upsert_track(artist, title, local_path=str(path), duration=60)
+        lib_.conn.execute("UPDATE tracks SET album=?, track_no=?, tags_path=local_path WHERE id=?",
+                          (album, number, ids[title]))
+    lib_.conn.commit()
+    return lib_, ids
+
+
+def test_albums_and_folders_group_the_songs(tmp_path):
+    from musiclib import browse
+
+    root = tmp_path / "Songs"
+    lib_, ids = _album_library(tmp_path / "l.db", root)
+    titles = {k: [r["title"] for r in rows] for k, rows in browse.album_songs(lib_).items()}
+    assert titles == {("greatest hits", "queen"): ["First", "Second"], ("greatest hits", "cartola"): ["Alvorada"],
+                      ("the film", browse.VARIOUS): ["s1", "s2", "s3"]}
+    rows = {r["name"]: r for r in browse.summaries(lib_, "folder")}
+    assert {n: r["songs"] for n, r in rows.items()} == {  # "rock" holds only "queen": it would say the same
+        str(root): 7, os.path.join("rock", "queen"): 2, "samba": 1, "2024": 3}
+    film = next(r for r in browse.summaries(lib_, "album") if r["name"] == "The Film")
+    assert film["artist"] == browse.VARIOUS and film["seconds"] == 180
+    row = _row(lib_, ids["First"])
+    assert browse.key_of(lib_, "album", row) == ("greatest hits", "queen")
+    assert browse.key_of(lib_, "folder", row) == str(root / "rock" / "queen")
+    assert browse.key_of(lib_, "album", _row(lib_, ids["Loose"])) is None
+    lib_.close()
+
+
+def test_browsing_by_album_and_folder_in_the_app(tmp_path, make_app, monkeypatch):
+    db, root = tmp_path / "l.db", tmp_path / "Songs"
+    lib_, ids = _album_library(db, root)
+    lib_.create_playlist("Mine", [ids["Loose"]])
+    lib_.close()
+    app = make_app(db)
+    errors = []
+    app.report_callback_exception = lambda *a: errors.append(a)
+    shown = lambda: [r["title"] for r in app._shown]  # noqa: E731
+    heading = lambda c: app.tree.heading(c, "text")  # noqa: E731
+    assert heading("artist") == "Artist▲" and heading("title") == "Title"
+    app._sort_by("title")
+    app._sort_by("title")
+    assert heading("title") == "Title▼" and heading("artist") == "Artist"
+
+    app.search.set("film")  # only in the album's name
+    app._search_now()
+    assert sorted(shown()) == ["s1", "s2", "s3"]
+
+    app.set_view("albums")
+    page = app.pages["albums"]
+    assert len(page.rows) == 3 and not app._songs_view.winfo_ismapped()
+    page.tree.selection_set(next(i for i, r in page.rows.items() if r["artist"].startswith("Queen")))
+    page.open_selected()
+    app.update()
+    assert app.view.get() == "songs" and shown() == ["First", "Second"] and heading("order") == "#▲"
+    assert app._group_bar.winfo_ismapped() and "Greatest Hits" in app._group_text.get()
+    app._close_group()
+    app.update()
+    assert len(shown()) == 7 and not app._group_bar.winfo_ismapped()
+
+    app.open_group("folder", str(root / "2024"))
+    assert shown() == ["s1", "s2", "s3"]
+    app.playlist.set("Mine")  # choosing a playlist leaves the folder
+    app.refresh()
+    app.update()
+    assert shown() == ["Loose"] and not app._group_bar.winfo_ismapped()
+
+    app.set_view("folders")
+    page = app.pages["folders"]
+    page.filter.set("SAMBA")
+    assert [r["name"] for r in page.rows.values()] == ["samba"]
+    page.sort_by("songs")
+    queued = []
+    monkeypatch.setattr(app, "_queue_add", lambda rows, where: queued.append(([r["title"] for r in rows], where)))
+    app.play_groups("folder", [str(root / "samba"), str(root / "rock" / "queen")], "last")
+    assert queued == [(["Alvorada", "Second", "First"], "last")] and not errors
+    app._close()
+    assert make_app(db).view.get() == "folders"  # the page is kept

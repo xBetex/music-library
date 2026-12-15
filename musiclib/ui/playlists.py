@@ -68,7 +68,9 @@ class Playlists:
         m.add_separator()
         m.add_command(label="Open in Spotify / YouTube", command=self.open_song_online)
         m.add_command(label="Copy link(s)", command=self.copy_links)
-        self._add_show_file(m, next((r for r in rows if str(r["id"]) == iid), rows[0]))
+        clicked = next((r for r in rows if str(r["id"]) == iid), rows[0])
+        self._add_group_menus(m, clicked)
+        self._add_show_file(m, clicked)
         m.add_separator()
         todo = [r for r in rows if not r["local_path"]]
         m.add_command(label="Download song" if len(todo) == 1 else f"Download {len(todo)} songs",

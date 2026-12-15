@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import menus, playlist_page, smart, theme, tray
+from . import browse, menus, playlist_page, smart, theme, tray
 from . import player as audio
 from .db import Library, beside, default_path
 from .ui import placement
@@ -62,7 +62,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._unsaved_plays = []     # (track id, time) of listens the database was too busy to take yet
         self._base = None            # ((playlist, owner, show), rows read, sort, those rows sorted): searched
         self._stats = None           # the library's counts for the status line, read with those rows
-        self._hay = {}               # track id -> (artist, title, folded text the search looks in)
+        self._group = None           # ("album" or "folder", key) the song list is narrowed to (open_group)
+        self._hay = {}               # track id -> (artist, title, album, folded text the search looks in)
         self._warm_after = None      # the next batch of search texts made while idle (_warm_search)
         self._pl_fold = {}           # playlist -> its folded "name owner", for the searches and filters
         self._searched = ""          # the search text the song list shows
@@ -129,34 +130,34 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
 
         self._top_row = row = ttk.Frame(self, padding=(10, 10, 10, 4))
         row.pack(side="top", fill="x")
-        # Songs | Playlists: which page fills the main area; each brings its own bar of filters
-        self.view = tk.StringVar(value="playlists" if self.lib.get_setting("view") == "playlists" else "songs")
+        # Songs | Playlists | Albums | Folders: which page fills the main area; each brings its own bar of filters
+        self.view = tk.StringVar(value=self.lib.get_setting("view") or "songs")
         switch = ttk.Frame(row)
         switch.pack(side="left", padx=(0, 14))
-        for text, val in (("Songs", "songs"), ("Playlists", "playlists")):
+        for text, val in (("Songs", "songs"), ("Playlists", "playlists"), ("Albums", "albums"), ("Folders", "folders")):
             ttk.Radiobutton(switch, text=text, value=val, variable=self.view, style="Seg.TRadiobutton",
                             takefocus=False, command=self._show_view).pack(side="left")
         self._songs_bar = top = ttk.Frame(row)
+        self.search = tk.StringVar()
+        self.search_entry = ttk.Entry(top, textvariable=self.search, width=20)
+        self.search_entry.pack(side="right")
+        self.search_entry.bind("<KeyRelease>", self._search_soon)
+        self.search_entry.bind("<Return>", lambda ev: self._search_now())
+        ttk.Label(top, text="Search", style="Dim.TLabel").pack(side="right", padx=(12, 6))
         ttk.Label(top, text="Playlist", style="Dim.TLabel").pack(side="left")
         self.playlist = tk.StringVar(value="(all)")
-        self.pl_box = ttk.Combobox(top, textvariable=self.playlist, state="readonly", width=34)
-        self.pl_box.pack(side="left", padx=(4, 10))
+        self.pl_box = ttk.Combobox(top, textvariable=self.playlist, state="readonly", width=8)
+        self.pl_box.pack(side="left", padx=(4, 10), fill="x", expand=True)
         self.pl_box.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Label(top, text="Owner", style="Dim.TLabel").pack(side="left")
         self.owner = tk.StringVar(value="(all)")
-        self.owner_box = ttk.Combobox(top, textvariable=self.owner, state="readonly", width=24)
-        self.owner_box.pack(side="left", padx=(4, 10))
+        self.owner_box = ttk.Combobox(top, textvariable=self.owner, state="readonly", width=8)
+        self.owner_box.pack(side="left", padx=(4, 10), fill="x", expand=True)
         self.owner_box.bind("<<ComboboxSelected>>", lambda e: self._owner_changed())
         show = self.lib.get_setting("show")
         self.show = tk.StringVar(value=show if show in ("local", "missing") else "all")
         for text, val in (("All", "all"), ("Local", "local"), ("Missing", "missing")):
             ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self._show_changed).pack(side="left", padx=3)
-        self.search = tk.StringVar()
-        self.search_entry = ttk.Entry(top, textvariable=self.search, width=30)
-        self.search_entry.pack(side="right")
-        self.search_entry.bind("<KeyRelease>", self._search_soon)
-        self.search_entry.bind("<Return>", lambda ev: self._search_now())
-        ttk.Label(top, text="Search", style="Dim.TLabel").pack(side="right", padx=(0, 6))
 
         body = ttk.Frame(self)
         body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 6))
@@ -185,6 +186,13 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._init_columns()
         sb = SideScroll(center, self.tree.yview, lambda: self.p, self._scrolled_to)
         self.tree.set_scroll_command(sb.set)
+        self._songs_scroll = sb
+        self._group_bar = ttk.Frame(center)  # shown while the list is narrowed to an album or a folder
+        self._group_text = tk.StringVar()
+        ttk.Button(self._group_bar, text="Show all songs", style="Side.TButton", command=self._close_group).pack(side="right")
+        ttk.Label(self._group_bar, textvariable=self._group_text).pack(side="left")
+        for choice in (self.playlist, self.owner):
+            choice.trace_add("write", self._end_group)
         sb.pack(side="right", fill="y")  # before the table, whose columns may ask for more room than there is
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<Double-1>", lambda e: self.play_selected())
@@ -193,6 +201,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.tree.bind("<Button-3>", self._tree_menu)
         self._tree_tags()
         self.pl_page = playlist_page.PlaylistsPage(self, row, main)
+        self.pages = {"playlists": self.pl_page, "albums": browse.BrowsePage(self, "album", row, main),
+                      "folders": browse.BrowsePage(self, "folder", row, main)}
+        if self.view.get() not in self.pages:
+            self.view.set("songs")
 
         def section(text):
             ttk.Label(actions, text=text.upper(), style="Section.TLabel").pack(anchor="w", pady=(8, 2))
@@ -302,6 +314,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                           command=self._show_view)
         m.add_radiobutton(label="Playlists", variable=self.view, value="playlists", accelerator="Ctrl+2",
                           command=self._show_view)
+        m.add_radiobutton(label="Albums", variable=self.view, value="albums", accelerator="Ctrl+3",
+                          command=self._show_view)
+        m.add_radiobutton(label="Folders", variable=self.view, value="folders", accelerator="Ctrl+4",
+                          command=self._show_view)
         m.add_separator()
         columns = self._new_menu()
         columns.postcommand = lambda: self._fill_columns_menu(columns)
@@ -347,6 +363,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.bind_all("<space>", self._space)
         self.bind_all("<Control-Key-1>", lambda e: self.set_view("songs"))
         self.bind_all("<Control-Key-2>", lambda e: self.set_view("playlists"))
+        self.bind_all("<Control-Key-3>", lambda e: self.set_view("albums"))
+        self.bind_all("<Control-Key-4>", lambda e: self.set_view("folders"))
         self.bind_all("<Control-Right>", lambda e: self.player.next())
         self.bind_all("<Control-Left>", lambda e: self.player.previous())
         # the same Ctrl+Alt+arrows as the global hotkeys, for when those are off or unavailable
@@ -388,7 +406,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.lib.set_setting("theme", self.theme_name)
         self.p = theme.apply(self, self.theme_name)
         self._tree_tags()
-        self.pl_page.restyle()
+        for page in self.pages.values():
+            page.restyle()
         theme.title_bar(self, self.p)
         for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
             if isinstance(w, tk.Toplevel) and not w.overrideredirect():
