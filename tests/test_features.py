@@ -3122,7 +3122,17 @@ def test_the_song_list_has_columns_to_choose_and_reads_album_and_year_from_the_f
     app._columns_changed()
     app.update()
     assert "path" in shown() and "owner" not in shown()
-    assert sum(app.tree.column(c, "width") for c in shown()) <= app.tree.winfo_width()
+    app._column_on["owner"].set(True)
+    app._column_on["year"].set(True)
+    for size in ("1000x640", "1400x700"):  # every column fits, in the narrowest window too
+        app.geometry(size)
+        _wait(app, 0.2)
+        app._apply_columns()
+        widths = [app.tree.column(c, "width") for c in shown()]
+        assert len(widths) == 13 and sum(widths) <= app.tree.winfo_width() and min(widths) >= 30
+    app._column_on["owner"].set(False)
+    app._column_on["year"].set(False)
+    app._columns_changed()
     from types import SimpleNamespace
 
     from musiclib import menus

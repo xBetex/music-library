@@ -242,14 +242,15 @@ class MainArea:
         width = {n: self.tree.column(n, "width") for n in shown}
         sharing = [n for n, _, _, _, shares, _ in COLUMNS if shares and n in shown]
         left = room - 4 - sum(w for n, w in width.items() if n not in sharing)
+        least = max(30, min(MIN_SHARED, left // max(1, len(sharing))))  # less in a window too narrow for that
         while sharing:
             total = sum(width[n] for n in sharing)
-            small = [n for n in sharing if width[n] * left / total < MIN_SHARED]
+            small = [n for n in sharing if width[n] * left / total < least]
             for n in small or sharing:
-                self.tree.column(n, width=MIN_SHARED if small else int(width[n] * left / total))
+                self.tree.column(n, width=least if small else int(width[n] * left / total))
             if not small:
                 break
-            left -= MIN_SHARED * len(small)
+            left -= least * len(small)
             sharing = [n for n in sharing if n not in small]
 
     def _fill_columns_menu(self, m):
