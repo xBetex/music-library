@@ -174,7 +174,7 @@ class BrowsePage:
             self.tree.focus(keep[0])
         self.tree.yview_moveto(top)
         self.app.status.set(f"{len(shown)} {self.kind}(s) shown" if self._all else
-                            f"No {self.kind}s yet: they come from the songs' files (Library > Scan folder...)")
+                            f"No {self.kind}s yet: they come from the songs' files (File > Scan folder...)")
         self.show_detail()
 
     def selected(self):

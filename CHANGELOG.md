@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- README: the desktop app's part is in sections now, with new screenshots.
+- An empty Albums or Folders page names the right menu for scanning: *File > Scan folder...*.
+
 ## 0.9.7 - 2026-12-15
 - Two new pages beside Songs and Playlists: *Albums* (Ctrl+3) and *Folders* (Ctrl+4). Double-click one to see it in the
   song list, or right-click to play or queue it. An album plays in track order; a folder includes the folders inside it.
