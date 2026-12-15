@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6 - 2026-12-15
+- Drag a column heading in the song list to move the column; the order is kept. *Reset columns*, in the headings'
+  right-click menu, brings back the usual columns, order and widths.
+
 ## 0.9.5 - 2026-12-15
 - New columns in the song list: Album, Year, Duration, Date added and File path. Right-click the column headings (or
   View > *Columns in the song list*) to choose the ones that show; the choice is kept. They all sort, songs without a

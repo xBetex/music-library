@@ -3178,3 +3178,48 @@ def test_album_and_year_survive_a_file_without_tags_and_an_older_library_gets_th
     r = _row(lib_, t)
     assert (r["album"], r["year"], r["duration"]) == ("Album", "1999", 5.0) and not files.unread_details(lib_)
     lib_.close()
+
+
+def test_dragging_a_heading_moves_its_column_and_a_click_still_sorts(tmp_path, make_app):
+    db = tmp_path / "l.db"
+    app = make_app(db)
+    app.set_view("songs")
+    tree = app.tree
+    assert _wait_until(app, lambda: tree.identify_region(60, 15) == "heading")
+    shown = lambda: [str(c) for c in tree["displaycolumns"]]  # noqa: E731
+
+    def middle(col):
+        i = shown().index(col)
+        return int(sum(app._column_edges()[i:i + 2]) / 2)
+
+    def mouse(x0, x1):
+        tree.event_generate("<ButtonPress-1>", x=x0, y=15)
+        for x in (x0, (x0 + x1) // 2, x1):
+            tree.event_generate("<B1-Motion>", x=x, y=15, rootx=x, rooty=15)
+        app.update()
+        assert bool(app._column_line.winfo_ismapped()) == (abs(x1 - x0) >= 8)  # the line where it would go
+        tree.event_generate("<ButtonRelease-1>", x=x1, y=15)
+        _wait(app, 0.05)
+
+    errors = []
+    app.report_callback_exception = lambda *a: errors.append(a)
+    before, sort = shown(), app._sort
+    mouse(middle("duration"), int(app._column_edges()[shown().index("artist")]) + 2)
+    assert shown() == ["order", "duration", "artist"] + [c for c in before if c not in ("order", "duration", "artist")]
+    assert app._sort == sort and not app._column_line.winfo_ismapped()
+    mouse(middle("artist"), int(app._column_edges()[-1]))
+    assert shown()[-1] == "artist" and app._sort == sort
+    mouse(middle("title"), middle("title") + 2)  # a click with a shaky hand
+    assert app._sort[0] == "title" and shown()[-1] == "artist" and not errors
+
+    app._column_on["duration"].set(False)  # hidden and shown again, it is where it was put
+    app._columns_changed()
+    app._column_on["duration"].set(True)
+    app._columns_changed()
+    order = shown()
+    assert order[1] == "duration"
+    app._close()
+    again = make_app(db)
+    assert [str(c) for c in again.tree["displaycolumns"]] == order
+    again._reset_columns()
+    assert [str(c) for c in again.tree["displaycolumns"]] == before

@@ -11,7 +11,7 @@ from .common import SEARCH_PAUSE_MS, SMART, WARM_BATCH, WARM_EVERY_MS, YOURS, _m
 from .side_scroll import place_text
 
 
-# The song list's columns, in the order shown: name, menu text, width, alignment, whether it shares the window's
+# The song list's columns, in the order they have until you drag them: name, menu text, width, alignment, whether it shares the window's
 # width with the others like it, and whether it shows until you choose. Title always shows.
 COLUMNS = (
     ("order", "# (place in the playlist)", 46, "e", False, True),
@@ -214,6 +214,14 @@ class MainArea:
         except (ValueError, TypeError):
             chosen = {name for name, *_, on in COLUMNS if on}
         self._column_on = {name: tk.BooleanVar(self, value=name in chosen) for name, *_ in COLUMNS if name != "title"}
+        self._column_order = [name for name, *_ in COLUMNS]
+        try:
+            saved = [n for n in json.loads(self.lib.get_setting("column_order") or "") if n in self._column_order]
+        except (ValueError, TypeError):
+            saved = []
+        if len(saved) == len(set(saved)) == len(COLUMNS):  # else another version's columns: the usual order
+            self._column_order = saved
+        self._heading_drag = None  # [column, x of the press, where it would go or None] (_heading_press)
         for name, text, width, anchor, *_ in COLUMNS:
             heading = {"order": "#", "added": "Added"}.get(name, text)
             self.tree.heading(name, text=heading, command=lambda c=name: self._sort_by(c))
@@ -227,7 +235,7 @@ class MainArea:
         self._apply_columns()
 
     def _apply_columns(self):
-        self.tree.configure(displaycolumns=[n for n, *_ in COLUMNS if n == "title" or self._column_on[n].get()])
+        self.tree.configure(displaycolumns=[n for n in self._column_order if n == "title" or self._column_on[n].get()])
         self._fitted = None
         self._fit_columns()
 
@@ -255,9 +263,81 @@ class MainArea:
 
     def _fill_columns_menu(self, m):
         m.delete(0, "end")
-        for name, text, *_ in COLUMNS:
+        texts = {name: text for name, text, *_ in COLUMNS}
+        for name in self._column_order:
             if name != "title":
-                m.add_checkbutton(label=text, variable=self._column_on[name], command=self._columns_changed)
+                m.add_checkbutton(label=texts[name], variable=self._column_on[name], command=self._columns_changed)
+        m.add_separator()
+        m.add_command(label="(drag a heading to move its column)", state="disabled")
+        m.add_command(label="Reset columns", command=self._reset_columns)
+
+    def _reset_columns(self):
+        """The columns, their order and their widths as they come."""
+        self._column_order = [name for name, *_ in COLUMNS]
+        for name, _, width, _, _, on in COLUMNS:
+            self.tree.column(name, width=width)
+            if name != "title":
+                self._column_on[name].set(on)
+        self.lib.set_setting("column_order", "")
+        self._columns_changed()
+
+    # ---- dragging a heading to move its column ----
+    def _init_heading_drag(self):
+        self._column_line = tk.Frame(self.tree, width=3)
+        self.tree.bind("<ButtonPress-1>", self._heading_press, add="+")
+        self.tree.bind("<B1-Motion>", self._heading_motion, add="+")
+        self.tree.bind("<ButtonRelease-1>", self._heading_release, add="+")
+
+    def _heading_press(self, e):
+        self._heading_drag = None
+        if self.tree.identify_region(e.x, e.y) == "heading":  # between two headings ("separator") it resizes
+            shown = [str(c) for c in self.tree["displaycolumns"]]
+            n = int(self.tree.identify_column(e.x)[1:]) - 1
+            if 0 <= n < len(shown):
+                self._heading_drag = [shown[n], e.x, None]
+
+    def _heading_motion(self, e):
+        if self._heading_drag is None:
+            return None
+        name, x0, at = self._heading_drag
+        if at is None and abs(e.x - x0) < 8:
+            return None  # still a click
+        edges = self._column_edges()
+        at = min(range(len(edges)), key=lambda i: abs(edges[i] - e.x))
+        self._heading_drag[2] = at
+        self.tree.tk.call(self.tree, "heading", name, "state", "!pressed")  # so that letting go does not also sort
+        self._column_line.configure(bg=self.p["accent"])
+        self._column_line.place(x=min(max(0, edges[at] - 1), self.tree.winfo_width() - 3), y=0, relheight=1)
+        self._column_line.lift()
+        self.tree.configure(cursor="sb_h_double_arrow")
+        return "break"
+
+    def _heading_release(self, _e):
+        drag, self._heading_drag = self._heading_drag, None
+        if drag is not None and drag[2] is not None:
+            self._column_line.place_forget()
+            self.tree.configure(cursor="")
+            self._move_column(drag[0], drag[2])
+
+    def _column_edges(self):
+        """Where each column shown starts, and where the last one ends (x in the table)."""
+        edges = [0]
+        for c in self.tree["displaycolumns"]:
+            edges.append(edges[-1] + self.tree.column(c, "width"))
+        scrolled = self.tree.xview()[0] * edges[-1]
+        return [x - scrolled for x in edges]
+
+    def _move_column(self, name, at):
+        """Put a column before the `at`th of those shown (after the last one if `at` is their number). The hidden
+        columns keep their places, so one switched on again comes back where it was."""
+        shown = [str(c) for c in self.tree["displaycolumns"]]
+        if at in (shown.index(name), shown.index(name) + 1):
+            return  # where it is already
+        order = [n for n in self._column_order if n != name]
+        order.insert(order.index(shown[at]) if at < len(shown) else order.index(shown[-1]) + 1, name)
+        self._column_order = order
+        self.lib.set_setting("column_order", json.dumps(order))
+        self._apply_columns()
 
     def _columns_menu(self, event):
         m = self._new_menu()

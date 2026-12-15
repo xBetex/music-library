@@ -20,6 +20,7 @@ class DragDrop:
         self.tree.bind("<ButtonPress-1>", self._tree_press)
         self.tree.bind("<B1-Motion>", self._tree_motion)
         self.tree.bind("<ButtonRelease-1>", self._tree_release)
+        self._init_heading_drag()  # on the same mouse events, for the presses that are not on a song
         self.tree.bind("<Alt-Up>", lambda e: self._nudge(-1))
         self.tree.bind("<Alt-Down>", lambda e: self._nudge(1))
         self.queue_list.bind("<ButtonPress-1>", self._queue_press, add="+")
