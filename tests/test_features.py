@@ -1,3 +1,4 @@
+import io
 import json
 import math
 import os
@@ -3312,3 +3313,95 @@ def test_browsing_by_album_and_folder_in_the_app(tmp_path, make_app, monkeypatch
     assert queued == [(["Alvorada", "Second", "First"], "last")] and not errors
     app._close()
     assert make_app(db).view.get() == "folders"  # the page is kept
+
+
+def test_the_albums_page_shows_a_grid_of_covers(tmp_path, make_app, monkeypatch):
+    image = pytest.importorskip("PIL.Image")
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from musiclib.ui import cover_grid
+
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    for n in range(300):
+        tid = lib_.upsert_track(f"Artist {n:03}", "Song", local_path=str(tmp_path / f"{n:03}.mp3"), duration=60)
+        lib_.conn.execute("UPDATE tracks SET album=?, year=?, tags_path=local_path WHERE id=?",
+                          (f"Album {n:03}" + " with a very long name" * (n == 1), str(1700 + n), tid))
+    lib_.conn.commit()
+    lib_.close()
+    buf = io.BytesIO()
+    image.new("RGB", (400, 300), (200, 30, 30)).save(buf, "PNG")
+    read = []
+
+    def cover(path):
+        read.append(path)
+        return {"000": None, "002": b"not a picture"}.get(Path(path).stem, buf.getvalue())
+
+    monkeypatch.setattr(tags, "read_cover", cover)
+    monkeypatch.setattr("musiclib.ui.library_tools.LibraryTools._check_files_soon", lambda *a, **k: None)
+    app = make_app(db)
+    errors = []
+    app.report_callback_exception = lambda *a: errors.append(a)
+    app.set_view("albums")
+    page = app.pages["albums"]
+    grid = page.grid
+    assert not grid.winfo_ismapped() and read == []  # the table, until you choose
+    page.look.set("covers")
+    page._look_changed()
+    app.update()
+    assert grid.winfo_ismapped() and not page.tree.winfo_ismapped()
+    ids = list(page.rows)
+    assert _wait_until(app, lambda: all(grid._items[n][3] in grid._images for n in grid._cells))
+    assert len(read) < 60  # only those on screen
+    files = [grid._items[n][3] for n in range(3)]
+    assert grid._images[files[0]] is None and grid._images[files[2]] is None  # no cover, a damaged one
+    assert grid._images[files[1]].width() == cover_grid.SIZE
+    texts = [grid.itemcget(i, "text") for i in grid.find_withtag("c1") if grid.type(i) == "text"]
+    assert texts[0].endswith("…") and texts[1] == "Artist 001 · 1701"
+
+    def click(n, state=0):
+        x, y = grid._place(n)
+        grid._press(SimpleNamespace(x=x + 20, y=y + 20 - int(grid.canvasy(0)), state=state))
+
+    click(1)
+    assert [r["artist"] for r in page.selected()] == ["Artist 001"] and "Artist 001" in app.detail.get()
+    click(3, state=0x1)
+    assert len(page.selected()) == 3
+    click(2, state=0x4)
+    assert page.tree.selection() == (ids[1], ids[3]) and grid._selected == {ids[1], ids[3]}
+
+    grid._key(len(ids), False)  # End
+    app.update()
+    assert page.tree.selection() == (ids[-1],) and 299 in grid._cells and len(grid._cells) < 60
+    assert _wait_until(app, lambda: grid._images.get(grid._items[299][3]))
+    page._sort_chosen("year")
+    page.sort_by("year")
+    assert page._sort_box.get() == "Year" and page._sort_way.cget("text") == "▼"
+    assert grid._items[0][2] == "Artist 299 · 1999" and [r["year"] for r in page.selected()] == ["1999"]
+    assert grid.canvasy(0) == 0  # sorted: from the top again
+    page.filter.set("artist 299")
+    app.update()
+    assert len(grid._items) == 1 and grid._cells == {0}
+    page.filter.set("")
+    app.update()
+    grid.yview_moveto(0.5)
+    first = grid.first_shown()
+    assert first > 50
+    for across in (2, 7):  # narrower, wider: the same albums stay on screen
+        grid.winfo_width = lambda across=across: across * cover_grid.CELL_W + 5
+        grid._layout()
+        assert grid._across == across and first in grid._cells and first - grid.first_shown() < across
+        first = grid.first_shown()
+    del grid.winfo_width
+    grid._layout()
+    app.toggle_theme()
+    app.update()
+    assert grid.cget("bg") == app.p["surface"]
+    grid._key(-len(ids), False)  # Home
+    page.open_selected()
+    assert app.view.get() == "songs" and [r["artist"] for r in app._shown] == ["Artist 299"] and not errors
+    app.set_view("albums")
+    app._close()
+    again = make_app(db).pages["albums"]  # the choice is kept
+    assert again.look.get() == "covers" and again.grid.winfo_manager() and not again.tree.winfo_manager()

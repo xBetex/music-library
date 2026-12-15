@@ -24,7 +24,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Global hotkeys** (Windows): `Ctrl+Alt` + arrows play/pause, skip and pick a random song while another window has focus.
 - **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, keep them in any order, drag and drop songs between the list, the queue and your playlists, and preview the cover of the selected song.
 - **Albums and Folders pages**: browse the library by album (in track order) or by the folder the files are in, and play
-  or queue a whole one.
+  or queue a whole one; the albums can show as a grid of covers.
 - **A song list for big libraries**: every song in one list that stays quick with tens of thousands, with columns you
   choose, reorder and sort, and a search that ignores accents and word order.
 - **Playlists page**: every playlist in one sortable table with its songs, how many still have no file, its length,
@@ -109,9 +109,10 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 - **Big libraries**: the list shows every song but draws only the rows on screen, so 40,000 songs scroll as quickly as 40. The scrollbar keeps a handle you can grab, goes where you click it, and says where you are while you drag it.
 
 ### Albums and Folders
-![The Albums page](docs/screenshot-albums.png)
+![The Albums page, as a grid of covers](docs/screenshot-albums.png)
 
 Each page is a sortable table with a filter box. Double-click a row (or press `Enter`) to see its songs in the song list, where *Show all songs* goes back; right-click to play it, play it next or add it to the queue, several at once if you like.
+- **Covers**: *Table | Covers* above the albums switches to a grid of their covers, read from the songs' files as you scroll; the *Sort* box orders it.
 - An **album** plays in track order. Two artists' *Greatest Hits* stay apart, and a soundtrack or compilation with many artists is one album.
 - A **folder** includes the folders inside it. Only songs with a file are in one.
 
@@ -203,7 +204,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, and global hotkeys (Windows).
 

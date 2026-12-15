@@ -1,7 +1,8 @@
 """The Albums and Folders pages: the library's songs grouped by album and by the folder their files are in.
 
 Each is one sortable table in the main area, like the Playlists page. Double-click (or Enter) shows the album or the
-folder in the song list; the right-click menu plays or queues it. The data part needs no window.
+folder in the song list; the right-click menu plays or queues it. The albums can also show as a grid of covers
+(ui/cover_grid.py), which shares the table's order, filter and selection. The data part needs no window.
 """
 import os
 import re
@@ -12,6 +13,7 @@ from tkinter import ttk
 from .files import FILE_MANAGER
 from .normalize import fold, has_words, search_words
 from .playlist_page import fmt_last, fmt_length
+from .ui import cover_grid
 from .ui.side_scroll import SideScroll, place_text
 
 VARIOUS = "Various artists"
@@ -98,7 +100,8 @@ def summaries(lib, kind):
         artist = "" if kind == "folder" else VARIOUS if key[1] == VARIOUS else \
             Counter(r["artist"] for r in rows).most_common(1)[0][0]
         years = Counter(r["year"] for r in rows if r["year"])
-        out.append(dict(kind=kind, key=key, name=name, artist=artist, year=years.most_common(1)[0][0] if years else "",
+        files = tuple(r["local_path"] for r in rows if r["local_path"])[:cover_grid.TRIES]
+        out.append(dict(kind=kind, key=key, name=name, files=files, artist=artist, year=years.most_common(1)[0][0] if years else "",
                         songs=len(rows), missing=sum(1 for r in rows if not r["local_path"]),
                         seconds=sum(r["duration"] or 0 for r in rows), plays=sum(r["play_count"] or 0 for r in rows),
                         last_played=max((r["last_played"] or 0 for r in rows), default=0)))
@@ -114,7 +117,7 @@ class BrowsePage:
         self._all, self.rows = [], {}
         self.bar = bar = ttk.Frame(bar_parent)
         self.filter = tk.StringVar()
-        ttk.Entry(bar, textvariable=self.filter, width=30).pack(side="right")
+        ttk.Entry(bar, textvariable=self.filter, width=24).pack(side="right")
         ttk.Label(bar, text="Filter", style="Dim.TLabel").pack(side="right", padx=(0, 6))
         self.filter.trace_add("write", lambda *a: self.redraw())
         self.frame = frame = ttk.Frame(body_parent)
@@ -123,27 +126,106 @@ class BrowsePage:
         for c, text, width, anchor in self.columns:
             tree.heading(c, text=text, command=lambda c=c: self.sort_by(c))
             tree.column(c, width=width, anchor=anchor, stretch=c in ("name", "artist"))
-        sb = SideScroll(frame, tree.yview, lambda: app.p, self._scrolled_to)
+        self._scroll = sb = SideScroll(frame, tree.yview, lambda: app.p, self._scrolled_to)
         tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
+        self.grid = None
+        self.look = tk.StringVar(value="table")  # or "covers"
+        if kind == "album" and cover_grid.available():
+            self._add_covers()
         tree.bind("<Double-1>", self._double)
         tree.bind("<Return>", lambda e: self.open_selected())
-        tree.bind("<Button-3>", self._menu)
+        tree.bind("<Button-3>", lambda e: self._menu(e, tree.identify_row(e.y)))
         tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
         self.restyle()
+        self._show_look()
+
+    # ---- the covers ----
+    def _add_covers(self):
+        """The grid, the switch between it and the table, and its Sort box (the table has its headings for that)."""
+        self.grid = cover_grid.CoverGrid(self.frame, lambda: self.app.p, self._select, self.open_selected,
+                                         lambda e: self._menu(e, self.grid.at(e.x, e.y)))
+        if self.app.lib.get_setting("albums_look") == "covers":
+            self.look.set("covers")
+        switch = ttk.Frame(self.bar)
+        switch.pack(side="left", padx=(0, 12))
+        for text, value in (("Table", "table"), ("Covers", "covers")):
+            ttk.Radiobutton(switch, text=text, value=value, variable=self.look, style="Seg.TRadiobutton",
+                            takefocus=0, command=self._look_changed).pack(side="left")
+        self._sorting = ttk.Frame(self.bar)
+        ttk.Label(self._sorting, text="Sort", style="Dim.TLabel").pack(side="left", padx=(0, 6))
+        names = {text: c for c, text, *_ in self.columns}
+        self._sort_box = ttk.Combobox(self._sorting, values=list(names), state="readonly", width=11)
+        self._sort_box.pack(side="left")
+        self._sort_box.bind("<<ComboboxSelected>>", lambda e: self._sort_chosen(names[self._sort_box.get()]))
+        self._sort_way = ttk.Button(self._sorting, width=2, style="Side.TButton", takefocus=0,
+                                    command=lambda: self.sort_by(self._sort[0]))
+        self._sort_way.pack(side="left", padx=(4, 0))
+
+    def _sort_chosen(self, col):
+        if col != self._sort[0]:
+            self.sort_by(col)
+        self.focus()
+
+    def _look_changed(self):
+        self.app.lib.set_setting("albums_look", self.look.get())
+        self._show_look()
+        self.focus()
+
+    def _show_look(self):
+        """Put the table or the grid in the page, at the selected album."""
+        covers = self.look.get() == "covers"
+        for w in (self.tree, self.grid, self._sorting) if self.grid else ():
+            w.pack_forget()
+        shown = self.grid if covers else self.tree
+        self._scroll.command = shown.yview
+        if self.grid:
+            self.tree.configure(yscrollcommand="" if covers else self._scroll.set)
+            self.grid.set_scroll_command(self._scroll.set if covers else lambda *_: None)
+        if covers:
+            self._sorting.pack(side="left")
+        shown.pack(side="left", fill="both", expand=True)
+        self._fill_covers()
+        shown.update_idletasks()
+        self._scroll.set(*shown.yview())
+        chosen = self.tree.selection()
+        if chosen:
+            shown.see(chosen[0])
+
+    def _fill_covers(self):
+        if self.look.get() == "covers":
+            self._sort_box.set(next(text for c, text, *_ in self.columns if c == self._sort[0]))
+            self._sort_way.configure(text="▼" if self._sort[1] else "▲")
+            self.grid.set_items([(i, r["name"], " · ".join(str(x) for x in (r["artist"], r["year"]) if x), r["files"])
+                                 for i, r in self.rows.items()], self.tree.selection())
+
+    def _select(self, ids):
+        """A selection made in the grid."""
+        self.tree.selection_set(list(ids))
+        self.grid.set_selected(ids)
+        self.show_detail()
+
+    def focus(self):
+        (self.grid if self.look.get() == "covers" else self.tree).focus_set()
 
     def restyle(self):
         self.tree.tag_configure("even", background=self.app.p["surface"])
         self.tree.tag_configure("odd", background=self.app.p["stripe"])
+        if self.grid:
+            self.grid.restyle()
 
     def _scrolled_to(self):
         shown = list(self.rows.values())
+        if self.look.get() == "covers":
+            n = self.grid.first_shown()
+            return place_text((n / max(1, len(shown)), 1), len(shown), lambda i: shown[i]["name"])
         return place_text(self.tree.yview(), len(shown), lambda i: shown[i]["name"])
 
     def sort_by(self, col):
         self._sort = (col, not self._sort[1] if self._sort[0] == col else col in BIG_FIRST)
         self.redraw()
+        if self.grid:
+            self.grid.yview_moveto(0)
 
     def refresh(self):
         """Read the library again and redraw."""
@@ -173,6 +255,7 @@ class BrowsePage:
             self.tree.selection_set(keep)
             self.tree.focus(keep[0])
         self.tree.yview_moveto(top)
+        self._fill_covers()
         self.app.status.set(f"{len(shown)} {self.kind}(s) shown" if self._all else
                             f"No {self.kind}s yet: they come from the songs' files (File > Scan folder...)")
         self.show_detail()
@@ -198,12 +281,14 @@ class BrowsePage:
         if sel:
             self.app.open_group(self.kind, sel[0]["key"])
 
-    def _menu(self, event):
-        iid = self.tree.identify_row(event.y)
+    def _menu(self, event, iid):
         if not iid:
             return
         if iid not in self.tree.selection():
             self.tree.selection_set(iid)
+            if self.grid:
+                self.grid.set_selected([iid])
+                self.show_detail()
         app, keys = self.app, [r["key"] for r in self.selected()]
         m = app._new_menu()
         if len(keys) == 1:

@@ -133,7 +133,7 @@ Baixe apenas o que você tem direito de baixar.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
 - **Fechar a janela (X) não fecha o programa**: ele vai para a **bandeja do sistema** (perto do relógio) e a música continua. Clique no ícone da bandeja para abrir de novo; botão direito nele: tocar/pausar, próxima, anterior, aleatória e **Quit** (sair de verdade). Para o X fechar mesmo, desmarque **View → Close button hides the window to the tray**.
 - Botão direito numa música → *Show in Explorer* abre a pasta dela com o arquivo selecionado.
-- **Álbuns e pastas**: no alto, ao lado de *Songs* e *Playlists*, as páginas **Albums** e **Folders** mostram a biblioteca por álbum e por pasta. Duplo clique abre na lista de músicas (**Show all songs** volta a todas); botão direito toca ou põe na fila.
+- **Álbuns e pastas**: no alto, ao lado de *Songs* e *Playlists*, as páginas **Albums** e **Folders** mostram a biblioteca por álbum e por pasta. Duplo clique abre na lista de músicas (**Show all songs** volta a todas). Em *Albums*, **Covers** troca a tabela por uma grade de capas; botão direito toca ou põe na fila.
 - **Colunas**: botão direito no título de uma coluna (ou **View → Columns in the song list**) escolhe quais aparecem: álbum, ano, duração, data de adição, caminho do arquivo… Clique no título para ordenar e arraste-o para mudar a coluna de lugar (**Reset columns** volta ao padrão). Para ver só o que está no computador, marque **Local** no alto; a escolha fica para a próxima vez.
 - **Barra de rolagem** ao lado das listas: clique nela para ir direto àquele ponto; ao arrastar, um balão mostra em que artista ou playlist você está.
 - Botão direito numa música: *Play next*, *Add to queue*, *Add to playlist*…

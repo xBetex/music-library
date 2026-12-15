@@ -49,7 +49,7 @@ class MainArea:
             page.bar.pack(side="left", fill="x", expand=True)
             page.frame.pack(fill="both", expand=True)
             page.refresh()
-            page.tree.focus_set()
+            page.focus()
         else:
             self._songs_bar.pack(side="left", fill="x", expand=True)
             self._songs_view.pack(fill="both", expand=True)

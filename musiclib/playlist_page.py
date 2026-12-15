@@ -177,6 +177,9 @@ class PlaylistsPage:
         shown = list(self.rows.values())
         return place_text(self.tree.yview(), len(shown), lambda i: shown[i]["name"])
 
+    def focus(self):
+        self.tree.focus_set()
+
     def restyle(self):
         p = self.app.p
         self.tree.tag_configure("even", background=p["surface"])

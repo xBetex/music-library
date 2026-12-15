@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.9.8 - 2026-12-15
+- The Albums page can show a grid of covers: *Table | Covers* above the list switches, and the choice is kept. The grid
+  has a *Sort* box, and the same filter, double-click and right-click menu as the table. Covers come from the songs'
+  files and are read as you scroll (needs Pillow, like the other covers).
 - README: the desktop app's part is in sections now, with new screenshots.
 - An empty Albums or Folders page names the right menu for scanning: *File > Scan folder...*.
 
