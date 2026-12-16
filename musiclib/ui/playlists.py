@@ -3,7 +3,7 @@ has), updating imported ones from Spotify or YouTube, and smart playlists."""
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .. import files, menus, smart, sync, update_all
+from .. import files, menus, smart, sync, update_all, youtube_login
 from .common import SMART, PRESETS, _fmt
 from .side_scroll import SideScroll
 
@@ -279,7 +279,7 @@ class Playlists:
             return
         name, url, source = row["name"], row["url"], row["source"]
         self.run_bg(f"Fetching '{name}' online",
-                    lambda lib, log: sync.fetch_remote(url, source),
+                    lambda lib, log: sync.fetch_remote(url, source, youtube_login.choice(lib)),
                     on_done=lambda res: self._update_dialog(name, url, res))
 
     # ---- all of them ----

@@ -32,10 +32,11 @@ from .ui.pick_box import PickBox
 from .ui.side_scroll import SideScroll
 from .ui.song_table import SongTable
 from .ui.upkeep import BACKUP_AFTER, Upkeep, start_failed
+from .ui.youtube_sign_in import YouTubeSignIn
 
 
 class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, Favourites,
-          EditDetails, Mini, MusicFolders, Upkeep, tk.Tk):
+          EditDetails, Mini, MusicFolders, YouTubeSignIn, Upkeep, tk.Tk):
     """The desktop app's window. Its parts live in musiclib/ui/, one module per area; what stays here builds the
     window, its menus and keys, and closes it."""
 
@@ -327,6 +328,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Download missing...", command=self.download)
         m.add_command(label="Retry failed downloads...", command=self.retry_failed)
         m.add_separator()
+        m.add_command(label="YouTube sign-in (when YouTube asks for one)...", command=self.youtube_sign_in)
         m.add_command(label="Update yt-dlp (does the downloading)...", command=self.update_ytdlp)
         m = menu("Player", "y")  # P is Playlists
         m.add_command(label="Play / pause", accelerator="Space", command=self.toggle_play)

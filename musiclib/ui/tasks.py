@@ -5,6 +5,7 @@ import threading
 import time
 from tkinter import messagebox
 
+from .. import youtube_login
 from ..db import Library
 from .common import _Job, _eta
 
@@ -116,6 +117,8 @@ class Tasks:
             self.tree.yview_moveto(top)  # the list stays where it was
             if kind == "done" and rest[2]:
                 rest[2](rest[1])
+            elif kind == "error" and youtube_login.asks(rest[1]):
+                self._offer_sign_in(rest[0], rest[1])
             else:
                 text = str(rest[1]) + ("\n\n(Cancelled before it finished.)" if cancelled and kind == "done" else "")
                 (messagebox.showerror if kind == "error" else messagebox.showinfo)(rest[0], text)

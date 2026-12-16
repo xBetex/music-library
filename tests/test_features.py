@@ -519,6 +519,227 @@ def test_spotify_item_parsing_ignores_unknown_entries():
     assert _parse_item({"itemV2": {"data": {"uri": "spotify:track:1", "name": ""}}}) is None
 
 
+BOT = ("ERROR: [youtube] dZtyPKiLWYU: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for "
+       "the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ  for how to")
+SIGNED_IN = {"LOGIN_INFO": "a", "SAPISID": "b", "PREF": "c"}
+
+
+def _firefox(folder, cookies, where="", version=17, expires=4_000_000_000):
+    """A Firefox profile with these youtube.com cookies. Returns its connection: while that is open, as while Firefox
+    runs, what was written is only in the journal."""
+    folder.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(folder / "cookies.sqlite")
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(f"PRAGMA user_version={version}")
+    conn.execute("CREATE TABLE IF NOT EXISTS moz_cookies (host, name, value, path, expiry, isSecure, originAttributes)")
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.executemany("INSERT INTO moz_cookies VALUES ('.youtube.com', ?, ?, '/', ?, 1, ?)",
+                     [(n, v, expires * (1000 if version >= 16 else 1), where) for n, v in cookies.items()])
+    conn.execute("INSERT INTO moz_cookies VALUES ('.bank.example', 'secret', 'x', '/', ?, 1, '')", (expires * 1000,))
+    conn.commit()
+    return conn
+
+
+def test_the_youtube_sign_in_is_read_from_firefox_also_while_it_runs(tmp_path, monkeypatch):
+    from yt_dlp.cookies import YoutubeDLCookieJar
+
+    from musiclib import youtube_login as yt
+
+    monkeypatch.setattr(yt, "_firefox_dirs", lambda: [tmp_path, tmp_path / "not there"])
+    assert yt.firefox_cookies() == [] and not yt.ready(("firefox", None))
+    _firefox(tmp_path / "a", {"PREF": "c", "VISITOR_INFO1_LIVE": "d"}).close()
+    assert not yt.ready(("firefox", None)) and yt.ydl_opts("firefox") == {"cookiesfrombrowser": ("firefox",)}
+    before = yt.stamp()
+    running = _firefox(tmp_path / "b", SIGNED_IN)
+    alone = tmp_path / "alone.sqlite"
+    shutil.copy(tmp_path / "b" / "cookies.sqlite", alone)
+    with contextlib.closing(sqlite3.connect(alone)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM moz_cookies").fetchone()[0] == 0  # the file alone does not have them
+    assert yt.stamp() != before and yt.ready(("firefox", None))
+    jar = YoutubeDLCookieJar(yt.ydl_opts("firefox")["cookiefile"])
+    jar.load()
+    assert {c.name: c.value for c in jar} == SIGNED_IN and {c.domain for c in jar} == {".youtube.com"}  # nobody else's
+    assert {c.expires for c in jar} == {4_000_000_000}
+    jar.save()  # as yt-dlp does at the end: nothing is written anywhere
+    running.execute("DELETE FROM moz_cookies WHERE name='LOGIN_INFO'")  # signed out
+    running.commit()
+    assert not yt.ready(("firefox", None))
+    running.close()
+
+    inside = "^partitionKey=%28https%2Cblog.example%29"  # cookies of a video inside another site are no sign-in...
+    _firefox(tmp_path / "c", SIGNED_IN, where=inside).close()
+    _firefox(tmp_path / "d", SIGNED_IN, expires=1_000_000_000).close()  # ...nor are ones that have run out
+    assert not yt.ready(("firefox", None))
+    _firefox(tmp_path / "e", SIGNED_IN, where="^userContextId=2", version=15).close()  # in a container, an older Firefox
+    assert yt.ready(("firefox", None))
+
+
+def test_a_cookies_txt_file_is_only_read(tmp_path):
+    from yt_dlp.cookies import YoutubeDLCookieJar
+
+    from musiclib import youtube_login as yt
+
+    path = tmp_path / "cookies.txt"
+    good = yt.as_text([yt.Cookie(".youtube.com", n, v, "/", 4_000_000_000, True) for n, v in SIGNED_IN.items()])
+    path.write_text("\n".join(good.splitlines()[1:]).replace(".youtube.com", "#HttpOnly_.youtube.com", 1), encoding="utf-8")
+    was = path.read_bytes()
+    assert yt.ready((None, str(path)))  # also without the first line that yt-dlp asks for
+    jar = YoutubeDLCookieJar(yt.ydl_opts(None, str(path))["cookiefile"])
+    jar.load()
+    jar.save()
+    assert {c.name for c in jar} == set(SIGNED_IN) and path.read_bytes() == was
+    path.write_text('[{"name": "LOGIN_INFO"}]', encoding="utf-8")
+    assert not yt.ready((None, str(path))) and not yt.ready((None, str(tmp_path / "no.txt"))) and not yt.ready(None)
+
+
+def test_your_sign_in_is_used_only_when_youtube_asks(tmp_path, monkeypatch):
+    from musiclib import youtube_login as yt
+
+    assert yt.asks(BOT) and not yt.asks("Private video. Sign in if you've been granted access to this video")
+    assert download.failure_reason(BOT) == "YouTube asks for a sign-in (bot check)"
+    assert yt.asks(download.failure_reason(BOT))
+    assert download.failure_reason("ERROR: [youtube] abc: Strange. Use --cookies to") == "Strange."
+    lib_, tried, there = _lib(), [], []
+    monkeypatch.setattr(yt, "ready", lambda pair: bool(there) and pair == ("firefox", None))
+    wants = {"a": BOT, "b": None, "age": "Sign in to confirm your age. Use --cookies"}
+
+    def fetch(row, dest, stem, attempt, *a):
+        tried.append((row["title"], attempt[0] or attempt[1]))
+        if wants[row["title"]] and attempt == (None, None):
+            raise RuntimeError(wants[row["title"]])
+        (dest / f"{stem}.mp3").write_bytes(b"x")
+
+    monkeypatch.setattr(download, "_fetch", fetch)
+    monkeypatch.setattr(download.tags, "write_tags", lambda *a, **k: [])
+    monkeypatch.chdir(tmp_path)
+
+    def get(*titles):
+        tried.clear()
+        lib_.conn.execute("DELETE FROM tracks")
+        for t in titles:
+            lib_.upsert_track("A", t)
+        shutil.rmtree(tmp_path / "out", ignore_errors=True)
+        return download.download_missing(lib_, tmp_path / "out", workers=1, progress=lambda m: None)
+
+    assert len(get("a", "b")[1]) == 1 and sorted(tried) == [("a", None), ("b", None)]  # not signed in: nothing to try
+    there.append(1)
+    assert get("a", "b")[0] == 2 and tried[:2] == [("a", None), ("a", "firefox")]
+    assert get("age", "b")[0] == 2 and ("b", None) in tried and ("b", "firefox") not in tried  # only that video needed it
+    lib_.set_setting(yt.SETTING, yt.NEVER)
+    assert len(get("a")[1]) == 1 and tried == [("a", None)]
+    lib_.set_setting(yt.SETTING, "file:c.txt")
+    monkeypatch.setattr(yt, "ready", lambda pair: pair == (None, "c.txt"))
+    assert get("a")[0] == 1 and tried == [("a", None), ("a", "c.txt")]
+
+
+def test_a_youtube_playlist_that_asks_for_a_sign_in_is_read_with_yours(monkeypatch):
+    import yt_dlp
+
+    from musiclib import importers, youtube_login as yt
+
+    used = []
+
+    class Fake:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def extract_info(self, url, download):
+            used.append("cookiefile" in self.opts)
+            if used[-1]:
+                return {"title": "Mine", "entries": [{"title": "A - One", "id": "x"}]}
+            self.opts["logger"].error(BOT)
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    with pytest.raises(ValueError, match="YouTube asks for a sign-in") as exc:
+        importers.read_youtube_playlist("url")
+    assert yt.asks(exc.value) and "--cookies" not in str(exc.value) and used == [False]
+    monkeypatch.setattr(yt, "firefox_cookies", lambda: [yt.Cookie(".youtube.com", n, v, "/", None, True) for n, v in SIGNED_IN.items()])
+    assert importers.read_youtube_playlist("url")["name"] == "Mine" and used == [False, False, True]
+    with pytest.raises(ValueError, match="sign-in"):
+        importers.read_youtube_playlist("url", yt.NEVER)
+
+
+def test_a_refused_download_leads_to_the_sign_in_and_back(tmp_path, make_app, monkeypatch):
+    from tkinter import filedialog, messagebox
+
+    from musiclib import youtube_login as yt
+    from musiclib.ui import youtube_sign_in
+
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    for t in ("One", "Two"):
+        lib_.upsert_track("Drizzy", t)
+    lib_.conn.commit()
+    lib_.close()
+    profile, opened, asked = tmp_path / "firefox" / "x", [], []
+    monkeypatch.setattr(yt, "_firefox_dirs", lambda: [tmp_path / "firefox"])
+    monkeypatch.setattr(yt, "firefox_program", lambda: "firefox")
+    monkeypatch.setattr(yt, "open_firefox", lambda: opened.append(1))
+    monkeypatch.setattr(youtube_sign_in, "LOOK_EVERY", 30)
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or True)
+    monkeypatch.setattr(messagebox, "showinfo", lambda title, text, **kw: asked.append(text))
+    monkeypatch.setattr(filedialog, "askdirectory", lambda **kw: str(tmp_path / "out"))
+    monkeypatch.chdir(tmp_path)
+
+    def fetch(row, dest, stem, attempt, *a):
+        if row["title"] == "One" and attempt != ("firefox", None):
+            raise RuntimeError(BOT)
+        _mp3(dest / f"{stem}.mp3")
+
+    monkeypatch.setattr(download, "_fetch", fetch)
+    app = make_app(db)
+    app.download(app.lib.tracks())
+    assert _wait_until(app, lambda: app._failed_window)
+    w = app._failed_window
+    text = " ".join(_texts(w["win"]))
+    assert "1 song downloaded, 1 not" in text and "YouTube asks for a sign-in for 1 of them" in text and "--cookies" not in text
+    assert w["tree"].item("0", "values") == ("Drizzy", "One", "YouTube asks for a sign-in (bot check)")
+    w["copy"]()
+    assert app.clipboard_get().startswith("Drizzy - One: YouTube asks")
+
+    w["sign_in"]()
+    s = app._sign_in_window
+    assert not w["win"].winfo_exists() and s["way"].get() == "firefox" and s["again"].instate(["disabled"])
+    assert "Not signed in" in s["said"]["firefox"].get()
+    s["open"]()
+    assert opened and "Waiting" in s["said"]["firefox"].get()
+    firefox = _firefox(profile, SIGNED_IN)  # you sign in there, and the window notices
+    assert _wait_until(app, lambda: "Signed in" in s["said"]["firefox"].get() and s["again"].instate(["!disabled"]))
+    asked.clear()
+    s["again"].invoke()
+    assert _wait_until(app, lambda: asked) and asked == ["1 song downloaded."] and app._sign_in_window is None
+    assert (tmp_path / "out" / "Drizzy - One.mp3").exists()
+    firefox.close()
+
+    app.youtube_sign_in()  # from the menu: the other choices
+    s = app._sign_in_window
+    assert "again" not in s
+    s["way"].set("never")
+    s["save"]()
+    assert yt.choice(app.lib) == yt.NEVER and not s["ready"]
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: "")
+    s["way"].set("file")
+    s["save"]()  # no file chosen: as it was
+    assert s["way"].get() == "never" and yt.choice(app.lib) == yt.NEVER
+    (tmp_path / "c.txt").write_text("nothing", encoding="utf-8")
+    monkeypatch.setattr(filedialog, "askopenfilename", lambda **kw: str(tmp_path / "c.txt"))
+    s["choose"]()
+    assert yt.choice(app.lib) == f"file:{tmp_path / 'c.txt'}" and "No YouTube sign-in" in s["said"]["file"].get()
+    s["win"].destroy()
+
+    monkeypatch.setattr(app, "youtube_sign_in", lambda: opened.append("window"))
+    asked.clear()
+    app._handle("error", "Importing youtube", f"Could not read it: {download.failure_reason(BOT)}", None)
+    assert "Set that up now?" in asked[0] and opened[-1] == "window" and not app.errors.count
+
+
 def test_download_track_falls_through_attempts_until_one_works(tmp_path, monkeypatch):
     """Chrome cookies undecryptable -> 403 with other cookies -> works without cookies."""
     row = {"artist": "A", "title": "T", "youtube_url": "https://youtu.be/x", "duration": None, "id": 1, "key": "a|t"}
@@ -533,7 +754,6 @@ def test_download_track_falls_through_attempts_until_one_works(tmp_path, monkeyp
         (dest / f"{stem}.mp3").write_bytes(b"x")
 
     monkeypatch.setattr(download, "_fetch", fake_fetch)
-    monkeypatch.setattr(download, "_firefox_available", lambda: True)
     monkeypatch.setattr(download.tags, "write_tags", lambda *a, **k: [])
     strategy = download.CookieStrategy("chrome", None, auto=True, extra_files=[])
     assert download.download_track(row, tmp_path, strategy=strategy).endswith("A - T.mp3")
@@ -2706,7 +2926,7 @@ def test_each_part_of_the_window_has_its_own_method_names():
     from musiclib import gui
 
     parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
-    assert len(parts) == 16
+    assert len(parts) == 17
     seen = {}
     for cls in parts:
         for name in vars(cls):
@@ -4207,16 +4427,18 @@ def test_a_download_offers_to_update_an_old_yt_dlp_first(tmp_path, make_app, mon
         return 1, [{"artist": "A", "title": "T", "error": "HTTP Error 403: Forbidden"}]
 
     def go():
-        app._run_download("Downloading", fake)
-        n = len(told)
-        assert _wait_until(app, lambda: len(told) > n)
+        app._failed_window = None
+        app._run_download("Downloading", [], lambda rows: fake)
+        assert _wait_until(app, lambda: app._failed_window)
+        told.append(" ".join(_texts(app._failed_window["win"])))
+        app._failed_window["win"].destroy()
 
     go()
     assert done == ["download"] and not asked  # asked not long ago
     app.lib.set_setting("ytdlp_asked", "0")
     go()
     assert done == ["download", "update", "download"] and "118 days old" in asked[0]
-    assert told[1].startswith("ok 1, failed 1") and "Update yt-dlp" in told[1]
+    assert "1 song downloaded, 1 not" in told[1] and "Update yt-dlp" in told[1] and "sign-in" not in told[1]
     go()
     assert len(asked) == 1  # not at every download
 

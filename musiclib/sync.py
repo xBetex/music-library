@@ -6,9 +6,9 @@ def is_spotify(url, source=None):
     return "spotify.com" in url or (source or "").lower() == "spotify"
 
 
-def fetch_remote(url, source=None):
+def fetch_remote(url, source=None, sign_in=""):
     """The live playlist: {"name", "owner", "tracks", "total" (songs it says it has), "complete" (whether "tracks" are all
-    of them)}. Source is guessed from the URL."""
+    of them)}. Source is guessed from the URL; `sign_in` is for YouTube (see youtube_login.py)."""
     if is_spotify(url, source):
         from .spotify_scrape import scrape_playlist_tracks
 
@@ -17,7 +17,7 @@ def fetch_remote(url, source=None):
                 "complete": pl.get("complete", True)}
     from .importers import read_youtube_playlist
 
-    pl = read_youtube_playlist(url)
+    pl = read_youtube_playlist(url, sign_in)
     return {"name": pl["name"], "owner": pl["owner"], "tracks": pl["tracks"], "total": pl["expected"], "complete": True}
 
 

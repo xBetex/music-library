@@ -190,20 +190,13 @@ class CheckWindow:
                 icon="warning" if n > dl.LARGE_DOWNLOAD else "question", default="no" if n > dl.LARGE_DOWNLOAD else "yes",
                 parent=self.win):
             return
-        rows, done = [e["row"] for e in sel], set()
-        self.app.player.let_go({r["local_path"] for r in rows})
 
-        def work(lib, job):
-            res = dl.replace_files(lib, rows, progress=job, on_count=job.count, cancel=job.cancel)
-            done.update(res[0])
-            return res
+        def work(rows):
+            self.app.player.let_go({r["local_path"] for r in rows})
+            return lambda lib, job: dl.replace_files(lib, rows, progress=job, on_count=job.count, cancel=job.cancel)
 
-        self.app._run_download("Downloading again", work, say=_replaced, on_done=lambda text: self._downloaded(
-            [e for e in sel if e["row"]["id"] in done], text))
-
-    def _downloaded(self, entries, text):
-        self._drop(entries)
-        messagebox.showinfo("Download again", text, parent=self.win if self.alive() else self.app)
+        self.app._run_download("Download again", [e["row"] for e in sel], work, _replaced, lambda res: self._drop(
+            [e for e in sel if e["row"]["id"] in res[0]]))
 
     def _drop(self, entries):
         """Take these, which are dealt with, off the list on screen."""
@@ -220,9 +213,7 @@ def _replaced(res):
     done, failed, left = res
     text = f"{len(done)} song(s) have a new file."
     if failed:
-        text += f"\n\n{len(failed)} kept the one they had:\n" + "\n".join(
-            f"{f['artist']} - {f['title']}: {dl.failure_reason(f['error'])}" for f in failed[:8])
-        text += f"\n...and {len(failed) - 8} more" if len(failed) > 8 else ""
+        text += f" {len(failed)} kept the one they had."
     if left:
         text += f"\n\n{len(left)} old file(s) could not be moved to the {BIN}, and are still there:\n" + "\n".join(left[:8])
     return text

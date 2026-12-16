@@ -1,10 +1,11 @@
 import json
 import os
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import checkup, files, resolver, tags
+from . import checkup, files, resolver, tags, youtube_login
 from .dedupe import DIFFERENT_SECONDS
 from .normalize import safe_filename, track_key
 
@@ -21,31 +22,28 @@ def is_cookie_problem(message) -> bool:
     return any(k in m for k in _COOKIE_PROBLEM_MARKERS)
 
 
-def _firefox_available() -> bool:
-    appdata = os.environ.get("APPDATA")
-    candidates = [Path(appdata) / "Mozilla" / "Firefox" / "profiles.ini"] if appdata else []
-    candidates.append(Path.home() / ".mozilla" / "firefox" / "profiles.ini")
-    return any(p.exists() for p in candidates)
-
-
 class CookieStrategy:
     """Ordered list of (browser, cookies_file) attempts shared by all download threads.
 
     Starts with what the user asked for. When a bot check, the Chrome/Edge DPAPI decrypt error
     (yt-dlp issue 10927) or a 403 shows up it falls back to no cookies (cheapest, usually enough), then
-    Firefox cookies, then a cookies.txt next to the project. Whatever works is tried first from then on."""
+    to your YouTube sign-in: the one in Firefox and a cookies.txt next to the project, or what `sign_in` says
+    (see youtube_login.py). Whatever works is tried first from then on."""
 
-    def __init__(self, browser=None, cookies_file=None, auto=True, extra_files=None):
+    def __init__(self, browser=None, cookies_file=None, auto=True, extra_files=None, sign_in=""):
         self._lock = threading.Lock()
+        self._yours = youtube_login.attempt(sign_in)
         first = (browser, cookies_file)
         self.attempts = [first]
         if auto:
             alts = []
             if first != (None, None):
                 alts.append((None, None))
-            if _firefox_available() and browser != "firefox":
+            if sign_in.startswith("file:"):
+                alts.append(self._yours)
+            elif sign_in != youtube_login.NEVER and browser != "firefox":
                 alts.append(("firefox", None))
-            for f in (extra_files if extra_files is not None else [Path("cookies.txt")]):
+            for f in (() if sign_in else extra_files if extra_files is not None else [Path("cookies.txt")]):
                 if Path(f).exists() and str(f) != str(cookies_file):
                     alts.append((None, str(f)))
             for a in alts:
@@ -56,21 +54,16 @@ class CookieStrategy:
         with self._lock:
             return list(self.attempts)
 
+    def usable(self, attempt):
+        """Is it worth trying, now that another one was refused? Your sign-in is only when there is one: it is looked up
+        each time, so signing in helps the downloads that are waiting too."""
+        return attempt != self._yours or youtube_login.ready(attempt)
+
     def mark_good(self, attempt):
         with self._lock:
             if attempt in self.attempts:
                 self.attempts.remove(attempt)
                 self.attempts.insert(0, attempt)
-
-
-def _ydl_cookie_opts(attempt):
-    browser, cookies_file = attempt
-    opts = {}
-    if browser:
-        opts["cookiesfrombrowser"] = (browser,)
-    if cookies_file:
-        opts["cookiefile"] = cookies_file
-    return opts
 
 
 def _label(row):
@@ -80,10 +73,9 @@ def _label(row):
 def _fetch(row, dest, stem, attempt, embed_art, strict_match):
     import yt_dlp
 
-    cookie_opts = _ydl_cookie_opts(attempt)
     url = row["youtube_url"]
     if not url:
-        url = resolver.find_best_url(row, ydl_opts=cookie_opts)
+        url = resolver.find_best_url(row, ydl_opts=youtube_login.ydl_opts(*attempt))
         if not url:
             if strict_match:
                 raise RuntimeError("no convincing YouTube match (use --loose to take the first search result)")
@@ -102,7 +94,7 @@ def _fetch(row, dest, stem, attempt, embed_art, strict_match):
         # video thumbnails are 16:9; crop the centre square so players show proper cover art
         opts["postprocessor_args"] = {"thumbnailsconvertor+ffmpeg_o": ["-c:v", "mjpeg", "-vf", "crop=ih:ih"]}
     opts["postprocessors"] = post
-    opts.update(cookie_opts)
+    opts.update(youtube_login.ydl_opts(*attempt))
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
 
@@ -118,6 +110,8 @@ def download_track(row, dest: Path, cookies_from_browser=None, cookies_file=None
     strategy = strategy or CookieStrategy(cookies_from_browser, cookies_file, auto=False)
     last = None
     for attempt in strategy.snapshot():
+        if last is not None and not strategy.usable(attempt):
+            continue
         try:
             try:
                 _fetch(row, dest, stem, attempt, embed_art, strict_match)
@@ -128,7 +122,8 @@ def download_track(row, dest: Path, cookies_from_browser=None, cookies_file=None
                     _fetch(row, dest, stem, attempt, False, strict_match)  # retry once without artwork
                 else:
                     raise
-            strategy.mark_good(attempt)
+            if "confirm your age" not in str(last):  # that was this video: the next one may need no sign-in
+                strategy.mark_good(attempt)
             last = None
             break
         except Exception as exc:
@@ -160,7 +155,10 @@ def load_failed(failed_log):
 
 _REASONS = (  # (text in the error, what it means), first match wins
     ("HTTP Error 403", "YouTube refused the download (403); a newer yt-dlp usually fixes this"),
-    ("confirm your age", "age-restricted video"),
+    ("not a bot", "YouTube asks for a sign-in (bot check)"),
+    ("confirm your age", "YouTube asks for a sign-in (age-restricted video)"),
+    ("Login details are needed", "YouTube asks for a sign-in"),
+    ("Please sign in", "YouTube asks for a sign-in"),
     ("Private video", "private video"),
     ("not available", "the video is not available any more"),
     ("unavailable", "the video is not available any more"),
@@ -171,8 +169,10 @@ _REASONS = (  # (text in the error, what it means), first match wins
 
 def failure_reason(error):
     """A short, plain reason for an error recorded in the failure log."""
-    error = error or ""
-    return next((text for needle, text in _REASONS if needle in error), error[:120] or "unknown")
+    error = str(error or "")
+    plain = re.sub(r"^\s*(ERROR:\s*)?(\[[\w:]+\] *([\w-]+: *)?)?", "", error)  # "ERROR: [youtube] OvhkvDyY8eU: ..."
+    plain = re.split(r"\s+(?:Use --|See  ?https?:)", plain)[0]  # advice for the command line
+    return next((text for needle, text in _REASONS if needle in error), plain[:120] or "unknown")
 
 
 def is_missing(row):
@@ -197,7 +197,7 @@ def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_
     dest_for = dest_for or {}
     for folder in set(dest_for.values()):
         Path(folder).mkdir(parents=True, exist_ok=True)
-    strategy = CookieStrategy(cookies_from_browser, cookies_file, auto=auto_cookies)
+    strategy = CookieStrategy(cookies_from_browser, cookies_file, auto=auto_cookies, sign_in=youtube_login.choice(lib))
     ok, failed, attempted = 0, [], set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(download_track, r, Path(dest_for.get(r["id"], dest)), strategy=strategy,
@@ -219,7 +219,7 @@ def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_
                 progress(f"[ok] {r['artist']} - {r['title']}")
             except Exception as e:  # keep going; report at the end
                 failed.append({"artist": r["artist"], "title": r["title"], "error": str(e)[:200]})
-                progress(f"[fail] {r['artist']} - {r['title']}: {str(e)[:80]}")
+                progress(f"[fail] {r['artist']} - {r['title']}: {failure_reason(e)}")
             if on_count:
                 on_count(ok + len(failed), len(rows))
             if cancel is not None and cancel.is_set():

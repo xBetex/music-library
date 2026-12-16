@@ -70,7 +70,8 @@ def apply(root, name="dark"):
            foreground=[("pressed", p["accent_fg"])])
     st.configure("Accent.TButton", background=p["accent"], foreground=p["accent_fg"], bordercolor=p["accent"],
                  font=FONT_BOLD)
-    st.map("Accent.TButton", background=[("pressed", p["select"]), ("active", p["accent"])])
+    st.map("Accent.TButton", background=[("disabled", p["surface2"]), ("pressed", p["select"]), ("active", p["accent"])],
+           foreground=[("disabled", p["fg2"])], bordercolor=[("disabled", p["surface2"])])
     st.configure("Side.TButton", background=p["surface2"], foreground=p["fg"], bordercolor=p["surface2"],
                  relief="flat", padding=(8, 3), focusthickness=0)
     st.map("Side.TButton", background=[("pressed", p["accent"]), ("active", p["border"])],

@@ -96,7 +96,7 @@ musiclib history --days 30 --top          # most played songs of the last 30 day
 ```
 Run `musiclib <command> --help` for every option. Other commands: `playlists`, `playlist-new`, `playlist-rename`, `playlist-add`, `playlist-remove`, `playlist-delete` (any playlist; `--files` also moves the files only it has to the Recycle Bin), `smart-delete`, `fingerprint`, `stats`, `history` (`--clear --yes` empties the log), `prune` (forget deleted files), `relink` (merge loose files that duplicate a library track), `export-m3u`, `links`, `update-playlist`, `tag`.
 
-If YouTube answers "confirm you're not a bot", pass `--cookies-from-browser firefox` (or `chrome`/`edge`) or export a `cookies.txt` and use `--cookies cookies.txt`. Recent Chrome/Edge versions often fail with a DPAPI decrypt error ([yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)); musiclib then falls back to Firefox cookies, a `cookies.txt` in the current folder, and finally no cookies.
+If YouTube answers "confirm you're not a bot", sign in to YouTube in Firefox and try again: musiclib uses that sign-in when a download is refused without it (see [YouTube sign-in](#youtube-sign-in)). `--cookies cookies.txt` takes a file instead, `--cookies-from-browser` another browser (on Windows, Chrome and Edge fail with a DPAPI decrypt error, [yt-dlp issue 10927](https://github.com/yt-dlp/yt-dlp/issues/10927)), and `--no-auto-cookies` tries nothing else.
 
 Playlists you make yourself can be built from the command line too. Songs are written `"Artist - Title"`, as
 `missing` and `history` print them (accents and case do not matter), or picked with a smart-playlist query:
@@ -122,6 +122,13 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 - **Big libraries**: the list shows every song but draws only the rows on screen, so 40,000 songs scroll as quickly as 40. The scrollbar keeps a handle you can grab, goes where you click it, and says where you are while you drag it.
 
 ![Editing the details of a song](docs/screenshot-details.png)
+
+### YouTube sign-in
+YouTube now and then refuses a song until somebody signs in: "confirm you're not a bot", or an age check. When that happens, the window with the songs that were not downloaded has a **Sign in to YouTube...** button (also in *Download > YouTube sign-in...*):
+1. *Sign in with Firefox...* opens YouTube's own sign-in page in Firefox. Sign in there.
+2. musiclib notices it by itself, also with Firefox still open, and *Try the songs again* gets them.
+
+That is needed once. The sign-in is only used once YouTube has refused a song without it (after a bot check, also for the rest of that batch); trying again without one often works too, as YouTube does not refuse the same song every time. musiclib does not see your password and keeps no copy of the sign-in: it reads YouTube's cookies from Firefox when it needs them, and gives them to yt-dlp and nothing else. It has to be Firefox because Chrome and Edge lock their cookies on Windows; from those, export a `cookies.txt` file and choose it in the same window. For hundreds of downloads a second Google account is safer, as YouTube may limit an account that downloads a lot. *Never use a sign-in* turns all this off.
 
 ### Music folders
 *File > Music folders...* has the folders musiclib watches while it is open, also from the tray. Choose the one your music is in, and there is nothing to scan any more:
@@ -259,12 +266,12 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `files.py`, `watch.py`, `tags.py`, `details.py` — folder scanning, watching folders, tag reading/writing, cover art, and editing what songs say about themselves.
 - `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection; `checkup.py` — second copies, low quality and damaged files.
 - `backup.py`, `errors.py`, `updates.py` — daily copies of the library, the error log, and updating yt-dlp.
-- `download.py`, `resolver.py` — yt-dlp downloads, cookie fallback, choosing the right YouTube video.
+- `download.py`, `resolver.py`, `youtube_login.py` — yt-dlp downloads, your YouTube sign-in for when it is needed, choosing the right YouTube video.
 - `pick.py`, `smart.py`, `player.py` — shuffle, smart playlists, playback (pygame mixer).
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `youtube_sign_in.py` (the sign-in window), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows); `player_key.py` — the keyboard key that opens the media player.
 

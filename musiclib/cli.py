@@ -3,7 +3,7 @@ import sys
 
 from . import dedupe as dd
 from . import download as dl
-from . import export, files, importers, pick, sync
+from . import export, files, importers, pick, sync, youtube_login
 from .db import Library, beside, default_path
 
 
@@ -203,6 +203,12 @@ def _dl_kwargs(args):
                 auto_cookies=not args.no_auto_cookies, embed_art=not args.no_art, strict_match=not args.loose)
 
 
+def _sign_in_hint(failed):
+    n = sum(youtube_login.asks(f["error"]) for f in failed)
+    if n:
+        print(f"YouTube asks for a sign-in for {n} of them: sign in to YouTube in Firefox and try again (or pass --cookies FILE).")
+
+
 def _run(args, lib):
     c = args.cmd
     if c == "import-json":
@@ -285,10 +291,12 @@ def _run(args, lib):
             ok, failed = dl.download_missing(lib, args.dest, pls[0] if pls else None, args.limit, args.workers,
                                              args.failed_log, **_dl_kwargs(args))
         print(f"downloaded {ok}, failed {len(failed)}" + (f" (see {args.failed_log}; `retry-failed` tries again)" if failed else ""))
+        _sign_in_hint(failed)
         return 1 if failed and not ok else 0
     elif c == "retry-failed":
         ok, failed, skipped = dl.retry_failed(lib, args.dest, args.failed_log, args.workers, **_dl_kwargs(args))
         print(f"retried: downloaded {ok}, still failing {len(failed)}, already fine {skipped}")
+        _sign_in_hint(failed)
         return 1 if failed and not ok else 0
     elif c == "tag":
         from . import tags
@@ -312,7 +320,7 @@ def _run(args, lib):
             print("playlist not found or has no URL")
             return 1
         try:
-            live = sync.fetch_remote(row["url"], row["source"])
+            live = sync.fetch_remote(row["url"], row["source"], youtube_login.choice(lib))
         except ValueError as exc:
             print(exc)
             return 1

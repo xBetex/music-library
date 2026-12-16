@@ -139,18 +139,26 @@ class _ErrorCollector:
         self.errors.append(re.sub(r"^\s*ERROR:\s*", "", plain).strip())
 
 
-def read_youtube_playlist(url) -> dict:
-    """{"name", "owner", "tracks", "expected"} of a public YouTube playlist (yt-dlp flat extraction, no login).
-    Raises ValueError with a readable reason when the link cannot be read or is not a playlist."""
+def read_youtube_playlist(url, sign_in="") -> dict:
+    """{"name", "owner", "tracks", "expected"} of a YouTube playlist (yt-dlp flat extraction). Your sign-in, as chosen in
+    `sign_in` (see youtube_login.py), is only used if YouTube asks for one. Raises ValueError with a readable reason when
+    the link cannot be read or is not a playlist."""
     import yt_dlp
 
-    log = _ErrorCollector()
-    opts = {"extract_flat": "in_playlist", "quiet": True, "skip_download": True, "ignoreerrors": True,
-            "logger": log}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if not info:
+    from . import youtube_login
+    from .download import failure_reason
+
+    for cookies in youtube_login.ways(sign_in):
+        log = _ErrorCollector()
+        opts = {"extract_flat": "in_playlist", "quiet": True, "skip_download": True, "ignoreerrors": True,
+                "logger": log, **cookies}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
         why = log.errors[-1] if log.errors else "no answer from YouTube"
+        if info or not youtube_login.asks(why):
+            break
+    if not info:
+        why = failure_reason(why) if youtube_login.asks(why) else why
         raise ValueError(f"Could not read the YouTube playlist {url}: {why}")
     if "entries" not in info:
         raise ValueError(f"{url} is a single video, not a playlist (use a link with 'list=' in it)")
@@ -161,8 +169,10 @@ def read_youtube_playlist(url) -> dict:
 
 
 def import_youtube(lib, url) -> dict:
-    """Import a public YouTube playlist (yt-dlp flat extraction, no login)."""
-    pl = read_youtube_playlist(url)
+    """Import a YouTube playlist (yt-dlp flat extraction)."""
+    from .youtube_login import choice
+
+    pl = read_youtube_playlist(url, choice(lib))
     name = _free_name(lib, pl["name"], url)
     n = lib.add_playlist(name, pl["tracks"], url=url, source="YouTube", owner=pl["owner"])
     lib.mark_checked(name, pl["expected"])

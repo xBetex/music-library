@@ -203,7 +203,7 @@ Em **View → Show what I'm playing on Discord**. Na primeira vez ele pede um *A
 |---|---|
 | `python` não é reconhecido | Feche e reabra o PowerShell. Se continuar, reinstale o Python marcando **Add python.exe to PATH**. |
 | O download falha dizendo que o `ffmpeg` não existe | Rode `winget install Gyan.FFmpeg`, feche e reabra o programa. |
-| O YouTube pede "confirm you're not a bot" | Use o terminal: `python -m musiclib download <pasta> --cookies-from-browser firefox` (precisa estar logado no YouTube no Firefox). |
+| O YouTube pede "confirm you're not a bot" (ou a sua idade) | Na janela das músicas que não baixaram, clique em **Sign in to YouTube…** (ou **Download → YouTube sign-in…**) e depois em **Sign in with Firefox…**. Entre na sua conta na página do YouTube que abre no Firefox; o programa percebe sozinho. Clique em **Try the songs again**. Só precisa fazer uma vez. Tentar de novo sem entrar também costuma funcionar. |
 | A importação do Spotify falha | O Spotify às vezes muda a página. Confira se a playlist é pública e tente de novo mais tarde; atualize o programa (seção 7). |
 | A playlist importa incompleta (ex.: 100 de 133 músicas) | O Spotify só entrega as primeiras 100 músicas na página; o resto é lido por um Edge invisível, via pacote `playwright`. Rode `pip install playwright` (ou `pip install -e .` de novo na pasta do programa), confirme que o **Microsoft Edge** está instalado e importe a playlist outra vez. |
 | Não abre ao clicar duas vezes no `.bat` | Rode `python -m musiclib.gui` no PowerShell dentro da pasta e leia a mensagem de erro. |

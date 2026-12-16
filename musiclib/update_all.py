@@ -10,7 +10,7 @@ Nothing is added to the library here but those dates: `check` says what is new, 
 import random
 import time
 
-from . import sync
+from . import sync, youtube_login
 from .spotify_scrape import RateLimited, read_playlist_page, read_the_rest
 
 PAUSE = 2.0            # seconds between two requests, and up to half as much more, at random...
@@ -49,7 +49,7 @@ def _look(lib, row, rest, cancel):
             complete = page["complete"]
             d = sync.diff_playlist(lib, name, page["tracks"], complete)
     else:
-        pl = sync.fetch_remote(url, row["source"])
+        pl = sync.fetch_remote(url, row["source"], youtube_login.choice(lib))
         total, complete, owner = pl["total"], pl["complete"], pl["owner"]
         d = sync.diff_playlist(lib, name, pl["tracks"], complete)
     return {**d, "name": name, "url": url, "owner": owner, "online": total, "complete": complete}, total

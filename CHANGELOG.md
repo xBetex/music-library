@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.15 - 2026-12-16
+New
+- **YouTube sign-in** (*Download > YouTube sign-in...*), for the songs YouTube refuses with "confirm you're not a bot" or an
+  age check: one button opens YouTube's sign-in page in Firefox, musiclib notices when you are signed in, and uses that
+  when a download is refused without it. No command to type. A cookies.txt file works too, and so does never using one.
+- **A window for the songs that were not downloaded**, with the reason in plain words: sign in, try them again or copy the
+  list from there. The songs being downloaded again from *Check files* have it too.
+
+Better
+- A sign-in made in Firefox counts at once. Until now it was only seen after Firefox was closed.
+- Importing or updating a YouTube playlist uses the sign-in too, if YouTube asks for one.
+- A cookies.txt file is only read. Several downloads at a time used to write to it.
+
 ## 0.9.14 - 2026-12-16
 New
 - **Music folders** that musiclib watches (*File > Music folders...*): songs you add to them show up by themselves a few
