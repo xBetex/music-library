@@ -164,7 +164,7 @@ class PlaylistsPage:
         self.frame = frame = ttk.Frame(body_parent)
         self.tree = tree = ttk.Treeview(frame, columns=[c for c, *_ in COLUMNS], show="headings", selectmode="extended")
         for c, text, width, anchor in COLUMNS:
-            tree.heading(c, text=text, command=lambda c=c: self.sort_by(c))
+            tree.heading(c, text=text, anchor=anchor, command=lambda c=c: self.sort_by(c))
             tree.column(c, width=width, anchor=anchor, stretch=c in ("name", "owner"))
         sb = SideScroll(frame, tree.yview, lambda: app.p, self._scrolled_to)
         tree.configure(yscrollcommand=sb.set)

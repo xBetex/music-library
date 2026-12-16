@@ -7,10 +7,13 @@ The rest of the app talks to it with the Treeview calls it used before, on the r
 selection_set, focus, see, exists, index, next, get_children, identify_row, bbox, set and yview. Rows come with
 set_rows(ids, values_of); a row's values are made when it first comes on screen. The selection is kept here and
 drawn with the "sel" tags, so clicks and keys (Up/Down, Page Up/Down, Home/End, with Shift to extend, Ctrl+click,
-Ctrl+A) are handled here too."""
+Ctrl+A) are handled here too. A text wider than its column ends in "\u2026"; set() still gives all of it."""
 from tkinter import ttk
 
+from .text_fit import TextFit
+
 NATIVE = ttk.Treeview
+CELL_PADDING = 8  # pixels: what the theme leaves free at both sides of a cell's text
 
 
 class SongTable(ttk.Treeview):
@@ -23,6 +26,10 @@ class SongTable(ttk.Treeview):
         self._pos = {}          # row id -> its place in the list
         self._values_of = None
         self._cache = {}        # row id -> its values, made when the row first comes on screen
+        self._faint = None      # is this row written in the quieter colour (tag "nofile")?
+        self._fit_text = TextFit(self)
+        self._drawn = {}        # row id -> its values cut to the widths of the columns, and those widths
+        self._widths = ()
         self._sel = set()
         self._anchor = None     # where Shift+click / Shift+arrow ranges start
         self._cursor = None     # the row the arrow keys move from
@@ -57,17 +64,19 @@ class SongTable(ttk.Treeview):
         bind("<Shift-MouseWheel>", lambda e: None)  # sideways: the Treeview's own
         bind("<Button-4>", lambda e: self._scroll(-self.WHEEL_ROWS))
         bind("<Button-5>", lambda e: self._scroll(self.WHEEL_ROWS))
+        self.bind_class(tag, "<ButtonRelease-1>", lambda e: self._layout_later())  # a column may have been resized
         bind("<Configure>", lambda e: self._layout_later())
         bind("<Map>", lambda e: self._layout_later())
 
     # ---- the rows -------------------------------------------------------------------------------------------------
-    def set_rows(self, ids, values_of):
-        """Show these rows: `ids` (strings) in order, and values_of(i) to make the values of row i. The list goes back
-        to its top; selected rows that are still there stay selected (no <<TreeviewSelect>>)."""
+    def set_rows(self, ids, values_of, faint=None):
+        """Show these rows: `ids` (strings) in order, and values_of(i) to make the values of row i; faint(i): is it to be
+        written in the quieter colour? The list goes back to its top; selected rows that are still there stay selected
+        (no <<TreeviewSelect>>)."""
         self._ids = list(ids)
         self._pos = {iid: i for i, iid in enumerate(self._ids)}
-        self._values_of = values_of
-        self._cache = {}
+        self._values_of, self._faint = values_of, faint
+        self._cache, self._drawn = {}, {}
         self._sel = {i for i in self._sel if i in self._pos}
         self._anchor = self._anchor if self._anchor in self._pos else None
         self._cursor = self._cursor if self._cursor in self._pos else None
@@ -93,6 +102,25 @@ class SongTable(ttk.Treeview):
             v = self._cache[iid] = list(self._values_of(self._pos[iid]))
         return v
 
+    def _column_widths(self):
+        return tuple((self._column[str(c)], NATIVE.column(self, c, "width")) for c in self["displaycolumns"]
+                     if str(c) in self._column)
+
+    def column(self, column, option=None, **kw):
+        if "width" in kw:
+            self._layout_later()  # its texts may have more room now, or less
+        return super().column(column, option, **kw)
+
+    def _texts(self, iid):
+        """A row's values as drawn: those wider than their column end in an ellipsis."""
+        texts = self._drawn.get(iid)
+        if texts is None:
+            texts = self._drawn[iid] = list(self._values(iid))
+            for n, width in self._widths:
+                if n < len(texts) and isinstance(texts[n], str):
+                    texts[n] = self._fit_text(texts[n], width - CELL_PADDING)
+        return texts
+
     def _render(self):
         """Put the rows from _top on in the slots, one slot per row that fits and one more for the row cut off at
         the bottom."""
@@ -103,16 +131,21 @@ class SongTable(ttk.Treeview):
             self._slots.append(NATIVE.insert(self, "", "end", iid=f"slot{len(self._slots)}"))
         while len(self._slots) > want:
             NATIVE.delete(self, self._slots.pop())
+        widths = self._column_widths()
+        if widths != self._widths:
+            self._widths, self._drawn = widths, {}
         marked = {iid: tag for tag, iid in self._marks.items()}
         for k, slot in enumerate(self._slots):
             i = self._top + k
             iid = self._ids[i]
             mark = marked.get(iid)
             if iid in self._sel:
-                tag = "sel_" + mark if mark else "sel"
+                tags = ("sel_" + mark if mark else "sel",)
+            elif mark:
+                tags = (mark,)
             else:
-                tag = mark or ("odd" if i % 2 else "even")
-            NATIVE.item(self, slot, values=self._values(iid), tags=(tag,))
+                tags = ("odd" if i % 2 else "even",) + (("nofile",) if self._faint and self._faint(i) else ())
+            NATIVE.item(self, slot, values=self._texts(iid), tags=tags)
         self.tk.call(self._w, "yview", "moveto", 0)  # the slots themselves never scroll
         if self._row_h is None and self._slots:
             self._layout_later()
@@ -140,7 +173,7 @@ class SongTable(ttk.Treeview):
                 return
         if self._row_h:
             fit = max(1, (self.winfo_height() - self._head_h) // self._row_h)
-            if fit != self._fit:
+            if fit != self._fit or self._column_widths() != self._widths:
                 self._fit = fit
                 self._render()
             if self._see_again is not None:
@@ -171,6 +204,7 @@ class SongTable(ttk.Treeview):
         if value is None:
             return self._values(item)[self._column[column]]
         self._values(item)[self._column[column]] = value
+        self._drawn.pop(item, None)
         self._render()
 
     def selection(self, *args):

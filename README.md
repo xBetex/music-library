@@ -115,7 +115,7 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 
 ### The song list
 - **Filter** by playlist (or ★ smart playlist), owner and *All / Local / Missing*. The *Playlist* and *Owner* boxes (`Ctrl+P`, `Ctrl+O`) open a list to type in: it finds playlists by name or by owner, and shows how many songs each has. The × in a box clears it.
-- **Search** by artist, title, album, playlist or owner: every word you type, in any order, accents and case ignored (*legiao tempo* finds *Legião Urbana - Tempo Perdido*). `lyrics:` before words you remember from a song looks in the lyrics instead ([more](#lyrics)).
+- **Search** by artist, title, album, playlist or owner: every word you type, in any order, accents and case ignored (*legiao tempo* finds *Legião Urbana - Tempo Perdido*). The terms of the [smart playlists](#smart-playlists) work here too, alone or with words: `local unplayed:90d`, `blue year:1990..1999`. *★ Save* keeps the search, with the filters in use, as a smart playlist. One of the words `local`, `missing`, `orphan` and `favourite` by itself is looked for in the names. `lyrics:` before words you remember from a song looks in the lyrics instead ([more](#lyrics)).
 - **Columns**: click a heading to sort (an arrow shows which column and which way), drag it to move the column, and right-click it to choose the columns (album, year, duration, date added, file path...). *Reset columns* in that menu brings back the usual ones. Album, year and track number come from the files' tags, read in the background.
 - **Play**: double-click a song. One with no local file opens its Spotify/YouTube link instead.
 - **Favourites**: `Ctrl+D`, the right-click menu or the heart in the player bar marks songs with a ♥. The **♥ Favourites** page (`Ctrl+5`) lists them, with a search and filters of its own; the smart playlist *Favourites*, made with the first one, is there for exporting or sharing them.
@@ -188,7 +188,7 @@ The *Lyrics* tab on the right shows the words of the song playing. The *Lyrics* 
 - ***Library > Get lyrics for all songs...*** looks for all that are missing, one song at a time: about half an hour per 1,000 songs. You can go on using the app, stop it, and go on another day.
 
 ### Downloading and deleting files
-- *Download > Download missing...* lists the missing songs and lets you tick which to fetch.
+- *Download > Download missing...* lists the missing songs and lets you tick which to fetch. The button above the song list that counts the missing ones does the same for the songs shown there.
 - **Mass download**: highlight several playlists (`Ctrl`/`Shift`), on the Playlists page or in the Playlists tab, and right-click to download them all. The same chooser lists everything missing with its target folder; each playlist goes into its own folder (with an `.m3u`), and more than 500 songs asks for an explicit OK.
 - **Background work**: the status bar shows a progress bar with the count and the time left. Scans, downloads, fingerprinting and tag writing have a **Cancel** button (downloads already running finish first, nothing is lost).
 - **Delete file from computer...** (right-click songs, or the *Library* menu) sends the file to the Recycle Bin (the Trash on macOS and Linux), never deletes it outright. The song stays in the library and its playlists as missing, so a download can get it again.
@@ -243,6 +243,7 @@ A query is a list of terms separated by spaces; all must match. Quote values con
 | `local`, `missing`, `orphan` | has a file, has no file, is in no playlist |
 | `favourite` | marked with the heart |
 | `artist:x`, `title:x`, bare words | substring match, accents and case ignored |
+| `any:"some words"` | all these words, in any order, in the artist, title, album, or the names and owners of its playlists, as in the search box |
 | `album:x`, `genre:x` | the same, in the album or genre the song's file says |
 | `lyrics:"some words"` | these words, one after the other, in the song's lyrics |
 | `year:1972`, `year:1990..1999`, `year:>=2020` | the year its file says |
@@ -288,7 +289,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `lyrics.py` — lyrics in files, on lrclib.net and in the library, and their times.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `lyrics_window.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `youtube_sign_in.py` (the sign-in window), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `slider.py` (the position and volume sliders), `text_fit.py` (texts cut to their place), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `lyrics_window.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `youtube_sign_in.py` (the sign-in window), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows); `player_key.py` — the keyboard key that opens the media player.
 

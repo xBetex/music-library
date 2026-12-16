@@ -3,12 +3,13 @@ the Playlists page (playlist_page.py) and the Albums and Folders pages (browse.p
 import json
 import time
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
-from .. import browse, smart
+from .. import browse, lyrics, smart
 from ..normalize import fold, has_words, search_words
 from .common import SEARCH_PAUSE_MS, SMART, WARM_BATCH, WARM_EVERY_MS, YOURS, _mmss
 from .side_scroll import place_text
+from .tooltip import tooltip
 
 
 # The song list's columns, in the order they have until you drag them: name, menu text, width, alignment, whether it shares the window's
@@ -33,6 +34,9 @@ MIN_SHARED = 60  # pixels: a column that shares the width gets no narrower by it
 
 class MainArea:
     """Methods of gui.App for this part of the window; they run on the App and share its state."""
+
+    _search_ctx = None    # what the terms in the search box look at (smart.Context)
+    _base_missing = None  # how many of the songs read have no file
 
     def set_view(self, name):
         self.view.set(name)
@@ -258,14 +262,67 @@ class MainArea:
             rows = [r for r in rows if r["id"] in self._favourites]
         return rows
 
+    def _build_search_extras(self, bar):
+        """The hint inside the empty search box, and the star beside a search that can be kept."""
+        self._search_hint = tk.Label(self.search_entry, text="Search, or:  local unplayed:90d", bg=self.p["field"],
+                                     fg=self.p["fg2"], borderwidth=0, cursor="xterm")
+        self._search_hint.bind("<Button-1>", lambda e: self.search_entry.focus_set())
+        tooltip(self._search_hint, "Words of the artist, title, album or playlist, in any order\n"
+                "artist:legiao  year:1990..1999  plays:0  added:<30d  lyrics:some words\n"
+                "All the terms: Help > Smart playlist query help", self)
+        self._save_search_btn = ttk.Button(bar, text="\u2605 Save", style="Side.TButton", width=7, takefocus=False,
+                                           command=self._save_search)
+        tooltip(self._save_search_btn, "Keep this search as a smart playlist, which follows your library", self)
+        self.search.trace_add("write", lambda *_: self._search_changed())
+        self._search_changed()
+
+    def _search_changed(self):
+        if self.search.get():
+            self._search_hint.place_forget()
+        else:
+            self._search_hint.place(x=7, rely=.5, anchor="w")  # after the text cursor
+
+    def _search_query(self):
+        """The search and the filters as the query of a smart playlist, or None if they can't be one."""
+        if self._group is not None or self.owner.get() in (YOURS, "(unknown)"):
+            return None
+        text, sung = self._split_search(self.search.get())
+        text, terms, wrong = smart.split_search(text)
+        if wrong or not (text or terms or sung):
+            return None
+        sm = self._smart_name()
+        query = ["favourite"] if self._on_favourites else []
+        query += {"local": ["local"], "missing": ["missing"]}.get(self.show.get(), [])
+        query += [(self.lib.smart_query(sm) or "")] if sm else []
+        query += [smart.quoted(f"playlist:{self._playlist_arg()}")] if self._playlist_arg() else []
+        query += [smart.quoted(f"owner:{self.owner.get()}")] if self.owner.get() != "(all)" else []
+        query += [smart.quoted(t) for t in terms]
+        query += [smart.quoted(f"lyrics:{sung}")] if sung else []
+        query += [smart.quoted(f"any:{text}")] if text else []
+        return " ".join(dict.fromkeys(query))  # once each
+
+    def _save_search(self):
+        query = self._search_query()
+        if query:
+            self.smart_manager(query)
+
     def _search_filter(self, rows):
         """The rows whose artist, title, album, playlists or owners hold every word of the search, in any order, case and
-        accents ignored ("legiao tempo" finds Legião Urbana - Tempo Perdido). What follows "lyrics:" is looked for in lyrics."""
+        accents ignored ("legiao tempo" finds Legião Urbana - Tempo Perdido), and that the terms of a smart playlist
+        in it ("plays:0") match. What follows "lyrics:" is looked for in lyrics."""
         text, sung = self._split_search(self.search.get())
-        if sung is not None:
-            rows = [r for r in rows if r["id"] in sung]
+        text, terms, self._search_wrong = smart.split_search(text)
         words = search_words(text)
-        return [r for r in rows if has_words(self._hay_of(r), words)] if words else rows
+        if words:
+            rows = [r for r in rows if has_words(self._hay_of(r), words)]
+        if sung:
+            with_it = lyrics.with_words(self.lib, sung)
+            rows = [r for r in rows if r["id"] in with_it]
+        if terms and self._search_ctx is None:
+            self._search_ctx = smart.Context(self.lib)  # kept until the songs are read again
+        for matches in terms.values():
+            rows = [r for r in rows if matches(r, self._search_ctx)]
+        return rows
 
     def _hay_of(self, r):
         h = self._hay.get(r["id"])
@@ -316,7 +373,7 @@ class MainArea:
             self._column_order = saved
         self._heading_drag = None  # [column, x of the press, where it would go or None] (_heading_press)
         for name, text, width, anchor, *_ in COLUMNS:
-            self.tree.heading(name, command=lambda c=name: self._sort_by(c))
+            self.tree.heading(name, anchor=anchor, command=lambda c=name: self._sort_by(c))
             self.tree.column(name, width=width, minwidth=20, anchor=anchor, stretch=False)
         self._fitted = None
         self._apply_columns()
@@ -493,6 +550,7 @@ class MainArea:
                 self._rank = {r["id"]: n for n, r in enumerate(songs, 1)}
             self._show_group_bar(songs if self._group is not None else [])
             self._favourites = self.lib.favourites()
+            self._search_ctx = self._base_missing = None
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
             self._read_details_soon()
@@ -506,13 +564,26 @@ class MainArea:
         rows = self._search_filter(self._base[3])
         self._searched = self.search.get()
         self._shown = rows
-        self.tree.set_rows([str(r["id"]) for r in rows], lambda i: self._row_values(rows[i]))
+        self.tree.set_rows([str(r["id"]) for r in rows], lambda i: self._row_values(rows[i]),
+                           faint=lambda i: rows[i]["local_path"] is None)
+        if rows is not self._base[3]:
+            missing = [r["local_path"] for r in rows].count(None)
+        else:  # no search: counted once, when the songs were read
+            if self._base_missing is None:
+                self._base_missing = [r["local_path"] for r in rows].count(None)
+            missing = self._base_missing
+        self.missing_btn.configure(text=f"\u2b07 {missing:,} missing" if missing else "None missing",
+                                   state="normal" if missing else "disabled")
+        if self._search_query():
+            self._save_search_btn.pack(side="right", padx=(12, 6))
+        else:
+            self._save_search_btn.pack_forget()
         self._mark_playing(self.player.current)
         keep = [i for i in selected if self.tree.exists(i)]
         if keep:
             self.tree.selection_set(keep)
         s = self._stats
-        self.status.set(f"{len(rows)} shown | {s['tracks']} tracks, {s['playlists']} playlists, "
+        self.status.set((f"{self._search_wrong} | " if self._search_wrong else "") + f"{len(rows)} shown | {s['tracks']} tracks, {s['playlists']} playlists, "
                         f"{s['local']} local, {s['missing']} missing")
         self._refresh_page()  # its counts follow plays, downloads and edits too
 
@@ -545,27 +616,9 @@ class MainArea:
         return m
 
     def show_detail(self):
+        """The song selected: its cover and its details, at the top of the side panel."""
         self._update_preview()
-        sel = self.tree.selection()
-        if len(sel) != 1:
-            self.detail.set("")
-            return
-        tid = int(sel[0])
-        m = self.membership.get(tid, [])
-        r = self.lib.conn.execute("SELECT play_count,last_played,duration,genre FROM tracks WHERE id=?", (tid,)).fetchone()
-        bits = []
-        if r:
-            if r["duration"]:
-                bits.append(_mmss(r["duration"]))
-            if r["play_count"]:
-                bits.append(f"played {r['play_count']}x, last {time.strftime('%Y-%m-%d', time.localtime(r['last_played']))}")
-            else:
-                bits.append("never played")
-            if r["genre"]:
-                bits.append(r["genre"])
-        mine = {r[0] for r in self.lib.conn.execute("SELECT name FROM playlists WHERE source=?", (self.lib.MANUAL,))}
-        self.detail.set(" · ".join(bits) + (" — " if bits else "") + f"In {len(m)} playlist(s): " + "; ".join(
-            f"{n} (yours)" if n in mine else f"{n} (owner: {o or 'unknown'})" for n, o in m))
+        self.detail.set("")
 
     def _selected_rows(self):
         """The selected songs as the library has them now, in list order (read a few hundred at a time: all of a

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.19 - 2026-12-16
+New
+- **Smart terms in the search box**, alone or with words: `local unplayed:90d`, `blue year:1990..1999`, `artist:legiao plays:0`.
+  *★ Save* beside it keeps the search as a smart playlist. In a smart playlist, `any:"some words"` looks where the search
+  box does.
+- **How many songs of the list have no file**, on a button above it that lets you choose which to download. Those songs are
+  written in a quieter colour.
+
+Better
+- **More room for the songs**: the line about the selected song moved from under the list to under its cover, on the right.
+  Rest the mouse on its playlists to see them all. On the other pages it is in the status bar.
+- **A new player bar**: the song's position over the whole width of the window, the buttons in the middle, and slim sliders,
+  in the mini player too.
+- Titles and names too long for their column end in "…", and the headings start where the texts under them do.
+
 ## 0.9.18 - 2026-12-16
 Fixed
 - **Songs whose titles are only symbols**, such as "???" and "!!!", were taken for one song when they had the same artist. They

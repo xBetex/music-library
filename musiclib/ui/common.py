@@ -62,15 +62,6 @@ def _fmt(r):
     return f"{r['artist']} - {r['title']}" if r["artist"] else r["title"]
 
 
-def jump_to_click(scale):
-    """A click beside the handle takes it there, ready to be dragged on (ttk's own click only moves it by one)."""
-    def press(event):
-        scale.tk.call("ttk::scale::Jump", scale, event.x, event.y)
-        return "break"
-
-    scale.bind("<ButtonPress-1>", press, add="+")
-
-
 def _eta(sec):
     sec = int(sec)
     return f"{sec // 3600}h {sec % 3600 // 60}m" if sec >= 3600 else f"{sec // 60}m {sec % 60:02d}s" if sec >= 60 else f"{sec}s"

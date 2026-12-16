@@ -48,7 +48,7 @@ class Tasks:
             self.cancel_btn.pack(side="left", padx=(0, 6), pady=1)
         else:
             self.cancel_btn.pack_forget()
-        self.progress_box.pack(side="right")
+        self.progress_box.pack(side="right", before=self._status_label)  # a long message leaves it its room
 
     def _progress_count(self, done, total):
         if total <= 0:

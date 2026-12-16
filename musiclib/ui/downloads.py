@@ -126,6 +126,14 @@ class Downloads:
         self._run_download("Downloading", rows, lambda rows: lambda lib, job: dl.download_missing(
             lib, dest, progress=job, failed_log=self.failed_log, rows=rows, on_count=job.count, cancel=job.cancel))
 
+    def download_shown(self):
+        """The button that counts the songs without a file among those shown: choose which of them to download."""
+        rows = [r for r in self._shown if dl.is_missing(r)]
+        picked = {str(r["id"]) for r in rows} & set(self.tree.selection())
+        rows = self.choose_tracks(rows, picked) if rows else None
+        if rows:
+            self.download(rows)
+
     def _run_download(self, label, rows, make, say=_summary, on_done=None):
         """Download these songs as the background task: make(rows) gives the fn(lib, job) that does it and returns (ok,
         failed list, ...). At the end `on_done` gets that, and what `say` makes of it is shown, with the songs that

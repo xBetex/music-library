@@ -8,8 +8,11 @@ from tkinter import messagebox, ttk
 
 from .. import pick
 from .. import player as audio
-from .common import SESSION_EVERY, COVER, _fmt, _mmss, jump_to_click
+from .. import theme
+from .common import SESSION_EVERY, COVER, _fmt, _mmss
 from .favourites import HOLLOW
+from .slider import Slider
+from .text_fit import FitLabel
 from .tooltip import tooltip
 
 SOUND, MUTED = "\U0001F50A", "\U0001F507"  # speakers
@@ -19,60 +22,64 @@ class Playing:
     """Methods of gui.App for this part of the window; they run on the App and share its state."""
 
     def _build_player_bar(self):
+        """The song's place over the whole width; under it the song, the buttons in the middle of the window, and the
+        volume and the other windows on the right."""
         p = self.p
-        bar = ttk.Frame(self, style="Card.TFrame", padding=(12, 8))
+        bar = ttk.Frame(self, style="Card.TFrame", padding=(12, 6, 12, 8))
         bar.pack(side="bottom", fill="x")
+        seekrow = ttk.Frame(bar, style="Card.TFrame")
+        seekrow.pack(side="top", fill="x", pady=(0, 4))
+        self.pos_text = tk.StringVar(value="0:00")
+        self.dur_text = tk.StringVar(value="0:00")
+        ttk.Label(seekrow, textvariable=self.pos_text, style="CardDim.TLabel", width=6).pack(side="left")
+        ttk.Label(seekrow, textvariable=self.dur_text, style="CardDim.TLabel", width=6, anchor="e").pack(side="right")
+        self.seek_var = tk.DoubleVar(value=0)
+        self.seek = Slider(seekrow, lambda: self.p, self.seek_var)
+        self.seek.pack(side="left", fill="x", expand=True)
+        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging", True))
+        self.seek.bind("<ButtonRelease-1>", self._seek_release)
+
+        row = ttk.Frame(bar, style="Card.TFrame")
+        row.pack(side="top", fill="x")
+        for column in (0, 2):  # as wide as each other, so that what is between them is in the middle
+            row.columnconfigure(column, weight=1, uniform="sides")
+        song, ctl, extra = (ttk.Frame(row, style="Card.TFrame") for _ in range(3))
+        song.grid(row=0, column=0, sticky="ew")
+        ctl.grid(row=0, column=1, padx=10)
+        extra.grid(row=0, column=2, sticky="e")
         self._placeholder = tk.PhotoImage(width=COVER, height=COVER)
         self._placeholder.put(p["surface2"], to=(0, 0, COVER, COVER))
-        self.cover = tk.Label(bar, image=self._placeholder, bg=p["surface"], borderwidth=0)
+        self.cover = tk.Label(song, image=self._placeholder, bg=p["surface"], borderwidth=0)
         self.cover.pack(side="left", padx=(0, 12))
         self._cover_img = self._placeholder
 
-        info = ttk.Frame(bar, style="Card.TFrame")
+        info = ttk.Frame(song, style="Card.TFrame")
         info.pack(side="left", fill="x", expand=True)
         self.now_title = tk.StringVar(value="Nothing playing")
         self.now_artist = tk.StringVar(value="Double-click a track, or press Random pick")
-        ttk.Label(info, textvariable=self.now_title, style="Title.TLabel").pack(anchor="w")
-        ttk.Label(info, textvariable=self.now_artist, style="CardDim.TLabel").pack(anchor="w")
-        seekrow = ttk.Frame(info, style="Card.TFrame")
-        seekrow.pack(fill="x", pady=(4, 0))
-        self.pos_text = tk.StringVar(value="0:00")
-        self.dur_text = tk.StringVar(value="0:00")
-        ttk.Label(seekrow, textvariable=self.pos_text, style="CardDim.TLabel", width=5).pack(side="left")
-        self.seek_var = tk.DoubleVar(value=0)
-        self.seek = ttk.Scale(seekrow, from_=0, to=100, variable=self.seek_var, orient="horizontal")
-        self.seek.pack(side="left", fill="x", expand=True, padx=4)
-        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "_dragging", True))
-        self.seek.bind("<ButtonRelease-1>", self._seek_release)
-        ttk.Label(seekrow, textvariable=self.dur_text, style="CardDim.TLabel", width=5).pack(side="left")
+        FitLabel(info, self.now_title, theme.FONT_BOLD, style="Title.TLabel").pack(fill="x")
+        FitLabel(info, self.now_artist, style="CardDim.TLabel").pack(fill="x")
 
-        ctl = ttk.Frame(bar, style="Card.TFrame")
-        ctl.pack(side="left", padx=14)
+        self.shuffle_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(ctl, text="Shuffle", style="Toggle.TCheckbutton", variable=self.shuffle_var,
+                        command=lambda: self.player.set_shuffle(self.shuffle_var.get())).pack(side="left", padx=(0, 8))
         ttk.Button(ctl, text="⏮", style="Tool.TButton", width=3, command=self.player.previous).pack(side="left")
-        self.play_btn = ttk.Button(ctl, text="▶", style="Tool.TButton", width=3, command=self.toggle_play)
+        self.play_btn = ttk.Button(ctl, text="▶", style="Play.TButton", width=2, command=self.toggle_play)
         self.play_btn.pack(side="left", padx=2)
         ttk.Button(ctl, text="⏭", style="Tool.TButton", width=3, command=self.player.next).pack(side="left")
         self.heart_btn = ttk.Button(ctl, text=HOLLOW, style="Tool.TButton", width=3, state="disabled",
                                     command=self._favourite_playing)
         self.heart_btn.pack(side="left", padx=(2, 0))
 
-        extra = ttk.Frame(bar, style="Card.TFrame")
-        extra.pack(side="left")
-        self.shuffle_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(extra, text="Shuffle", style="Toggle.TCheckbutton", variable=self.shuffle_var,
-                        command=lambda: self.player.set_shuffle(self.shuffle_var.get())).pack(side="left")
         self.repeat_text = tk.StringVar(value="Repeat: off")
-        ttk.Button(extra, textvariable=self.repeat_text, style="Side.TButton", width=11,
-                   command=self._cycle_repeat).pack(side="left", padx=4)
+        ttk.Button(ctl, textvariable=self.repeat_text, style="Side.TButton", width=11,
+                   command=self._cycle_repeat).pack(side="left", padx=(8, 0))
         self.mute_btn = ttk.Button(extra, text=SOUND, style="Tool.TButton", width=3, command=self.toggle_mute)
         self.mute_btn.pack(side="left", padx=(8, 2))
         self.vol_var = tk.DoubleVar(value=self.player.volume)
-        self.vol = ttk.Scale(extra, from_=0, to=1, orient="horizontal", length=90, variable=self.vol_var,
-                             command=self._volume_moved)
+        self.vol = Slider(extra, lambda: self.p, self.vol_var, to=1, length=100, command=self._volume_moved)
         self.vol.pack(side="left")
         self.vol.bind("<ButtonRelease-1>", self._save_volume)
-        for slider in (self.seek, self.vol):
-            jump_to_click(slider)
         words = ttk.Button(extra, text="Lyrics", width=6, style="Side.TButton", command=self.toggle_lyrics)
         words.pack(side="left", padx=(12, 0))
         tooltip(words, "The lyrics of the song playing (Ctrl+L)", self)

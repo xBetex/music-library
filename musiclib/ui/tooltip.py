@@ -5,16 +5,20 @@ AFTER = 500  # ms
 
 
 def tooltip(widget, text, app):
-    """Show `text` when the mouse rests on `widget`. `app`: the App, for its colours."""
+    """Show `text` (or what it returns, if it is a function) when the mouse rests on `widget`. `app`: the App, for its
+    colours."""
     state = {"after": None, "win": None}
 
     def show():
         state["after"] = None
+        said = text() if callable(text) else text
+        if not said:
+            return
         state["win"] = win = tk.Toplevel(widget)
         win.overrideredirect(True)
         win.attributes("-topmost", True)  # the mini player may be on top too
         p = app.p
-        tk.Label(win, text=text, bg=p["surface2"], fg=p["fg"], padx=8, pady=3, highlightthickness=1,
+        tk.Label(win, text=said, justify="left", wraplength=420, bg=p["surface2"], fg=p["fg"], padx=8, pady=3, highlightthickness=1,
                  highlightbackground=p["border"]).pack()
         win.update_idletasks()
         x = min(widget.winfo_rootx(), widget.winfo_screenwidth() - win.winfo_reqwidth() - 4) \

@@ -1681,22 +1681,129 @@ def test_cli_builds_your_playlists_from_song_names_and_queries(tmp_path, capsys)
     l.close()
 
 
-def test_song_details_call_your_own_playlists_yours():
-    from types import SimpleNamespace
+def test_the_selected_songs_details_are_under_its_cover(tmp_path, make_app):
+    db = tmp_path / "t.db"
+    with contextlib.closing(Library(db)) as l:
+        tid, alone = l.upsert_track("A", "Song", duration=200), l.upsert_track("B", "Alone")
+        l.create_playlist("Road trip", [tid])
+        l.add_playlist("Mix", [{"artist": "A", "title": "Song"}], url="u", source="Spotify", owner="ana")
+        l.add_playlist("Old", [{"artist": "A", "title": "Song"}])
+        l.conn.execute("UPDATE tracks SET genre='Rock' WHERE id=?", (tid,))
+        l.conn.commit()
+        l.record_play(tid, 1_700_000_000)
+    app = make_app(db)
+    app.tree.selection_set(str(tid))
+    app.update()
+    assert (app.preview_title.get(), app.preview_artist.get()) == ("Song", "A")
+    facts = app.preview_facts.get()
+    assert facts.startswith("3:20 · played 1x, last 2023-11-1") and facts.endswith(" · Rock")
+    assert app.preview_lists.get() == "In 3 playlists: Mix, Old, Road trip"
+    assert app._preview_all_lists().split("\n") == ["Mix (owner: ana)", "Old (owner: unknown)", "Road trip (yours)"]
+    app.tree.selection_set(str(alone))
+    app.update()
+    assert app.preview_facts.get() == "never played" and app.preview_lists.get() == "In no playlist"
+    assert "No local file" in app.preview.cget("text") and app._preview_all_lists() == "" and not app.detail.get()
 
-    from musiclib import gui
 
-    l = lib()
-    tid = l.upsert_track("A", "Song")
-    l.create_playlist("Road trip", [tid])
-    l.add_playlist("Mix", [{"artist": "A", "title": "Song"}], url="u", source="Spotify", owner="ana")
-    l.add_playlist("Old", [{"artist": "A", "title": "Song"}])
-    shown = []
-    fake = SimpleNamespace(lib=l, _update_preview=lambda: None, tree=SimpleNamespace(selection=lambda: (str(tid),)),
-                           membership={tid: [("Mix", "ana"), ("Old", ""), ("Road trip", "")]},
-                           detail=SimpleNamespace(set=shown.append))
-    gui.App.show_detail(fake)
-    assert shown[-1].endswith("In 3 playlist(s): Mix (owner: ana); Old (owner: unknown); Road trip (yours)")
+def test_smart_terms_in_the_search_box(tmp_path, make_app, monkeypatch):
+    db = tmp_path / "t.db"
+    with contextlib.closing(Library(db)) as l:
+        a, b, c = (l.upsert_track(*s) for s in (("Local Hero", "Going Home"), ("Band", "Missing"), ("Band", "Other home")))
+        l.add_playlist("Night drive", [{"artist": "Band", "title": "Other home"}], url="u", source="Spotify", owner="ana")
+        for tid in (a, c):
+            f = tmp_path / f"{tid}.mp3"
+            f.write_bytes(b"")
+            l.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (str(f), tid))
+            l.conn.commit()
+        l.record_play(c)
+    app = make_app(db)
+
+    def found(text):
+        app.search.set(text)
+        app._search_now()
+        return {r["id"] for r in app._shown}
+
+    assert app._search_hint.winfo_manager() and not app._save_search_btn.winfo_manager()
+    assert found("missing") == {b} and found("local") == {a}  # a word by itself is a word
+    assert not app._search_hint.winfo_manager() and app._save_search_btn.winfo_manager()
+    assert found("local plays:0") == {a} and found("missing plays:0") == {b}
+    assert found("home local plays:>0") == {c}
+    assert found("night plays:1") == {c}  # the plain words look in the playlists' names, as ever
+    assert found("plays:") == {a, b, c} == found("plays:>") and "bad number" in app.status.get()
+    assert not app._save_search_btn.winfo_manager()  # nothing to keep while a term is wrong
+    assert "bad number" not in (found("other"), app.status.get())[1]
+
+    # keeping it: the window of the smart playlists, with the query filled in
+    found("night owner:ana")
+    app.show.set("local")
+    app.refresh()
+    asked = []
+    monkeypatch.setattr(app, "smart_manager", asked.append)
+    app._save_search_btn.invoke()
+    assert asked == ["local owner:ana any:night"]
+    assert [r["id"] for r in smart.run(app.lib, asked[0])] == [c]
+    app.owner.set("(yours)")
+    assert app._search_query() is None  # no term says that
+
+
+def test_the_search_kept_opens_in_the_smart_playlists_window(tmp_path, make_app):
+    from tkinter import ttk
+
+    db = tmp_path / "t.db"
+    with contextlib.closing(Library(db)) as l:
+        l.upsert_track("Band", "Blue song")
+        l.conn.commit()
+    app = make_app(db)
+    app.smart_manager("any:blue")
+    win = [w for w in app.winfo_children() if w.winfo_class() == "Toplevel"][-1]
+
+    def entries(w):
+        return ([w] if type(w) is ttk.Entry else []) + [e for k in w.winfo_children() for e in entries(k)]
+
+    assert [e.get() for e in entries(win)] == ["", "any:blue"]
+    win.destroy()
+
+
+def test_songs_without_a_file_are_quieter_and_counted(tmp_path, make_app, monkeypatch):
+    from tkinter import ttk
+
+    db = tmp_path / "t.db"
+    with contextlib.closing(Library(db)) as l:
+        have, b, c = (l.upsert_track("Band", f"Song {n}") for n in "abc")
+        f = tmp_path / "a.mp3"
+        f.write_bytes(b"")
+        l.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (str(f), have))
+        l.conn.commit()
+    app = make_app(db)
+    tags = [ttk.Treeview.item(app.tree, s, "tags") for s in app.tree._slots]
+    assert [("nofile" in t) for t in tags] == [False, True, True]
+    assert app.missing_btn.cget("text").endswith("2 missing")
+    asked = []
+    monkeypatch.setattr(app, "choose_tracks", lambda rows, pre=(): asked.append(([r["id"] for r in rows], pre)) or rows[:1])
+    monkeypatch.setattr(app, "download", lambda rows: asked.append([r["id"] for r in rows]))
+    app.tree.selection_set(str(have), str(c))
+    app.missing_btn.invoke()
+    assert asked == [([b, c], {str(c)}), [b]]
+    app.search.set("song local plays:0")
+    app._search_now()
+    assert app.missing_btn.cget("text") == "None missing" and str(app.missing_btn.cget("state")) == "disabled"
+
+
+def test_long_texts_end_in_an_ellipsis_and_can_still_be_read_whole(tmp_path, make_app):
+    from tkinter import ttk
+
+    db, title = tmp_path / "t.db", "A title much longer than any column of the list could ever show " * 4
+    with contextlib.closing(Library(db)) as l:
+        tid = l.upsert_track("Band", title.strip())
+        l.conn.commit()
+    app = make_app(db)
+    app.update()
+    drawn = lambda: ttk.Treeview.item(app.tree, "slot0", "values")[2]  # noqa: E731
+    short = drawn()
+    assert short.endswith("\u2026") and title.startswith(short[:-1]) and app.tree.set(str(tid), "title") == title.strip()
+    app.tree.column("title", width=app.tree.column("title", "width") * 2)  # more room, more of it
+    _wait(app, 0.2)
+    assert len(drawn()) > len(short)
 
 
 def test_window_tests_fail_instead_of_skipping_where_a_display_is_required(monkeypatch):

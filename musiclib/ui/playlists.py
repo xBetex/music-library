@@ -452,7 +452,8 @@ class Playlists:
         ttk.Button(bar, text="Apply and download missing...", command=dl_missing).pack(side="left", padx=3)
         ttk.Button(bar, text="Close", command=win.destroy).pack(side="right", padx=3)
 
-    def smart_manager(self):
+    def smart_manager(self, query=""):
+        """The window of the smart playlists. `query`: one to start from, with only its name to fill in."""
         win = self._toplevel("Smart playlists", "860x560")
         left = ttk.Frame(win, padding=8)
         left.pack(side="left", fill="y")
@@ -463,7 +464,8 @@ class Playlists:
         right.pack(side="left", fill="both", expand=True)
         name_v, query_v = tk.StringVar(), tk.StringVar()
         ttk.Label(right, text="Name", style="Dim.TLabel").pack(anchor="w")
-        ttk.Entry(right, textvariable=name_v).pack(fill="x", pady=(0, 8))
+        ne = ttk.Entry(right, textvariable=name_v)
+        ne.pack(fill="x", pady=(0, 8))
         ttk.Label(right, text="Query   (Help menu explains the terms)", style="Dim.TLabel").pack(anchor="w")
         qe = ttk.Entry(right, textvariable=query_v)
         qe.pack(fill="x")
@@ -556,3 +558,7 @@ class Playlists:
         ttk.Button(bar, text="Delete", command=delete).pack(side="left", padx=2)
         ttk.Button(bar, text="Show in library", command=show).pack(side="right", padx=2)
         reload()
+        if query:
+            query_v.set(query)
+            test()
+            ne.focus_set()

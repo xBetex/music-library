@@ -5,6 +5,7 @@ Terms are separated by spaces (quote values containing spaces); all terms must m
   local | missing | orphan        has a file / has no file / is in no playlist
   favourite                       marked with the heart
   artist:daft  title:"one more"   substring match (accents and case ignored); bare words match artist+title
+  any:"wall floyd"                these words, in any order, in the artist, title, album, playlists or owners
   album:transa  genre:rock        the same, in the album or genre its file says
   lyrics:"some words"             songs whose lyrics have these words, one after the other
   year:1972  year:1990..1999      the year its file says; also year:>=2020
@@ -25,10 +26,14 @@ import shlex
 import time
 
 from . import lyrics
-from .normalize import fold, norm, only_symbols
+from .normalize import fold, has_words, norm, only_symbols, search_words
 
 DAY = 86400.0
 _UNITS = {"h": DAY / 24, "d": DAY, "w": 7 * DAY, "mo": 30 * DAY, "y": 365 * DAY}
+_FLAGS = ("local", "missing", "orphan", "favourite", "favorite", "favourites", "favorites")
+_KEYS = ("any", "artist", "title", "album", "genre", "lyrics", "year", "playlist", "owner", "playlists", "plays", "played",
+         "added", "unplayed", "duration", "has")
+_TYPED = re.compile(r'-?\w+:"[^"]*"?|\S+')
 _NUM_OP = re.compile(r"^(>=|<=|>|<|=)?(.+)$")
 
 
@@ -74,7 +79,26 @@ class Context:
         self.lib = lib
         self.now = now or time.time()
         self._membership = None
+        self._names = None
+        self._normal = {}
         self._lyrics = {}
+
+    def norm(self, text):
+        """norm(), remembered: the same songs are looked at again for every key typed in the search box."""
+        n = self._normal.get(text)
+        if n is None:
+            n = self._normal[text] = norm(text)
+        return n
+
+    @property
+    def names(self):
+        """Song -> the names and owners of its playlists, folded, in one text."""
+        if self._names is None:
+            self._names = {}
+            for r in self.lib.conn.execute("SELECT pt.track_id tid, p.name, COALESCE(p.owner,'') owner "
+                                           "FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id"):
+                self._names[r["tid"]] = f"{self._names.get(r['tid'], '')} {fold(r['name'])} {fold(r['owner'])}"
+        return self._names
 
     def lyrics(self, words=None):
         """Ids of the songs whose lyrics have these words; of all with lyrics when there are none."""
@@ -90,7 +114,7 @@ class Context:
                 "SELECT pt.track_id tid, p.name, COALESCE(p.owner,'') owner "
                 "FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id"
             ):
-                self._membership.setdefault(r["tid"], []).append((norm(r["name"]), norm(r["owner"])))
+                self._membership.setdefault(r["tid"], []).append((self.norm(r["name"]), self.norm(r["owner"])))
         return self._membership
 
 
@@ -99,12 +123,12 @@ def _age_of(ts, ctx, never=float("inf")):
 
 
 def _contains(value):
-    """function(text) -> is the value in it? Symbols are looked for as they are, as norm() takes them out of most texts."""
+    """function(text, ctx) -> is the value in it? Symbols are looked for as they are, as norm() takes them out of most texts."""
     if only_symbols(value):
         symbols = fold(value).strip()
-        return lambda text: symbols in fold(text)
+        return lambda text, c: symbols in fold(text)
     words = norm(value)
-    return lambda text: words in norm(text)
+    return lambda text, c: words in c.norm(text)
 
 
 def _compile_term(term):
@@ -125,14 +149,17 @@ def _compile_term(term):
         else:
             # a lone "-" or "&", as in "Artist - Title", is no word to look for
             has = _contains("" if term in ("-", "\u2013", "\u2014", "&", "+", "/", ",", "|") else term)
-            fn = lambda r, c: has(f"{r['artist']} {r['title']}")
+            fn = lambda r, c: has(f"{r['artist']} {r['title']}", c)
         return (lambda r, c: not fn(r, c)) if neg else fn
     if not value:
         raise ValueError(f"'{key}:' needs a value")
     nv = norm(value)
     if key in ("artist", "title", "album", "genre"):
         has = _contains(value)
-        fn = lambda r, c: has(r[key] or "")
+        fn = lambda r, c: has(r[key] or "", c)
+    elif key == "any":
+        words = search_words(value)
+        fn = lambda r, c: has_words(f"{fold(r['artist'])} {fold(r['title'])} {fold(r['album'])}{c.names.get(r['id'], '')}", words)
     elif key == "lyrics":
         fn = lambda r, c: r["id"] in c.lyrics(value)
     elif key == "year":
@@ -187,6 +214,44 @@ def compile_query(query):
     if not tokens:
         raise ValueError("empty query")
     return [_compile_term(t) for t in tokens]
+
+
+def quoted(term):
+    """A term as a query has to have it, with its value in quotes if it needs them."""
+    key, sep, value = term.partition(":")
+    if not re.search(r"""[\s"'\\]""", value):
+        return term
+    return key + sep + (shlex.quote(value) if re.search(r'["\\]', value) else f'"{value}"')
+
+
+def split_search(text):
+    """What is typed in the app's search box: (its plain words, its terms as {term: fn(row, ctx)}, what is wrong with a
+    term or ""). Unlike a query it is read while it is typed and is mostly names of songs, so:
+    - what looks like a term but is none ("re:stacks") is a plain word, and an apostrophe opens no quotes;
+    - "local", "missing", "orphan" and "favourite" are plain words too, as songs have them in their names, unless there is
+      a term with a ":" or the whole search is made of two or more of them;
+    - a term not finished yet ("artist:", "plays:>") narrows nothing."""
+    plain, flags, terms, wrong = [], [], [], ""
+    for token in _TYPED.findall(text):
+        key, sep, value = token.partition(":")
+        name = key.lower().removeprefix("-")
+        if sep and name in _KEYS:
+            value = value.strip('"').strip()
+            terms.append(f"{key}:{value}" if value else "")
+        else:
+            plain.append(token)
+            if not sep and name in _FLAGS:
+                flags.append(token)
+    if any(terms) or len(flags) == len(plain) > 1:
+        terms += flags
+        plain = [w for w in plain if w not in flags]
+    found = {}
+    for term in filter(None, terms):
+        try:
+            found[term] = _compile_term(term)
+        except ValueError as exc:
+            wrong = wrong or f"{term}: {exc}"
+    return " ".join(plain), found, wrong
 
 
 def run(lib, query, now=None, tracks=None, ctx=None):

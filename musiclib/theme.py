@@ -1,15 +1,16 @@
 """Light/dark ttk theme for the Tk front end (no third-party dependency)."""
 import ctypes
 import os
+import tkinter as tk
 from tkinter import ttk
 
 PALETTES = {
     "dark": dict(bg="#121212", surface="#1c1c1c", surface2="#262626", fg="#ececec", fg2="#9a9a9a",
                  accent="#338ced", accent_fg="#ffffff", select="#25456e", stripe="#171717", border="#333333",
-                 playing="#1d3a5c", field="#1c1c1c"),
+                 playing="#1d3a5c", field="#1c1c1c", warn="#e0a23c", nofile="#8c8c8c", line="#4a4a4a"),
     "light": dict(bg="#f3f3f3", surface="#ffffff", surface2="#e6e6e6", fg="#191919", fg2="#666666",
                   accent="#257de0", accent_fg="#ffffff", select="#cfe3fb", stripe="#f8f8f8", border="#d0d0d0",
-                  playing="#dcebfc", field="#ffffff"),
+                  playing="#dcebfc", field="#ffffff", warn="#9a5b00", nofile="#767676", line="#b8b8b8"),
 }
 FONT = ("Segoe UI", 10)
 FONT_BOLD = ("Segoe UI", 10, "bold")
@@ -79,6 +80,14 @@ def apply(root, name="dark"):
     st.configure("Tool.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"],
                  padding=(8, 4), font=("Segoe UI Symbol", 12))
     st.map("Tool.TButton", background=[("active", p["surface2"])])
+    st.configure("Play.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"],
+                 padding=(8, 0), font=("Segoe UI Symbol", 18))
+    st.map("Play.TButton", background=[("active", p["surface2"])])
+    # songs without a file: how many, and the way to get them
+    st.configure("Warn.TButton", background=p["surface2"], foreground=p["warn"], bordercolor=p["surface2"],
+                 relief="flat", padding=(8, 3), focusthickness=0)
+    st.map("Warn.TButton", background=[("disabled", p["bg"]), ("active", p["border"])],
+           foreground=[("disabled", p["fg2"])], bordercolor=[("disabled", p["bg"])])
     # the mini player's: smaller; "On" is its pin while it stays on top
     st.configure("Mini.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"], padding=(3, 1),
                  font=("Segoe UI Symbol", 11))
@@ -119,15 +128,20 @@ def apply(root, name="dark"):
     st.configure("Treeview", background=p["surface"], fieldbackground=p["surface"], foreground=p["fg"],
                  rowheight=26, borderwidth=0, bordercolor=p["surface"])
     st.map("Treeview", background=[("selected", p["select"])], foreground=[("selected", p["fg"])])
+    # a thin line at the end of each heading: a picture, as the headings are drawn again for every row scrolled and the
+    # theme's own borders around them take longer than all the rest
+    if not hasattr(root, "_heading_line"):
+        root._heading_line = tk.PhotoImage(master=root, width=1, height=8)
+        st.element_create("Heading.line", "image", root._heading_line, sticky="ns")
+    root._heading_line.put(p["line"], to=(0, 0, 1, 8))
+    st.layout("Treeview.Heading", [("Treeheading.cell", {"sticky": "nswe"}), ("Heading.line", {"sticky": "nse"}),
+                                   ("Treeheading.padding", {"sticky": "nswe", "children": [
+                                       ("Treeheading.text", {"sticky": "we"})]})])
     st.configure("Treeview.Heading", background=p["surface2"], foreground=p["fg2"], relief="flat",
-                 padding=(6, 5), font=FONT_BOLD)
+                 padding=(4, 5), font=FONT_BOLD)  # 4: as the cells have, so a heading starts where its texts do
     st.map("Treeview.Heading", background=[("active", p["border"])])
     st.configure("Vertical.TScrollbar", background=p["surface2"], troughcolor=p["bg"], arrowcolor=p["fg2"],
                  bordercolor=p["bg"])
-    st.configure("Horizontal.TScale", background=p["fg2"], troughcolor=p["surface2"], bordercolor=p["surface"],
-                 lightcolor=p["fg2"], darkcolor=p["fg2"])
-    st.map("Horizontal.TScale", background=[("active", p["accent"])], lightcolor=[("active", p["accent"])],
-           darkcolor=[("active", p["accent"])])
     return p
 
 

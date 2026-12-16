@@ -5,7 +5,8 @@ from tkinter import ttk
 
 from .. import theme, tray
 from . import placement
-from .common import jump_to_click
+from .slider import Slider
+from .text_fit import FitLabel
 from .tooltip import tooltip
 
 SIZE = (440, 112)
@@ -84,8 +85,7 @@ class MiniPlayer:
         tooltip(self.pin, "Keep on top of other windows, or not", app)
         tooltip(self.heart, "Add to favourites, or remove", app)
         tooltip(self.cover, "Back to the big window (Ctrl+M)", app)
-        self.vol = ttk.Scale(row, from_=0, to=1, orient="horizontal", length=70, variable=app.vol_var,
-                             command=app._volume_moved)
+        self.vol = Slider(row, lambda: app.p, app.vol_var, to=1, length=70, command=app._volume_moved)
         self.vol.pack(side="right", padx=(0, 6))
         self.vol.bind("<ButtonRelease-1>", app._save_volume)
         self.mute = button("", app.toggle_mute, "right")
@@ -93,14 +93,12 @@ class MiniPlayer:
         seekrow.pack(side="bottom", fill="x")
         ttk.Label(seekrow, textvariable=app.pos_text, style="CardDim.TLabel", width=5).pack(side="left")
         ttk.Label(seekrow, textvariable=app.dur_text, style="CardDim.TLabel", width=5, anchor="e").pack(side="right")
-        self.seek = ttk.Scale(seekrow, from_=0, to=100, variable=app.seek_var, orient="horizontal")
+        self.seek = Slider(seekrow, lambda: app.p, app.seek_var)
         self.seek.pack(side="left", fill="x", expand=True, padx=4)
         self.seek.bind("<ButtonPress-1>", lambda e: setattr(app, "_dragging", True))
         self.seek.bind("<ButtonRelease-1>", app._seek_release)
-        for bar in (self.seek, self.vol):
-            jump_to_click(bar)
-        ttk.Label(info, textvariable=app.now_title, style="Title.TLabel").pack(side="top", anchor="w")
-        ttk.Label(info, textvariable=app.now_artist, style="CardDim.TLabel").pack(side="top", anchor="w")
+        FitLabel(info, app.now_title, theme.FONT_BOLD, style="Title.TLabel").pack(side="top", fill="x")
+        FitLabel(info, app.now_artist, style="CardDim.TLabel").pack(side="top", fill="x")
 
         win.resizable(False, False)
         win.geometry(self._place())

@@ -157,3 +157,38 @@ def test_a_transaction_inside_another_is_saved_with_it():
         l.set_setting("x", "1")
     l.conn.rollback()  # nothing is left unsaved
     assert [r["title"] for r in l.tracks()] == ["kept"] and l.get_setting("x") == "1"
+
+
+def test_the_search_box_reads_smart_terms_and_leaves_names_alone():
+    from musiclib import smart
+
+    def split(text):
+        words, terms, wrong = smart.split_search(text)
+        return words, list(terms), wrong
+
+    assert split("don't stop") == ("don't stop", [], "")  # no quotes opened
+    assert split("re:stacks 2:45 AC/DC") == ("re:stacks 2:45 AC/DC", [], "")
+    for name in ("missing", "Local hero", "orphan girl", "-local"):
+        assert split(name) == (name, [], "")
+    assert split("local favourite") == ("", ["local", "favourite"], "")
+    assert split('blue Artist:"tim maia" -local') == ("blue", ["Artist:tim maia", "-local"], "")
+    assert split('artist:"tim ma') == ("", ["artist:tim ma"], "")  # its second quote is still to come
+    assert split("blue artist:") == split('blue artist:"') == ("blue", [], "")
+    words, terms, wrong = split("blue plays:> year:1990")
+    assert (words, terms) == ("blue", ["year:1990"]) and wrong.startswith("plays:>: bad number")
+
+    for term in ("artist:tim maia", "any:don't", 'title:the "one" \\ only', "plays:>3", "local"):
+        import shlex
+        assert shlex.split(smart.quoted(term)) == [term]
+    assert smart.quoted("artist:tim maia") == 'artist:"tim maia"'
+
+
+def test_any_looks_where_the_search_box_does():
+    from musiclib import smart
+
+    l = Library(":memory:")
+    a, b = l.upsert_track("Legião Urbana", "Tempo Perdido"), l.upsert_track("Ira!", "Núcleo Base")
+    l.add_playlist("Rock nacional", [{"artist": "Ira!", "title": "Núcleo Base"}], url="u", source="Spotify", owner="ana")
+    found = lambda q: {r["id"] for r in smart.run(l, q)}  # noqa: E731
+    assert found('any:"tempo legiao"') == {a} and found('any:"nacional ira ana"') == {b} and found("-any:nacional") == {a}
+    l.close()

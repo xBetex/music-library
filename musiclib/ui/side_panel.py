@@ -1,13 +1,18 @@
 """The right-hand side: the selected song's cover, and the Queue, History and Playlists tabs."""
 import io
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from .. import history, tags
+from .. import history, tags, theme
 from .. import player as audio
 from ..normalize import fold, has_words, search_words
-from .common import PREVIEW, _fmt
+from .common import PREVIEW, YOURS, _fmt, _mmss
 from .side_scroll import SideScroll, place_text
+from .text_fit import FitLabel
+from .tooltip import tooltip
+
+LISTS_SHOWN = 25  # playlists named in the bubble under the cover
 
 
 class SidePanel:
@@ -22,13 +27,18 @@ class SidePanel:
         self._preview_blank.put(p["surface2"], to=(0, 0, PREVIEW, PREVIEW))
         self._preview_img = self._preview_blank
         self._preview_row = None
-        self.preview = tk.Label(box, image=self._preview_blank, bg=p["surface"], borderwidth=0, cursor="hand2")
+        self.preview = tk.Label(box, image=self._preview_blank, bg=p["surface"], borderwidth=0, cursor="hand2",
+                                fg=p["fg2"], compound="center", wraplength=PREVIEW - 16)
         self.preview.pack(padx=8, pady=(8, 4))
         self.preview.bind("<Button-1>", lambda e: self._open_big_cover())
-        self.preview_text = tk.StringVar()
-        self._preview_caption = ttk.Label(box, textvariable=self.preview_text, style="CardDim.TLabel",
-                                          anchor="center", justify="center", wraplength=PREVIEW)
-        self._preview_caption.pack(fill="x", padx=8, pady=(0, 8))
+        # one line each, so that the tabs below never jump
+        self.preview_title, self.preview_artist, self.preview_facts, self.preview_lists = (tk.StringVar() for _ in range(4))
+        FitLabel(box, self.preview_title, theme.FONT_BOLD, style="Title.TLabel", anchor="center").pack(fill="x", padx=8)
+        for line in (self.preview_artist, self.preview_facts, self.preview_lists):
+            lab = FitLabel(box, line, style="CardDim.TLabel", anchor="center")
+            lab.pack(fill="x", padx=8)
+        lab.pack_configure(pady=(0, 6))
+        tooltip(lab, self._preview_all_lists, self)
 
     def _cover_bytes(self, path):
         if path not in self._cover_cache:
@@ -59,17 +69,32 @@ class SidePanel:
         row = sel[0] if sel else self.player.current
         self._preview_row = row
         if row is None:
-            img, text = None, "Select a song to preview its cover"
+            img, why = None, "Select a song to preview its cover"
         else:
             img, why = self._cover_image(row["local_path"], PREVIEW)
-            def clip(t):  # one line each keeps the layout still
-                return t if len(t) <= 26 else t[:25] + "…"
-
-            text = f"{clip(row['title'])}\n{clip(row['artist'] or 'Unknown artist')}\n" + ("" if img else clip(why))
-        text += "\n" * max(0, 2 - text.count("\n"))  # always three lines tall, so the tabs below never jump
         self._preview_img = img or self._preview_blank
-        self.preview.configure(image=self._preview_img)
-        self.preview_text.set(text)
+        self.preview.configure(image=self._preview_img, text="" if img else why)
+        self.preview_title.set(row["title"] if row else "")
+        self.preview_artist.set((row["artist"] or "Unknown artist") if row else "")
+        self.preview_facts.set(self._song_facts(row["id"]) if row else "")
+        names = [n for n, _ in self.membership.get(row["id"], ())] if row else []
+        self.preview_lists.set("" if not row else "In no playlist" if not names else
+                               f"In {len(names)} playlist{'s' if len(names) != 1 else ''}: {', '.join(names)}")
+
+    def _song_facts(self, tid):
+        """Length, plays and genre of a song, as the library has them now."""
+        r = self.lib.conn.execute("SELECT play_count,last_played,duration,genre FROM tracks WHERE id=?", (tid,)).fetchone()
+        if r is None:
+            return ""
+        played = "never played" if not r["play_count"] else f"played {r['play_count']}x" + (
+            f", last {time.strftime('%Y-%m-%d', time.localtime(r['last_played']))}" if r["last_played"] else "")
+        return " · ".join(x for x in (_mmss(r["duration"]) if r["duration"] else "", played, r["genre"]) if x)
+
+    def _preview_all_lists(self):
+        """Every playlist the song is in and whose it is, for the bubble on the line that has room for a few."""
+        m = self.membership.get(self._preview_row["id"], []) if self._preview_row is not None else []
+        lines = [f"{n} {YOURS}" if o == YOURS else f"{n} (owner: {o or 'unknown'})" for n, o in m[:LISTS_SHOWN]]
+        return "\n".join(lines + ([f"and {len(m) - LISTS_SHOWN} more"] if len(m) > LISTS_SHOWN else []))
 
     def _open_big_cover(self):
         row = self._preview_row

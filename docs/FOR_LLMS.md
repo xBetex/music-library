@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.9.18 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.9.19 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -64,7 +64,7 @@ Environment variables: `MUSICLIB_DB`, `MUSICLIB_FPCALC`, `MUSICLIB_DISCORD_WEBHO
 
 **Get the missing files:** choose missing songs and download them as tagged 192 kbps mp3 with cover art. Failures are listed with a plain reason and can be retried.
 
-**Browse:** five pages, *Songs, Playlists, Albums* (table or grid of covers), *Folders* and *Favourites*; filters by playlist, owner and All/Local/Missing; a search over title, artist, album, playlist and owner that ignores accents and word order; columns the user can choose, move and sort.
+**Browse:** five pages, *Songs, Playlists, Albums* (table or grid of covers), *Folders* and *Favourites*; filters by playlist, owner and All/Local/Missing; a search over title, artist, album, playlist and owner that ignores accents and word order and takes the terms of smart playlists; columns the user can choose, move and sort.
 
 **Play:** queue, seek, volume, mute, shuffle, repeat, output device, history, mini player, tray icon, buttons in the taskbar preview, notifications, global hotkeys and media keys (the last five are Windows only). The **random pick** (the dice) favours songs not heard lately. After a restart it carries on with the same queue, song and position.
 
@@ -90,6 +90,7 @@ Terms are separated by spaces and all must match; `-` in front negates; quotes h
 |---|---|
 | `local` `missing` `orphan` `favourite` | see the words above; `favourite` has the heart |
 | bare words, `artist:x` `title:x` `album:x` `genre:x` | contains x, accents and case ignored |
+| `any:"some words"` | all the words, in any order, where the app's search box looks: artist, title, album, names and owners of playlists |
 | `lyrics:"some words"` | these words in a row in the lyrics the library has |
 | `playlist:x` `owner:x` `playlists:>=3` | in a playlist whose name or owner contains x; in how many playlists |
 | `year:1990..1999` `plays:0` `duration:2:30..4:00` | numbers with `>` `>=` `<` `<=` `=` or a range `a..b` |
@@ -159,7 +160,9 @@ Most of the logic is in modules that know nothing about Tkinter and take a `Libr
 ### The window (`gui.App`)
 `App` inherits from 17 mixins in `musiclib/ui/` and from `tk.Tk`. They share state through `self`, so a method or attribute name must be unique over all of them. Main ones: `main_area` (song list, filters, search), `side_panel`, `playing` (player bar, session), `playlists`, `downloads`, `library_tools`, `lyrics_window`, `music_folders`, `edit_details`, `mini`, `desktop` (tray, taskbar, hotkeys), `tasks`, `upkeep`.
 
-`ui/song_table.py` is a Treeview that holds only the rows on screen; the app talks to it through `set_rows`, `selection`, `see` and so on. Never fill a plain Treeview with the whole library.
+`ui/song_table.py` is a Treeview that holds only the rows on screen; the app talks to it through `set_rows`, `selection`, `see` and so on. Never fill a plain Treeview with the whole library. It cuts long texts to their column as it draws them (`ui/text_fit.py`); `set()` gives them whole.
+
+The search box reads smart terms with `smart.split_search`, which forgives what `compile_query` refuses: unfinished terms, apostrophes, and titles that look like terms. The search must stay quick with 40,000 songs, so `smart.Context` remembers normalized texts and is kept until the songs are read again.
 
 ### Threads
 - Tkinter is touched only by the main thread. Other threads put messages on `self.q`, which `_pump` empties every 100 ms.

@@ -23,7 +23,7 @@ STEP = 0.5         # seconds a press of the timing buttons moves the lines
 READ_AFTER = 4000  # ms from the start, or from new songs, to reading the lyrics in their files
 ASK = ("Look for lyrics online, at lrclib.net?\n\nIt is a free site that needs no account. musiclib sends it the artist and "
        "the title of the song, nothing else. The lyrics found are kept in your library; your music files are not changed.")
-_IN_SEARCH = re.compile(r'\blyrics:\s*(?:"([^"]*)"?|(.*))', re.I)
+_IN_SEARCH = re.compile(r'(?<!-)\blyrics:\s*(?:"([^"]*)"?|(.*))', re.I)
 
 
 class Lyrics:
@@ -208,12 +208,12 @@ class Lyrics:
                         "Library > Get lyrics for all songs... finds more")
 
     def _split_search(self, text):
-        """(the words to look for in names, ids of the songs whose lyrics have what follows "lyrics:", or None)"""
+        """(the search without it, what follows "lyrics:" in it). It needs no quotes when it comes last."""
         m = _IN_SEARCH.search(text)
         if not m:
-            return text, None
+            return text, ""
         words = m[1] if m[1] is not None else m[2]
-        return f"{text[:m.start()]} {text[m.end():]}", lyrics.with_words(self.lib, words) if words.strip() else None
+        return f"{text[:m.start()]} {text[m.end():]}", words.strip()
 
     # ---- lyrics for all songs ----
     def lyrics_all_window(self):

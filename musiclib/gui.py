@@ -32,6 +32,8 @@ from .ui.favourites import HEART, Favourites
 from .ui.pick_box import PickBox
 from .ui.side_scroll import SideScroll
 from .ui.song_table import SongTable
+from .ui.text_fit import FitLabel
+from .ui.tooltip import tooltip
 from .ui.upkeep import BACKUP_AFTER, Upkeep, start_failed
 from .ui.youtube_sign_in import YouTubeSignIn
 
@@ -134,8 +136,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.status = tk.StringVar()
         statusbar = ttk.Frame(self, style="Status.TFrame")
         statusbar.pack(side="bottom", fill="x")
-        ttk.Label(statusbar, textvariable=self.status, style="Status.TLabel", anchor="w").pack(
-            side="left", fill="x", expand=True)
+        self._status_label = ttk.Label(statusbar, textvariable=self.status, style="Status.TLabel", anchor="w")
+        self._status_label.pack(side="left")
+        self.detail = tk.StringVar()  # what is highlighted on the Playlists, Albums and Folders pages
+        FitLabel(statusbar, self.detail, style="Status.TLabel", anchor="e").pack(side="left", fill="x", expand=True)
         # progress of the running background task; only packed while one is running
         self.progress_box = ttk.Frame(statusbar, style="Status.TFrame")
         self.progress_text = tk.StringVar()
@@ -146,9 +150,6 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                                      command=self._cancel_job)
         self.cancel_btn.pack(side="left", padx=(0, 6), pady=1)
         self._job = None
-        self.detail = tk.StringVar()
-        ttk.Label(self, textvariable=self.detail, style="Dim.TLabel", anchor="w", wraplength=1100,
-                  padding=(10, 4)).pack(side="bottom", fill="x")
 
         self._top_row = row = ttk.Frame(self, padding=(10, 10, 10, 4))
         row.pack(side="top", fill="x")
@@ -162,11 +163,11 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                             takefocus=False, command=self._show_view).pack(side="left")
         self._songs_bar = top = ttk.Frame(row)
         self.search = tk.StringVar()
-        self.search_entry = ttk.Entry(top, textvariable=self.search, width=30)
+        self.search_entry = ttk.Entry(top, textvariable=self.search, width=38)
         self.search_entry.pack(side="right")
         self.search_entry.bind("<KeyRelease>", self._search_soon)
         self.search_entry.bind("<Return>", lambda ev: self._search_now())
-        ttk.Label(top, text="Search", style="Dim.TLabel").pack(side="right", padx=(12, 6))
+        self._build_search_extras(top)
 
         body = ttk.Frame(self)
         body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 6))
@@ -192,6 +193,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.show = tk.StringVar(value=show if show in ("local", "missing") else "all")
         for text, val in (("All", "all"), ("Local", "local"), ("Missing", "missing")):
             ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self._show_changed).pack(side="left", padx=3)
+        self.missing_btn = ttk.Button(top, style="Warn.TButton", width=16, command=self.download_shown)
+        self.missing_btn.pack(side="left", padx=(8, 0))
+        tooltip(self.missing_btn, "Songs in this list without a file: choose which to download", self)
         self._build_preview(side)
         self.nb = notebook = ttk.Notebook(side)
         notebook.pack(side="top", fill="both", expand=True, pady=(8, 0))
@@ -485,6 +489,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         p = self.p
         self.tree.tag_configure("even", background=p["surface"])
         self.tree.tag_configure("odd", background=p["stripe"])
+        self.tree.tag_configure("nofile", foreground=p["nofile"])
         self.tree.tag_configure("playing", background=p["playing"], foreground=p["accent"])
         self.tree.tag_configure("sel", background=p["select"], foreground=p["fg"])
         self.tree.tag_configure("sel_playing", background=p["select"], foreground=p["accent"])
@@ -519,6 +524,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.lyrics_tab.restyle()
         if self.lyrics:
             self.lyrics.restyle()
+        self._search_hint.configure(bg=self.p["field"], fg=self.p["fg2"])
         for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
             if isinstance(w, tk.Toplevel) and not w.overrideredirect():
                 theme.title_bar(w, self.p)
@@ -526,7 +532,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.cover.configure(bg=self.p["surface"])
         self._preview_blank.put(self.p["surface2"], to=(0, 0, PREVIEW, PREVIEW))
         self.preview.master.configure(bg=self.p["surface"], highlightbackground=self.p["border"])
-        self.preview.configure(bg=self.p["surface"])
+        self.preview.configure(bg=self.p["surface"], fg=self.p["fg2"])
         theme.style_listbox(self.queue_list, self.p)
         self._actions_canvas.configure(bg=self.p["bg"])
         self.status.set(f"{self.theme_name.capitalize()} theme")
