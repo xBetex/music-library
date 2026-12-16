@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import browse, errors, menus, playlist_page, smart, theme, tray
+from . import browse, errors, menus, player_key, playlist_page, smart, theme, tray
 from . import player as audio
 from .db import Library, beside, default_path
 from .ui import placement
@@ -334,6 +334,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                           variable=self.hotkeys_on, command=self._toggle_hotkeys)
         m.add_checkbutton(label="The keyboard's media keys, while musiclib plays", variable=self.media_keys_on,
                           command=self._toggle_media_keys)
+        if player_key.supported():
+            m.add_checkbutton(label="The keyboard's media player key opens musiclib", variable=self.player_key_on,
+                              command=self._toggle_player_key)
         m.add_separator()
         m.add_command(label="Add the song playing to favourites, or remove it", command=self._favourite_playing)
         m.add_command(label="Play selected next", command=lambda: self.queue_selected("next"))

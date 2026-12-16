@@ -190,6 +190,7 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 | `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
 | `Ctrl+E` | edit the details of the selected songs, or of the highlighted albums' or folder's |
 | `Ctrl+M` | the mini player, and back |
+| Media player key | opens musiclib, or brings its window back, once *Player > The keyboard's media player key opens musiclib* is ticked (Windows) |
 | Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
 | `Up` / `Down`, `Page Up` / `Page Down`, `Home` / `End` | move through the song list (with `Shift` to select from where you started); `Ctrl+A` selects every song shown, `Ctrl`+click adds or takes away one and `Shift`+click selects a range |
 | `Alt+Up` / `Alt+Down` | move the selected songs one place in a playlist you made |
@@ -199,6 +200,8 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 On Windows the four `Ctrl+Alt` combinations are **global**: they work while another program has focus, so you can control the player from a game or a browser. If another program already uses one of them, the app says which in the status bar and the others still work. *Player > Global hotkeys* switches them off (they then only work while the window has focus). On other systems the keys work only while the window has focus.
 
 The keyboard's own media keys go to one program at a time in Windows. musiclib takes them when it starts playing and gives them back when it stops; *Player > The keyboard's media keys* leaves them to other programs.
+
+Many keyboards also have a key that opens the media player: a note or a disc, often on an `F` key together with `Fn`. Tick *Player > The keyboard's media player key opens musiclib* and it starts musiclib, or brings its window back from the tray. Windows remembers this for your user, so it works while musiclib is closed too; untick it and the key opens what it did before (do that before you delete musiclib). Double-clicking music files is another matter: they go on opening in your usual player.
 
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.
@@ -253,7 +256,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
 - `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
-- `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows).
+- `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows); `player_key.py` — the keyboard key that opens the media player.
 
 ## Notes and limits
 - Dedupe is conservative but not perfect (e.g. *Purple Pills*/*Purple Hills*); always review before `--apply`.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.13 - 2026-12-16
+- The keyboard's **media player key** (the one with a note, often `Fn` and an `F` key) can open musiclib, or bring its
+  window back: *Player > The keyboard's media player key opens musiclib* (Windows). Off until you tick it, and unticking
+  it gives the key back to what it opened before.
+
 ## 0.9.12 - 2026-12-16
 New
 - **Edit details**: title, artist, album, year, genre and track number of one song, or of many at once (right-click >

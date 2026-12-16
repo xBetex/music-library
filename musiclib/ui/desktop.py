@@ -3,7 +3,7 @@ global hotkeys."""
 import os
 import tkinter as tk
 
-from .. import hotkeys, taskbar, tray
+from .. import hotkeys, player_key, taskbar, tray
 from .common import _fmt
 
 NOTICE_AFTER = 900  # ms a song has to stay before a notification tells of it
@@ -143,6 +143,7 @@ class Desktop:
             self._start_hotkeys()
         self.media_keys = hotkeys.GlobalHotkeys(lambda action: self.q.put(("hotkey", action)))
         self.media_keys_on = tk.BooleanVar(value=self.lib.get_setting("media_keys", "1") == "1")
+        self.player_key_on = tk.BooleanVar(value=player_key.is_on(self.db_path))  # Windows keeps this one, not the library
 
     def _media_keys_follow(self, state):
         """The keyboard's own play/pause, next, previous and stop keys are musiclib's from the first song it plays until
@@ -162,6 +163,16 @@ class Desktop:
             return self.status.set("Media keys not available (another program uses them): " + ", ".join(self.media_keys.failed))
         self.status.set("The keyboard's media keys control musiclib while it plays" if on else
                         "The keyboard's media keys are left to other programs")
+
+    def _toggle_player_key(self):
+        on = self.player_key_on.get()
+        try:
+            (player_key.turn_on if on else player_key.turn_off)(self.db_path)
+        except OSError as exc:
+            self.player_key_on.set(not on)
+            return self.status.set(f"Windows did not let musiclib change what the media player key opens: {exc}")
+        self.status.set("The keyboard's media player key opens musiclib now, also when it is closed" if on else
+                        "The keyboard's media player key opens what it did before")
 
     def _start_hotkeys(self):
         if not hotkeys.supported():

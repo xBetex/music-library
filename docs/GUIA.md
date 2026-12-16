@@ -173,6 +173,8 @@ Dá para desligar em **Player → Global hotkeys**.
 
 As **teclas de mídia** do teclado (tocar/pausar, próxima, anterior, parar) também controlam o musiclib enquanto ele está tocando. Para deixá-las com outros programas, desmarque **Player → The keyboard's media keys**.
 
+Muitos teclados têm também uma **tecla que abre o player de música** (uma nota musical ou um disco, em geral **Fn** + uma tecla **F**). Marque **Player → The keyboard's media player key opens musiclib** e ela abre o musiclib, ou traz a janela de volta, mesmo com o programa fechado. Desmarque para a tecla voltar a abrir o que abria antes.
+
 ---
 
 ## 5. Outras coisas úteis

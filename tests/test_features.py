@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import math
@@ -3740,6 +3741,55 @@ def test_ctrl_f_goes_to_the_search_of_the_page_on_screen(tmp_path, make_app):
     assert app.search_entry.index("insert") == 3 and app.search_entry.selection_present()
     other = app._toplevel("Other", "200x100")
     assert app._find_key(SimpleNamespace(widget=other)) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows only")
+def test_the_media_player_key_opens_musiclib_and_is_given_back(tmp_path, make_app, monkeypatch):
+    import winreg
+
+    from musiclib import player_key, tray
+
+    user, key = winreg.HKEY_CURRENT_USER, rf"Software\musiclib-test-{os.getpid()}"  # not the real one
+    monkeypatch.setattr(player_key, "KEY", key)
+    db, other = str(tmp_path / "l.db"), str(tmp_path / "other.db")
+    read = lambda: player_key._read(player_key.VALUE)  # noqa: E731
+
+    def put(text):
+        with winreg.CreateKey(user, key) as k:
+            winreg.SetValueEx(k, player_key.VALUE, 0, winreg.REG_SZ, text)
+
+    try:
+        app = make_app(db)
+        assert not app.player_key_on.get()
+        app.player_key_on.set(True)
+        app._toggle_player_key()
+        assert read() == tray.relaunch_command(db) and player_key.is_on(db) and not player_key.is_on(other)
+        player_key.turn_off(other)  # not this library's to give back
+        assert player_key.is_on(db)
+        put(read().replace(str(tray.LAUNCHER.parent), r"C:\old place"))  # the folder of musiclib was moved
+        assert player_key.is_on(db) and read() == tray.relaunch_command(db)
+        app.player_key_on.set(False)
+        app._toggle_player_key()
+        with pytest.raises(FileNotFoundError):  # nothing was there before, and nothing is left
+            winreg.OpenKey(user, key)
+
+        put(r"C:\foobar\foobar2000.exe")  # another program had the key
+        player_key.turn_on(other)
+        player_key.turn_on(db)  # from one library to the other: what is given back is still the program's
+        assert player_key.is_on(db)
+        player_key.turn_off(db)
+        assert read() == r"C:\foobar\foobar2000.exe" and not player_key._read(player_key.BEFORE)
+
+        def refuse(*a):
+            raise PermissionError("no")
+
+        monkeypatch.setattr(player_key, "turn_on", refuse)
+        app.player_key_on.set(True)
+        app._toggle_player_key()
+        assert not app.player_key_on.get() and "did not let" in app.status.get()
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            winreg.DeleteKey(user, key)
 
 
 def test_media_keys_are_held_only_while_musiclib_plays(tmp_path, make_app, monkeypatch):
