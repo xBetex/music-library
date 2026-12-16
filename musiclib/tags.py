@@ -85,6 +85,19 @@ def tag_library(lib, playlist=None, overwrite=False, apply=False, progress=None,
     return todo, changed
 
 
+def copy_extra_tags(old, new):
+    """Give mp3 `new` what the tags of mp3 `old` say besides artist and title: album, year, genre, track, cover..."""
+    from mutagen.id3 import ID3
+
+    src, dst = ID3(str(old)), ID3(str(new))
+    if src.getall("APIC"):  # an album's own cover beats a video's picture
+        dst.delall("APIC")
+    for frame in src.values():
+        if frame.FrameID not in ("TPE1", "TIT2", "TLEN", "TSSE", "TENC") and frame.HashKey not in dst:
+            dst.add(frame)
+    dst.save(str(new))
+
+
 def read_cover(path):
     """Embedded cover art bytes, or None."""
     try:

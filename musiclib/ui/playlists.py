@@ -57,6 +57,9 @@ class Playlists:
         m.add_command(label="Add to queue", command=lambda: self._queue_add(rows, "last"))
         m.add_separator()
         m.add_cascade(label="Add to playlist", menu=self._add_menu(m, rows))
+        marked = self._favourites.issuperset(r["id"] for r in rows)
+        m.add_command(label="Remove from favourites" if marked else "Add to favourites", accelerator="Ctrl+D",
+                      command=lambda: self.toggle_favourite(rows))
         pl = self._playlist_arg()
         if pl and self.lib.is_manual(pl):
             m.add_command(label=f"Remove from '{pl}'", command=lambda: self.remove_from_playlist(rows))

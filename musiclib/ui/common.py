@@ -16,7 +16,9 @@ PREVIEW = 176      # side-panel cover preview, pixels
 PRESETS = [
     ("Added in the last 2 weeks", "added:<14d"),
     ("On disk, never played", "local plays:0"),
-    ("Forgotten favourites", "plays:>=3 unplayed:90d"),
+    ("Favourites", "favourite"),
+    ("Forgotten favourites", "favourite unplayed:90d"),
+    ("Played a lot, but not lately", "plays:>=3 unplayed:90d"),
     ("In no playlist", "orphan"),
     ("In 3+ playlists, no file yet", "playlists:>=3 missing"),
     ("Short and sweet (under 3 min, on disk)", "local duration:<180"),

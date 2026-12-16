@@ -458,6 +458,7 @@ class MainArea:
             self._show_group_bar(songs if self._group is not None else [])
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
+            self._favourites = self.lib.favourites()
             self._read_details_soon()
             if self._warm_after is None:
                 self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
@@ -491,7 +492,7 @@ class MainArea:
         first = m[0] if m else ("", "")
         more = f" (+{len(m) - 1})" if len(m) > 1 else ""
         added = time.strftime("%Y-%m-%d", time.localtime(r["added_at"])) if r["added_at"] else ""
-        return (self._rank.get(r["id"], ""), r["artist"], r["title"], r["album"] or "", r["year"] or "",
+        return (self._rank.get(r["id"], ""), r["artist"], self._title(r), r["album"] or "", r["year"] or "",
                 _mmss(r["duration"]) if r["duration"] else "", r["play_count"] or "",
                 "yes" if r["local_path"] else "", src, first[0] + more, first[1], added, r["local_path"] or "")
 
@@ -513,7 +514,7 @@ class MainArea:
             return
         tid = int(sel[0])
         m = self.membership.get(tid, [])
-        r = self.lib.conn.execute("SELECT play_count,last_played,duration FROM tracks WHERE id=?", (tid,)).fetchone()
+        r = self.lib.conn.execute("SELECT play_count,last_played,duration,genre FROM tracks WHERE id=?", (tid,)).fetchone()
         bits = []
         if r:
             if r["duration"]:
@@ -522,6 +523,8 @@ class MainArea:
                 bits.append(f"played {r['play_count']}x, last {time.strftime('%Y-%m-%d', time.localtime(r['last_played']))}")
             else:
                 bits.append("never played")
+            if r["genre"]:
+                bits.append(r["genre"])
         mine = {r[0] for r in self.lib.conn.execute("SELECT name FROM playlists WHERE source=?", (self.lib.MANUAL,))}
         self.detail.set(" · ".join(bits) + (" — " if bits else "") + f"In {len(m)} playlist(s): " + "; ".join(
             f"{n} (yours)" if n in mine else f"{n} (owner: {o or 'unknown'})" for n, o in m))

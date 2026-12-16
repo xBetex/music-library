@@ -2174,9 +2174,13 @@ def test_starting_musiclib_again_brings_up_the_open_window_instead_of_a_second_o
         def __init__(self, db_path):
             opened.append(db_path)
 
+        def _thread_failed(self, args):
+            pass
+
         def mainloop(self):
             pass
 
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)  # put back at the end: main() sets it
     monkeypatch.setattr(gui, "App", FakeApp)
     claims, answers = iter([True, False, False]), iter([True, False])
     monkeypatch.setattr(tray, "first_instance", lambda path: next(claims))
@@ -2451,18 +2455,41 @@ def make_app(monkeypatch):
     to SDL's silent driver; the screen is 1920x1080. Every app made is closed at the end."""
     import tkinter as tk
 
-    from musiclib import gui, tray
+    from musiclib import gui, tray, updates
     from musiclib.ui import placement
 
+    monkeypatch.setattr(updates, "update", lambda: pytest.fail("a test asked pip to update yt-dlp"))
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     monkeypatch.setattr(tray, "Tray", _NoTray)
     # one 1920x1080 screen, whatever this machine has (CI's virtual display is 640x480)
     monkeypatch.setattr(placement, "work_area_at", lambda root, x, y: (0, 0, 1920, 1040))
     apps = []
+    show = tk.Wm.wm_deiconify
+
+    def show_disabled(win):
+        """Keys and clicks meant for another window (someone using this PC during the tests) must not reach the app: a
+        Space would play a song, an Esc close a dialog. Tk takes the keyboard for a window it shows, so on Windows it
+        goes straight back to the window that had it."""
+        if os.name != "nt":
+            return show(win)  # no one types on CI's Linux display
+        import ctypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        before = user32.GetForegroundWindow()
+        win.attributes("-disabled", True)
+        show(win)
+        win.update_idletasks()
+        if before:
+            user32.SetForegroundWindow(before)
+
+    monkeypatch.setattr(tk.Wm, "deiconify", show_disabled)
 
     def make(db):
         lib = Library(db)
-        lib.set_settings({"global_hotkeys": "0", "close_to_tray": "0"})
+        lib.set_settings({"global_hotkeys": "0", "close_to_tray": "0", "media_keys": "0", "backup_dir": str(db) + "-backups",
+                          "ytdlp_asked": str(time.time())})  # no pip run, whatever yt-dlp this machine has
         lib.close()
         for attempt in range(3):  # see tk_root: Tcl on Windows sometimes fails to start under pytest's capture
             try:
@@ -2473,10 +2500,6 @@ def make_app(monkeypatch):
         else:
             _no_display(error)
         apps.append(app)
-        try:  # keys and clicks meant for another window (someone using this PC during the tests) must not play songs
-            app.attributes("-disabled", True)
-        except tk.TclError:
-            pass  # Windows only; CI's Linux display has no one typing
         app.update()
         return app
 
@@ -2486,6 +2509,8 @@ def make_app(monkeypatch):
             app._close()
         except tk.TclError:
             pass  # closed by the test
+    for app in apps:  # errors in clicks, timers and messages do not stop the app, so they would go unnoticed
+        assert not app.errors.count or getattr(app, "errors_expected", False), app.errors.path.read_text(encoding="utf-8")
 
 
 def _wait(app, seconds):
@@ -2676,14 +2701,14 @@ def test_each_part_of_the_window_has_its_own_method_names():
     from musiclib import gui
 
     parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
-    assert len(parts) == 11
+    assert len(parts) == 13
     seen = {}
     for cls in parts:
         for name in vars(cls):
             if name.startswith("__"):
                 continue
             assert name not in seen, f"{name} is in both {seen[name]} and {cls.__name__}"
-            assert not hasattr(tk.Tk, name), f"{cls.__name__}.{name} hides Tk's"
+            assert not hasattr(tk.Tk, name) or name == "report_callback_exception", f"{cls.__name__}.{name} hides Tk's"
             seen[name] = cls.__name__
 
 
@@ -3166,17 +3191,29 @@ def test_album_and_year_survive_a_file_without_tags_and_an_older_library_gets_th
     db = tmp_path / "old.db"
     Library(db).close()
     c = sqlite3.connect(db)
-    for col in ("album", "year", "tags_path", "track_no"):
+    for col in ("album", "year", "tags_path", "track_no", "genre", "favourite"):
         c.execute(f"ALTER TABLE tracks DROP COLUMN {col}")
     c.close()
     lib_ = Library(db)
     t = lib_.upsert_track("A", "S", local_path="x.mp3")
-    files.save_details(lib_, [(t, "x.mp3", "Album", "1999", 3, 5.0), (t, "other.mp3", "Wrong", "1", 1, 1.0)])
+    # read by an older version after the column was there, so without the genre: read once more, and only once
+    lib_.conn.execute("UPDATE tracks SET tags_path=local_path")
+    lib_.conn.execute("DELETE FROM settings WHERE key='details_read'")
+    lib_.conn.commit()
+    lib_.close()
+    lib_ = Library(db)
+    assert files.unread_details(lib_) == [(t, "x.mp3")]
+    lib_.conn.execute("UPDATE tracks SET tags_path=local_path")
+    lib_.conn.commit()
+    lib_.close()
+    lib_ = Library(db)
+    assert not files.unread_details(lib_)
+    files.save_details(lib_, [(t, "x.mp3", "Album", "1999", 3, "Rock", 5.0), (t, "other.mp3", "Wrong", "1", 1, "Pop", 1.0)])
     lib_.conn.execute("UPDATE tracks SET local_path='y.mp3'")
     assert files.unread_details(lib_) == [(t, "y.mp3")]
-    files.save_details(lib_, [(t, "y.mp3", None, None, None, None)])
+    files.save_details(lib_, [(t, "y.mp3", None, None, None, None, None)])
     r = _row(lib_, t)
-    assert (r["album"], r["year"], r["duration"]) == ("Album", "1999", 5.0) and not files.unread_details(lib_)
+    assert (r["album"], r["year"], r["genre"], r["duration"]) == ("Album", "1999", "Rock", 5.0) and not files.unread_details(lib_)
     lib_.close()
 
 
@@ -3285,6 +3322,12 @@ def test_browsing_by_album_and_folder_in_the_app(tmp_path, make_app, monkeypatch
 
     app.set_view("albums")
     page = app.pages["albums"]
+    assert len(page.rows) == 2 and "1 with one song" in app.status.get()
+    page.filter.set("cartola")  # a filter looks in those too
+    assert [r["artist"] for r in page.rows.values()] == ["Cartola"]
+    page.filter.set("")
+    page.ones.set(True)
+    page._ones_changed()
     assert len(page.rows) == 3 and not app._songs_view.winfo_ismapped()
     page.tree.selection_set(next(i for i, r in page.rows.items() if r["artist"].startswith("Queen")))
     page.open_selected()
@@ -3345,6 +3388,8 @@ def test_the_albums_page_shows_a_grid_of_covers(tmp_path, make_app, monkeypatch)
     app.report_callback_exception = lambda *a: errors.append(a)
     app.set_view("albums")
     page = app.pages["albums"]
+    page.ones.set(True)
+    page._ones_changed()
     grid = page.grid
     assert not grid.winfo_ismapped() and read == []  # the table, until you choose
     page.look.set("covers")
@@ -3405,3 +3450,530 @@ def test_the_albums_page_shows_a_grid_of_covers(tmp_path, make_app, monkeypatch)
     app._close()
     again = make_app(db).pages["albums"]  # the choice is kept
     assert again.look.get() == "covers" and again.grid.winfo_manager() and not again.tree.winfo_manager()
+
+
+# ---- repeated scans, errors, backups, favourites, Check files, yt-dlp ---------------------------------------------
+def _mp3(path, kbps=128, seconds=30, **tag):
+    """A silent mp3 of this bitrate and length, with these tags."""
+    from mutagen.easyid3 import EasyID3
+
+    size = 144 * kbps * 1000 // 44100
+    frame = b"\xff\xfb" + bytes([{64: 0x50, 96: 0x70, 128: 0x90, 192: 0xB0, 320: 0xE0}[kbps]]) + b"\0" * (size - 3)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(frame * int(seconds * 44100 / 1152 + 1))
+    if tag:
+        easy = EasyID3()
+        easy.update(tag)
+        easy.save(str(path))
+    return str(path)
+
+
+def test_a_second_scan_adds_nothing_and_merges_what_an_earlier_one_added_twice(tmp_path):
+    lib_, music = _lib(), tmp_path / "music"
+    real = lib_.upsert_track("Misfits", "Die, Die My Darling", url="https://open.spotify.com/track/1")
+    path = _mp3(music / "a.mp3", artist="Misfits", title="Die Die My Darlin")
+    assert files.scan_folder(lib_, music)["fuzzy"] == 1
+    again = files.scan_folder(lib_, music)
+    assert (again["matched"], again["orphans"], again["merged"]) == (1, 0, 0)
+
+    extra = lib_.upsert_track("Misfits", "Die Die My Darlin", local_path=path)  # what a second scan used to add
+    lib_.record_play(extra)
+    assert files.scan_folder(lib_, music)["merged"] == 1
+    r = lib_.conn.execute("SELECT * FROM tracks").fetchall()
+    assert len(r) == 1 and (r[0]["id"], r[0]["local_path"], r[0]["play_count"]) == (real, path, 1)
+    assert files.scan_folder(lib_, music)["merged"] == 0
+
+    os.rename(path, music / "b.mp3")  # renamed outside musiclib: found again, not added again
+    assert files.scan_folder(lib_, music)["orphans"] == 0
+    assert _row(lib_, real)["local_path"] == str(music / "b.mp3")
+
+    mine = lib_.upsert_track("X", "In a playlist", local_path=str(music / "b.mp3"))  # not only a file: never merged away
+    lib_.create_playlist("P", [mine])
+    files.scan_folder(lib_, music)
+    assert _row(lib_, mine) is not None and _row(lib_, real) is not None
+
+
+def test_an_error_does_not_stop_the_app_and_goes_to_the_log(tmp_path, make_app, monkeypatch):
+    db = tmp_path / "l.db"
+    Library(db).close()
+    monkeypatch.setattr("musiclib.ui.library_tools.LibraryTools._check_files_soon", lambda *a, **k: None)
+    app = make_app(db)
+    app.errors_expected = True
+    assert not app.errors.path.exists()
+
+    def broken(gone):
+        raise RuntimeError("the check broke")
+
+    monkeypatch.setattr(app, "_files_gone", broken)
+    app.q.put(("gone", {}))
+    app.q.put(("log", "still listening"))
+    assert _wait_until(app, lambda: app.status.get() == "still listening")  # the next message, after the error
+    log = app.errors.path.read_text(encoding="utf-8")
+    assert "RuntimeError: the check broke" in log and "in broken" in log
+    app.q.put(("gone", {}))
+    assert _wait_until(app, lambda: "the check broke" in app.status.get())
+    assert app.errors.path.read_text(encoding="utf-8") == log and app.errors.count == 2  # the same one, not said twice
+
+    app.after(1, lambda: 1 / 0)
+    assert _wait_until(app, lambda: "ZeroDivisionError" in app.status.get())
+    monkeypatch.setattr(threading, "excepthook", app._thread_failed)
+    threading.Thread(target=lambda: {}["missing"]).start()
+    assert _wait_until(app, lambda: "KeyError" in app.status.get())
+    monkeypatch.setattr(app.player, "tick", broken)
+    assert _wait_until(app, lambda: "TypeError" in app.status.get())  # broken() wants an argument
+    assert "ZeroDivisionError" in app.errors.path.read_text(encoding="utf-8")
+
+
+def test_the_error_log_stays_small_and_never_fails(tmp_path):
+    from musiclib import errors
+
+    log = errors.ErrorLog(tmp_path / "musiclib.log")
+    for n in range(8):
+        log.write("test", ValueError(f"{n} " + "x" * 60_000))
+    text = log.path.read_text(encoding="utf-8")
+    assert len(text) < errors.MAX_BYTES + 70_000 and "7 xxx" in text and "0 xxx" not in text
+    assert errors.ErrorLog(tmp_path / "no" / "folder.log").write("test", ValueError("a\nb")) == "ValueError: a b"
+
+
+def test_what_the_app_says_when_it_cannot_start(tmp_path, monkeypatch):
+    from musiclib import backup, gui, tray
+
+    db = tmp_path / "library.db"
+    Library(db).close()
+    made = backup.make(db, backup.default_folder(db))
+    for f in tmp_path.glob("library.db*"):
+        f.unlink()
+    db.write_bytes(b"this is no database, " * 500)
+    told = []
+    monkeypatch.setattr(tray, "first_instance", lambda path: True)
+    monkeypatch.setattr(tray, "supported", lambda: True)
+    monkeypatch.setattr(tray, "message_box", lambda text, title="musiclib": told.append(text))
+
+    class FakeApp:
+        def __init__(self, path):
+            Library(path)
+
+    monkeypatch.setattr(gui, "App", FakeApp)
+    gui.main(["--db", str(db)])
+    assert "not a database" in told[0] and str(made) in told[0]
+    assert "not a database" in (tmp_path / "musiclib.log").read_text(encoding="utf-8")
+
+
+def test_a_backup_a_day_and_the_last_seven_kept(tmp_path, monkeypatch):
+    from musiclib import backup
+
+    db, folder = tmp_path / "my [lib].db", tmp_path / "copies"
+    lib_ = Library(db)
+    lib_.create_playlist("P", [lib_.upsert_track("A", "S")])  # the library is open, as it is in the app
+    day = [0]
+    strftime = time.strftime
+    monkeypatch.setattr(backup.time, "strftime", lambda f, *a: strftime(f, *a) if a or f != "%Y-%m-%d" else f"2026-01-{day[0]:02}")
+    for day[0] in range(1, 11):
+        made = backup.make(db, folder)
+        assert made.name == f"my [lib]-2026-01-{day[0]:02}.db" and backup.make(db, folder) is None  # once a day
+    assert [backup.name_of(p) for p in backup.existing(db, folder)] == [f"2026-01-{n:02}" for n in range(10, 3, -1)]
+    assert sorted(p.name for p in folder.iterdir()) == sorted(p.name for p in backup.existing(db, folder))  # no leftovers
+    assert backup.describe(made) == (1, 1, 0)
+    lib_.upsert_track("B", "T")
+    lib_.conn.commit()
+    assert backup.describe(backup.make(db, folder, again=True)) == (2, 1, 0)
+    lib_.close()
+
+    day[0] = 11
+    (tmp_path / "bad.db").write_bytes(b"no library " * 500)
+    with pytest.raises(sqlite3.DatabaseError):
+        backup.make(tmp_path / "bad.db", folder)
+    assert len(backup.existing(db, folder)) == 7 and not backup.existing(tmp_path / "bad.db", folder)
+    assert backup.describe(tmp_path / "bad.db") is None
+
+
+def test_a_damaged_library_can_be_restored(tmp_path):
+    from musiclib import backup
+
+    db, folder = tmp_path / "l.db", tmp_path / "copies"
+    lib_ = Library(db)
+    for n in range(2000):
+        lib_.upsert_track(f"Artist {n}", f"Song {n}")
+    lib_.conn.commit()
+    lib_.close()
+    good = backup.make(db, folder)
+    with open(db, "r+b") as f:  # the last pages: songs, not the settings (without those it does not open at all)
+        size = os.path.getsize(db)
+        f.seek(size - size // 3)
+        f.write(b"\xff" * (size // 3))
+    with pytest.raises(sqlite3.DatabaseError):
+        backup.make(db, folder, again=True)
+    assert backup.describe(good) == (2000, 0, 0)  # the damaged one did not replace it
+    lib_ = Library(db)
+    backup.restore(lib_, good, folder)
+    lib_.close()
+    lib_ = Library(db)
+    assert lib_.conn.execute("PRAGMA quick_check").fetchone()[0] == "ok" and len(lib_.tracks()) == 2000
+    lib_.close()
+
+
+def test_restoring_a_backup_in_the_app_and_undoing_it(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    from musiclib import backup
+
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    a = lib_.upsert_track("A", "Old song", local_path=_mp3(tmp_path / "a.mp3"), duration=30)
+    lib_.create_playlist("Precious", [a])
+    lib_.close()
+    app = make_app(db)
+    app._daily_backup()
+    folder = backup.folder_for(app.lib)
+    assert _wait_until(app, lambda: len(backup.existing(db, folder)) == 1)
+    copy = backup.existing(db, folder)[0]
+    c = sqlite3.connect(copy)  # as an older musiclib left it
+    c.execute("ALTER TABLE tracks DROP COLUMN favourite")
+    c.commit()
+    c.close()
+
+    app.lib.delete_playlist("Precious")
+    app.lib.upsert_track("B", "New song")
+    app.lib.conn.commit()
+    app.refresh_playlists()
+    app.refresh()
+    assert [r["title"] for r in app._shown] == ["Old song", "New song"] and "Precious" not in app.pl_info
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **kw: True)
+    win = app.backups_window()
+    tv, paths = win.backups["tree"], win.backups["paths"]
+    tv.selection_set(next(i for i, p in paths.items() if p == copy))
+    win.backups["restore"]()
+    assert [r["title"] for r in app._shown] == ["Old song"] and "Precious" in app.pl_info
+    app.lib.set_favourite([a])  # the restored library was brought up to date
+    before = backup.before_restores(db, folder)
+    assert len(before) == 1 and len(tv.get_children()) == 2 and "just before the restore" in tv.item(tv.get_children()[1], "values")[0]
+
+    tv.selection_set(tv.get_children()[1])  # and back again
+    win.backups["restore"]()  # in the same second: the copy made first must not replace the one to restore
+    assert len(app._shown) == 2 and "Precious" not in app.pl_info and len(backup.before_restores(db, folder)) == 2
+
+    told = []
+    monkeypatch.setattr(messagebox, "showerror", lambda *a, **kw: told.append(a[1]))
+    (folder / "l-2020-01-01.db").write_bytes(b"damaged " * 900)
+    assert not app._restore_backup(folder / "l-2020-01-01.db") and "damaged" in told[0] and len(app._shown) == 2
+    app.errors_expected = True
+
+
+def test_smart_terms_for_album_year_genre_and_favourites():
+    l = _lib()
+    ids = {t: l.upsert_track("Caetano", t) for t in ("a", "b", "c", "d")}
+    for t, album, year, genre in (("a", "Transa", "1972", "MPB"), ("b", "Qualquer Coisa", "1975", "Rock/Pop"),
+                                  ("c", "Livro", "1997", None)):
+        set_cols(l, t, album=album, year=year, genre=genre)
+    l.set_favourite([ids["a"], ids["d"]])
+    run = lambda q: sorted(r["title"] for r in smart.run(l, q))  # noqa: E731
+    assert run("album:TRANSA") == ["a"] and run('album:"qualquer coisa"') == ["b"] and run("genre:rock") == ["b"]
+    assert run("year:1972") == ["a"] and run("year:1970..1979") == ["a", "b"] and run("year:>=1975") == ["b", "c"]
+    assert run("-year:<1990") == ["c", "d"]  # no year is not before 1990
+    assert run("favourite") == run("favorites") == ["a", "d"] and run("-favourite genre:rock") == ["b"]
+    assert run("has:genre") == ["a", "b"] and run("-has:album") == ["d"]
+    with pytest.raises(ValueError):
+        smart.run(l, "year:old")
+    keep = l.upsert_track("Caetano", "e")
+    l.merge_tracks(keep, ids["a"])  # a merge loses neither
+    assert _row(l, keep)["favourite"] == 1 and _row(l, keep)["genre"] == "MPB"
+
+
+def test_favourites_in_the_app(tmp_path, make_app):
+    from types import SimpleNamespace
+
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    a, b = (lib_.upsert_track("A", t, local_path=_mp3(tmp_path / f"{t}.mp3"), duration=30) for t in ("One", "Two"))
+    lib_.conn.commit()
+    lib_.close()
+    app = make_app(db)
+    title = lambda t: app.tree.set(str(t), "title")  # noqa: E731
+    assert app.heart_btn.instate(["disabled"])
+    app.tree.selection_set(str(a))
+    app._favourite_key(SimpleNamespace(widget=app.tree))
+    assert title(a) == "♥ One" and title(b) == "Two" and "'Favourites' has them all" in app.status.get()
+    app.playlist.set("★ Favourites")
+    app.refresh()
+    assert [r["id"] for r in app._shown] == [a]
+    app.toggle_favourite(app._shown)  # unmarked, it leaves the list on screen too
+    assert not app._shown and app.lib.favourites() == set()
+
+    app.playlist.set("(all)")
+    app.refresh()
+    app.tree.selection_set(())
+    app._start_queue(list(app._shown), 1)
+    app._favourite_key(SimpleNamespace(widget=app.tree))  # nothing selected: the song playing
+    assert app.lib.favourites() == {b} and app.heart_btn.cget("text") == "♥"
+    app.player.previous()
+    assert app.heart_btn.cget("text") == "♡"
+    app.lib.delete_smart("Favourites")
+    app.toggle_favourite(app._shown)
+    assert app.lib.favourites() == {a, b} and app.lib.smart_query("Favourites") is None  # deleted: not made again
+
+
+def test_ctrl_f_goes_to_the_search_of_the_page_on_screen(tmp_path, make_app):
+    from types import SimpleNamespace
+
+    db = tmp_path / "l.db"
+    Library(db).close()
+    app = make_app(db)
+    app.search.set("old")
+    for view, box in (("songs", app.search_entry), *((v, p.filter_entry) for v, p in app.pages.items())):
+        app.set_view(view)
+        app.update()
+        assert box.winfo_ismapped()
+        focused = []
+        box.focus_set = lambda: focused.append(view)  # noqa: B023  (the test window never gets the keyboard itself)
+        assert app._find_key(SimpleNamespace(widget=app.tree)) == "break" and focused == [view]
+    assert app.search_entry.index("insert") == 3 and app.search_entry.selection_present()
+    other = app._toplevel("Other", "200x100")
+    assert app._find_key(SimpleNamespace(widget=other)) is None
+
+
+def test_media_keys_are_held_only_while_musiclib_plays(tmp_path, make_app, monkeypatch):
+    from musiclib import hotkeys
+
+    log = []
+
+    class Keys:
+        def __init__(self, on_action):
+            self.running, self.failed = False, []
+
+        def start(self, arrows=True, media=False):
+            self.running = True
+            log.append(("start", arrows, media))
+
+        def stop(self):
+            if self.running:
+                log.append("stop")
+            self.running = False
+
+    monkeypatch.setattr(hotkeys, "GlobalHotkeys", Keys)
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    lib_.upsert_track("A", "One", local_path=_mp3(tmp_path / "1.mp3"), duration=30)
+    lib_.conn.commit()
+    lib_.close()
+    app = make_app(db)
+    app._start_queue(list(app._shown), 0)
+    assert log == []  # switched off in these tests, until now
+    app.media_keys_on.set(True)
+    app._toggle_media_keys()
+    assert log == [("start", False, True)]
+    app._hotkey("stop")  # pauses, so that play goes on from there
+    assert app.player.paused and app.player.current is not None and len(log) == 1
+    app.player.stop()
+    assert log[1:] == ["stop"]
+    app.toggle_play()
+    assert len(log) == 3
+    app.media_keys_on.set(False)
+    app._toggle_media_keys()
+    assert log[3:] == ["stop"] and app.lib.get_setting("media_keys") == "0"
+
+
+def test_check_finds_second_copies_low_quality_and_damaged_files(tmp_path, monkeypatch):
+    from musiclib import checkup
+
+    l, music = _lib(), tmp_path / "music"
+    add = lambda t, f: l.upsert_track("A", t, local_path=f)  # noqa: E731
+    good = add("Good", _mp3(music / "good.mp3", 320, artist="A", title="Good"))
+    worse = _mp3(music / "good (2).mp3", 128, artist="A", title="Good")
+    low = add("Better elsewhere", _mp3(music / "low.mp3", 64, artist="A", title="Better elsewhere"))
+    better = _mp3(music / "low 192.mp3", 192, artist="A", title="Better elsewhere")
+    _mp3(music / "live.mp3", 192, seconds=90, artist="A", title="Good")  # another recording: no copy
+    _mp3(music / "stray.mp3", 192, artist="Z", title="Unknown")
+    (music / "empty.mp3").write_bytes(b"")
+    empty = add("Empty", str(music / "empty.mp3"))
+    l.conn.commit()
+
+    found = checkup.check(l)
+    assert found["checked"] == 7 and found["loose"] == 1
+    copies = {e["info"]["path"]: e["keep"]["path"] for e in found["copies"]}
+    assert copies == {worse: _row(l, good)["local_path"], _row(l, low)["local_path"]: better}
+    assert [(e["row"]["id"], checkup.quality(e["info"])) for e in found["low"]] == [(low, "mp3 64 kbps")]
+    assert [(e["row"]["id"], e["info"]["why"]) for e in found["damaged"]] == [(empty, "empty file")]
+
+    xing = _mp3(tmp_path / "cut.mp3", 128)  # a download cut short: its header was never filled in, and says 0 frames
+    with open(xing, "r+b") as f:
+        f.seek(36)
+        f.write(b"Xing" + struct.pack(">II", 1, 0))
+    assert checkup.inspect(xing)["why"].startswith("looks unfinished")
+
+    binned = []
+    monkeypatch.setattr(files, "trash", lambda paths: [os.remove(p) for p in paths if not binned.append(p)] and [])
+    gone = found["copies"][0]["keep"]["path"]
+    os.rename(gone, gone + "x")  # the one that should stay went away meanwhile: its copy stays
+    checkup.drop_copies(l, found["copies"])
+    assert len(binned) == 1 and os.path.exists(found["copies"][0]["info"]["path"])
+    os.rename(gone + "x", gone)
+    checkup.drop_copies(l, checkup.check(l)["copies"])
+    assert sorted(binned) == sorted(copies) and _row(l, low)["local_path"] == better and os.path.exists(better)
+    assert not checkup.check(l)["copies"] and not checkup.check(l)["low"]
+
+
+def test_downloading_again_never_loses_a_file(tmp_path, monkeypatch):
+    from mutagen.easyid3 import EasyID3
+
+    l, music = _lib(), tmp_path / "music"
+    ids = {}
+    for t, kbps in (("better", 64), ("same name", 64), ("no better", 192), ("other version", 64), ("fails", 64), ("damaged", 64)):
+        name = f"A - {t}.mp3" if t == "same name" else f"{t}.mp3"  # as a download of it is called
+        path = _mp3(music / name, kbps, artist="A", title=t, album="The album", date="1999")
+        if t == "damaged":
+            (music / "damaged.mp3").write_bytes(b"")
+        ids[t] = l.upsert_track("A", t, local_path=path, duration=25)
+    l.conn.execute("UPDATE tracks SET tags_path=local_path")
+    l.conn.commit()
+
+    def fetch(row, dest, stem, *a):
+        if row["title"] == "fails":
+            raise RuntimeError("Video unavailable")
+        _mp3(dest / f"{stem}.mp3", 192, 90 if row["title"] == "other version" else 30)
+
+    monkeypatch.setattr(download, "_fetch", fetch)
+    binned = []
+    monkeypatch.setattr(files, "trash", lambda paths: [os.remove(p) for p in paths if not binned.append(p)] and [])
+    done, failed, left = download.replace_files(l, l.conn.execute("SELECT * FROM tracks").fetchall(), progress=lambda m: None,
+                                              auto_cookies=False)
+    assert sorted(done) == [ids["better"], ids["same name"], ids["damaged"]] and left == []
+    assert sorted(os.path.basename(p) for p in binned) == ["A - same name.mp3", "better.mp3", "damaged.mp3"]
+    same = _row(l, ids["same name"])["local_path"]
+    assert same == str(music / "A - same name.mp3") and os.path.getsize(same) > 600_000  # the new one, with no "(2)"
+    assert {t for t, _ in files.unread_details(l)} == set(done)  # their length and tags are read again
+    assert _row(l, ids["same name"])["duration"] is None and _row(l, ids["fails"])["duration"] == 25
+    why = {f["title"]: f["error"] for f in failed}
+    assert set(why) == {"no better", "other version", "fails"} and "length" in why["other version"]
+    for t in ("no better", "other version", "fails"):
+        assert _row(l, ids[t])["local_path"] == str(music / f"{t}.mp3") and (music / f"{t}.mp3").exists()
+    new = _row(l, ids["better"])["local_path"]
+    assert new == str(music / "A - better.mp3") and EasyID3(new)["album"] == ["The album"]
+    assert os.path.exists(_row(l, ids["damaged"])["local_path"])
+    assert sorted(p.name for p in music.iterdir()) == ["A - better.mp3", "A - damaged.mp3", "A - same name.mp3",
+                                                       "fails.mp3", "no better.mp3", "other version.mp3"]
+
+
+def test_the_check_files_window(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    db, music = tmp_path / "l.db", tmp_path / "music"
+    lib_ = Library(db)
+    song = lib_.upsert_track("A", "Good", local_path=_mp3(music / "good.mp3", 320, artist="A", title="Good"), duration=30)
+    lib_.upsert_track("A", "Low", local_path=_mp3(music / "low.mp3", 96, artist="A", title="Low"), duration=30)
+    empty = lib_.upsert_track("A", "Empty", local_path=str(music / "empty.mp3"), duration=30)
+    (music / "empty.mp3").write_bytes(b"")
+    copy = _mp3(music / "good 2.mp3", 128, artist="A", title="Good")
+    lib_.conn.commit()
+    lib_.close()
+    app = make_app(db)
+    asked, told = [], []
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or True)
+    monkeypatch.setattr(messagebox, "showinfo", lambda title, text, **kw: told.append(text))
+    monkeypatch.setattr(files, "trash", lambda paths: [os.remove(p) for p in paths] and [])
+    app.check_files()
+    assert _wait_until(app, lambda: getattr(app, "_check_window", None))
+    w = app._check_window
+    app.update()
+    assert [w._tabs[k].cget("text") for k in ("copies", "low", "damaged")] == ["Second copies (1)", "Low quality (1)", "Damaged (1)"]
+    assert w.bin_btn.winfo_ismapped() and not w.again_btn.winfo_ismapped() and w.bin_btn.instate(["disabled"])
+    w.tree.selection_set(w.tree.get_children())
+    app.update()
+    w.to_bin()
+    assert _wait_until(app, lambda: not w.found["copies"])
+    assert not os.path.exists(copy) and _row(app.lib, song)["local_path"] == str(music / "good.mp3") and "1 file(s)" in asked[0]
+
+    w.kind.set("damaged")
+    w.fill()
+    w.tree.selection_set(w.tree.get_children())
+    w.to_bin()
+    assert _wait_until(app, lambda: not w.found["damaged"]) and _row(app.lib, empty)["local_path"] is None
+
+    monkeypatch.setattr(download, "_fetch", lambda row, dest, stem, *a: _mp3(dest / f"{stem}.mp3", 192))
+    monkeypatch.setattr(download.CookieStrategy, "snapshot", lambda self: [(None, None)])
+    w.kind.set("low")
+    w.fill()
+    app.update()
+    assert w.again_btn.winfo_ismapped() and not w.bin_btn.winfo_ismapped()
+    w.tree.selection_set(w.tree.get_children())
+    w.again()
+    assert _wait_until(app, lambda: told) and told == ["1 song(s) have a new file."] and not w.found["low"]
+    assert (music / "A - Low.mp3").exists() and not (music / "low.mp3").exists()
+
+
+def test_how_old_yt_dlp_is_and_updating_it(monkeypatch):
+    import datetime
+    import subprocess
+    from types import SimpleNamespace
+
+    from musiclib import updates
+
+    today = datetime.date(2026, 12, 15)
+    assert updates.age_days("2026.8.19", today) == 118 and updates.age_days("2026.12.12.232923", today) == 3
+    assert updates.age_days(None) is None and updates.age_days("1.2") is None and updates.age_days("2026.13.1") is None
+    ran, versions = [], {"yt-dlp": "2026.8.19"}
+    monkeypatch.setattr(updates, "version", lambda package="yt-dlp": versions.get(package))
+
+    def pip(cmd, **kw):
+        ran.append(cmd)
+        versions["yt-dlp"] = "2026.12.12"
+        return SimpleNamespace(returncode=len(ran) - 1, stdout="", stderr="no internet")
+
+    monkeypatch.setattr(subprocess, "run", pip)
+    monkeypatch.setattr(sys, "executable", os.path.join("py", "pythonw.exe"))
+    assert updates.update() == ("2026.8.19", "2026.12.12")
+    assert ran[0][0] == os.path.join("py", "python.exe") and ran[0][1:4] == ["-m", "pip", "install"] and ran[0][-1] == "yt-dlp"
+    with pytest.raises(RuntimeError, match="no internet"):
+        updates.update()
+
+
+def test_a_download_offers_to_update_an_old_yt_dlp_first(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    from musiclib import updates
+
+    db = tmp_path / "l.db"
+    Library(db).close()
+    app = make_app(db)
+    done, asked, told = [], [], []
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or True)
+    monkeypatch.setattr(messagebox, "showinfo", lambda title, text, **kw: told.append(text))
+    monkeypatch.setattr(updates, "update", lambda: done.append("update"))
+    monkeypatch.setattr(updates, "loaded", lambda: False)
+    monkeypatch.setattr(updates, "age_days", lambda *a: 118)
+
+    def fake(lib, job):
+        done.append("download")
+        return 1, [{"artist": "A", "title": "T", "error": "HTTP Error 403: Forbidden"}]
+
+    def go():
+        app._run_download("Downloading", fake)
+        n = len(told)
+        assert _wait_until(app, lambda: len(told) > n)
+
+    go()
+    assert done == ["download"] and not asked  # asked not long ago
+    app.lib.set_setting("ytdlp_asked", "0")
+    go()
+    assert done == ["download", "update", "download"] and "118 days old" in asked[0]
+    assert told[1].startswith("ok 1, failed 1") and "Update yt-dlp" in told[1]
+    go()
+    assert len(asked) == 1  # not at every download
+
+
+def test_every_import_inside_the_package_leads_somewhere():
+    """Imports inside functions only fail when that function runs: "Find duplicates (by audio)" was broken that way."""
+    import ast
+    import importlib
+    from pathlib import Path
+
+    import musiclib
+
+    root = Path(musiclib.__file__).parent
+    for p in root.rglob("*.py"):
+        package = ["musiclib", *p.relative_to(root).parts[:-1]]
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                name = ".".join(package[:len(package) - node.level + 1] + ([node.module] if node.module else []))
+                module = importlib.import_module(name)
+                for a in node.names:
+                    assert hasattr(module, a.name) or importlib.import_module(f"{name}.{a.name}"), (p.name, a.name)

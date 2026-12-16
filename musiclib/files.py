@@ -38,7 +38,7 @@ def read_tags(path: Path):
 
 
 def read_details(path):
-    """(album, year, track number, duration) from a file's tags, each None if the file does not say."""
+    """(album, year, track number, genre, duration) from a file's tags, each None if the file does not say."""
     try:
         import mutagen
 
@@ -47,9 +47,10 @@ def read_details(path):
         year = re.search(r"[12]\d{3}", tag("date"))  # some files say 0000
         track, disc = (re.match(r"\d+", tag(t)) for t in ("tracknumber", "discnumber"))
         number = track and int(track.group()) + 1000 * (max(1, int(disc.group())) - 1 if disc else 0)
-        return tag("album") or None, year and year.group(), number or None, getattr(f.info, "length", None) or None
+        return (tag("album") or None, year and year.group(), number or None, tag("genre") or None,
+                getattr(f.info, "length", None) or None)
     except Exception:  # not an audio file mutagen knows, or a damaged one
-        return None, None, None, None
+        return None, None, None, None, None
 
 
 def unread_details(lib):
@@ -60,14 +61,14 @@ def unread_details(lib):
 
 
 def save_details(lib, found):
-    """Keep what read_details found: [(track id, file, album, year, track number, duration)]. A file that says
+    """Keep what read_details found: [(track id, file, album, year, track number, genre, duration)]. A file that says
     nothing takes nothing away, and a song whose file changed meanwhile is left for the next time."""
     with lib.tx():
         lib.conn.executemany(
             "UPDATE tracks SET album=COALESCE(?,album), year=COALESCE(?,year), "
-            "track_no=COALESCE(?,track_no), duration=COALESCE(duration,?), "
+            "track_no=COALESCE(?,track_no), genre=COALESCE(?,genre), duration=COALESCE(duration,?), "
             "tags_path=local_path WHERE id=? AND local_path=?",
-            [(album, year, number, length, tid, path) for tid, path, album, year, number, length in found])
+            [(album, year, number, genre, length, tid, path) for tid, path, album, year, number, genre, length in found])
 
 
 def _name(artist, title):
@@ -120,6 +121,11 @@ COMMIT_EVERY_FILES = 200
 COMMIT_EVERY_SECONDS = 0.5
 
 
+# SQL: is track t "loose", only a file: no Spotify/YouTube link and in no playlist?
+_LOOSE = ("(t.spotify_url IS NULL AND t.youtube_url IS NULL "
+          "AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.track_id=t.id))")
+
+
 def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None,
                 commit_every=COMMIT_EVERY_FILES) -> dict:
     """Link audio files under root to library tracks. Unmatched files become local-only tracks.
@@ -127,12 +133,20 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
 
     Two passes: first every file whose tags name a library song exactly is linked to it, then the rest are matched
     loosely to the songs still without a file. In one pass a near miss ("One More Tyme") listed before the exact file
-    took the song, and the order of a folder listing differs between systems (by name on Windows, not on Linux)."""
+    took the song, and the order of a folder listing differs between systems (by name on Windows, not on Linux).
+
+    A file that has a song already stays with it: its tags may only roughly name that song, and a second scan used to
+    add it again as a new one. Songs added that way are merged into the one that has the file ("merged")."""
     root = Path(root)
     files = sorted((Path(d) / f for d, _, fs in os.walk(root) for f in fs if Path(f).suffix.lower() in AUDIO_EXT),
                    key=lambda p: str(p).lower())
-    pending = _Pending(lib.conn.execute("SELECT id,artist,title,duration FROM tracks WHERE local_path IS NULL"))
-    summary = {"files": len(files), "matched": 0, "fuzzy": 0, "orphans": 0}
+    gone = gone_files(local_paths(lib))  # moved, perhaps: these may be found under their new names
+    pending = _Pending(r for r in lib.conn.execute("SELECT id,artist,title,duration,local_path FROM tracks")
+                       if r["local_path"] is None or r["id"] in gone)
+    owners = defaultdict(list)  # file -> the songs that have it
+    for r in lib.conn.execute(f"SELECT id,local_path,{_LOOSE} loose FROM tracks t WHERE local_path IS NOT NULL ORDER BY id"):
+        owners[os.path.normcase(r["local_path"])].append((r["id"], r["loose"]))
+    summary = {"files": len(files), "matched": 0, "fuzzy": 0, "orphans": 0, "merged": 0}
     lib.conn.commit()
     batch = {"unsaved": 0, "since": time.monotonic()}
 
@@ -140,6 +154,21 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
         lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
                          (str(path), dur, track_id))
         pending.remove(track_id)  # no other file can take it any more
+
+    def owner_of(path, named):
+        """The song a file belongs to: the one its tags name (`named`) or else the one that has it already. A loose
+        song (only a file: no link, in no playlist) that has the same file as another is merged into that one."""
+        have = owners.get(os.path.normcase(str(path)), [])
+        real = [tid for tid, is_loose in have if not is_loose]
+        if named is not None and named not in [tid for tid, is_loose in have if is_loose]:
+            keep = named
+        else:
+            keep = (real or [tid for tid, _ in have] or [named])[0]
+        for tid, is_loose in have:
+            if is_loose and tid != keep:
+                lib.merge_tracks(keep, tid)
+                summary["merged"] += 1
+        return keep
 
     def done_one():
         batch["unsaved"] += 1
@@ -162,7 +191,7 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
             artist, title, dur = read_tags(p)
             if not title:
                 continue
-            tid = lib.track_id_for_key(track_key(artist, title))
+            tid = owner_of(p, lib.track_id_for_key(track_key(artist, title)))
             if tid is None:
                 loose.append((p, artist, title, dur))
                 continue
@@ -201,9 +230,7 @@ def find_relinks(lib, fuzzy=90):
     a library track still missing its file. Returns [(orphan row, library row, score)], each library
     track used at most once. Nothing is changed."""
     orphans = lib.conn.execute(
-        "SELECT t.* FROM tracks t WHERE t.local_path IS NOT NULL AND t.spotify_url IS NULL "
-        "AND t.youtube_url IS NULL AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.track_id=t.id) "
-        "ORDER BY t.id").fetchall()
+        f"SELECT t.* FROM tracks t WHERE t.local_path IS NOT NULL AND {_LOOSE} ORDER BY t.id").fetchall()
     pending = _Pending(lib.conn.execute("SELECT id,artist,title,duration FROM tracks WHERE local_path IS NULL"))
     found = []
     for o in orphans:

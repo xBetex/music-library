@@ -5,6 +5,8 @@
     Ctrl+Alt+Left   previous
     Ctrl+Alt+Down   random pick
 
+and, if asked for, the keyboard's own media keys (play/pause, next, previous, stop).
+
 Windows only (the Win32 RegisterHotKey API, no extra package). The keys are listened for on their own
 thread and handed to `on_action(name)`, which must be thread safe (the app just puts them on its queue).
 A combination another program already owns cannot be registered; those are listed in `failed`.
@@ -24,7 +26,14 @@ KEYS = [
     ("previous", "Left", 0x25),
     ("random", "Down", 0x28),
 ]
-ACTION_LABELS = {"play_pause": "play/pause", "next": "next", "previous": "previous", "random": "random pick"}
+# (action, key name, virtual-key code) of the media keys: pressed alone
+MEDIA_KEYS = [
+    ("play_pause", "Play/Pause", 0xB3),
+    ("next", "Next track", 0xB0),
+    ("previous", "Previous track", 0xB1),
+    ("stop", "Stop", 0xB2),
+]
+ACTION_LABELS = {"stop": "pause", "play_pause": "play/pause", "next": "next", "previous": "previous", "random": "random pick"}
 
 
 def supported():
@@ -38,6 +47,7 @@ def combo(name):
 class GlobalHotkeys:
     def __init__(self, on_action):
         self.on_action = on_action
+        self._keys = []         # (action, name, virtual-key code, modifiers) asked for
         self.failed = []        # combos that could not be registered (already used elsewhere)
         self.registered = []
         self._thread = None
@@ -48,11 +58,15 @@ class GlobalHotkeys:
     def running(self):
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self, timeout=2.0):
-        """Register the keys. Returns True when at least one is active."""
+    def start(self, timeout=2.0, arrows=True, media=False):
+        """Register the Ctrl+Alt+arrows and/or the media keys. Returns True when at least one is active."""
         if not supported() or self.running:
             return self.running
         self.failed, self.registered = [], []
+        self._keys = [(a, combo(n), vk, MOD_CONTROL | MOD_ALT) for a, n, vk in KEYS] if arrows else []
+        self._keys += [(a, n, vk, 0) for a, n, vk in MEDIA_KEYS] if media else []
+        if not self._keys:
+            return False
         self._ready.clear()
         self._thread = threading.Thread(target=self._run, name="global-hotkeys", daemon=True)
         self._thread.start()
@@ -78,13 +92,13 @@ class GlobalHotkeys:
         user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
         self._thread_id = kernel32.GetCurrentThreadId()
         ids = {}
-        for n, (action, name, vk) in enumerate(KEYS, 1):
+        for n, (action, name, vk, modifiers) in enumerate(self._keys, 1):
             # hWnd=None ties the hotkey to this thread's message queue; NOREPEAT ignores a held-down key
-            if user32.RegisterHotKey(None, n, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk):
+            if user32.RegisterHotKey(None, n, modifiers | MOD_NOREPEAT, vk):
                 ids[n] = action
-                self.registered.append(combo(name))
+                self.registered.append(name)
             else:
-                self.failed.append(combo(name))
+                self.failed.append(name)
         self._ready.set()
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:

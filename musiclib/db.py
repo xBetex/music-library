@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS tracks(
     album TEXT,
     year TEXT,
     track_no INTEGER,  -- in its album; the second disc's start at 1001
-    tags_path TEXT  -- the file album and year were read from (files.read_details)
+    genre TEXT,
+    favourite INTEGER NOT NULL DEFAULT 0,
+    tags_path TEXT  -- the file album, year and genre were read from (files.read_details)
 );
 CREATE TABLE IF NOT EXISTS playlists(
     id INTEGER PRIMARY KEY,
@@ -96,6 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_alias_track ON track_aliases(track_id);
 """
 
 # Columns added after the first release; existing databases get them via ALTER TABLE.
+DETAILS_READ = "2"  # what files.read_details takes from a file's tags; raise it when that grows (2: the genre)
 _TRACK_MIGRATIONS = {
     "play_count": "INTEGER NOT NULL DEFAULT 0",
     "last_played": "REAL",
@@ -105,6 +108,8 @@ _TRACK_MIGRATIONS = {
     "year": "TEXT",
     "tags_path": "TEXT",
     "track_no": "INTEGER",
+    "genre": "TEXT",
+    "favourite": "INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -147,8 +152,11 @@ class Library:
         for col, decl in _TRACK_MIGRATIONS.items():
             if col not in have:
                 self.conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
-        if "track_no" not in have:  # files read before there were track numbers are read again
+        # files whose tags were read by a version that took less from them are read again. A mark of its own, not "is the
+        # genre column new?": an older version may go on reading them after this one has added the column
+        if self.get_setting("details_read") != DETAILS_READ:
             self.conn.execute("UPDATE tracks SET tags_path=NULL, year=NULLIF(year,'0000')")
+            self.conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('details_read',?)", (DETAILS_READ,))
         # playlist order: older databases get the position column; their existing order is the order
         # the songs were added in (for imported playlists that is the order of the online playlist)
         links = {r["name"] for r in self.conn.execute("PRAGMA table_info(playlist_tracks)")}
@@ -409,20 +417,30 @@ class Library:
         self.conn.execute("UPDATE track_aliases SET track_id=? WHERE track_id=?", (keep_id, drop_id))
         self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (d["key"], keep_id))
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
-        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year", "track_no"):
+        for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year", "track_no",
+                    "genre"):
             if k[col] is None and d[col] is not None:
                 self.conn.execute(f"UPDATE tracks SET {col}=? WHERE id=?", (d[col], keep_id))
         # listening history and age are combined, not lost
         self.conn.execute(
-            "UPDATE tracks SET play_count=play_count+?, "
+            "UPDATE tracks SET play_count=play_count+?, favourite=MAX(favourite,?), "
             "last_played=MAX(COALESCE(last_played,0),?), "
             "added_at=MIN(COALESCE(added_at,?),?) WHERE id=?",
-            (d["play_count"] or 0, d["last_played"] or 0, d["added_at"] or 0, d["added_at"] or 0, keep_id))
+            (d["play_count"] or 0, d["favourite"], d["last_played"] or 0, d["added_at"] or 0, d["added_at"] or 0, keep_id))
         self.conn.execute("UPDATE tracks SET last_played=NULL WHERE id=? AND last_played=0", (keep_id,))
         self.conn.execute("UPDATE tracks SET added_at=NULL WHERE id=? AND added_at=0", (keep_id,))
         for pid, pos in links:  # the kept track takes the dropped one's place in each playlist
             self.conn.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position) VALUES(?,?,?)",
                               (pid, keep_id, pos))
+
+    # --- favourites ---------------------------------------------------------
+    def set_favourite(self, track_ids, on=True):
+        with self.tx():
+            self.conn.executemany("UPDATE tracks SET favourite=? WHERE id=?", [(int(bool(on)), t) for t in track_ids])
+
+    def favourites(self):
+        """The ids of the favourite songs."""
+        return {r[0] for r in self.conn.execute("SELECT id FROM tracks WHERE favourite")}
 
     # --- listening history -------------------------------------------------
     def record_play(self, track_id, when=None):

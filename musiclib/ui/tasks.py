@@ -29,6 +29,7 @@ class Tasks:
             try:
                 self.q.put(("done", label, fn(lib, job), on_done))
             except Exception as exc:
+                self.errors.write(label, exc)
                 self.q.put(("error", label, str(exc), None))
             finally:
                 lib.close()
@@ -74,32 +75,43 @@ class Tasks:
             self.progress_text.set("Cancelling... (tracks already in progress finish first)")
 
     def _pump(self):
-        try:
-            while True:
-                kind, *rest = self.q.get_nowait()
-                if kind == "log":
-                    self.status.set(rest[0][:200])
-                elif kind == "count":
-                    self._progress_count(*rest)
-                elif kind == "hotkey":
-                    self._hotkey(rest[0])
-                elif kind == "tray":
-                    self._tray_action(rest[0])
-                elif kind == "gone":
-                    self._files_gone(rest[0])
-                elif kind == "details":
-                    self._details_read(*rest)
-                else:
-                    cancelled = self._job is not None and self._job.cancel.is_set()
-                    self.busy = False
-                    self._progress_end()
-                    self.refresh_playlists()
-                    self.refresh()
-                    if kind == "done" and rest[2]:
-                        rest[2](rest[1])
-                    else:
-                        text = str(rest[1]) + ("\n\n(Cancelled before it finished.)" if cancelled and kind == "done" else "")
-                        (messagebox.showerror if kind == "error" else messagebox.showinfo)(rest[0], text)
-        except queue.Empty:
-            pass
-        self.after(100, self._pump)
+        """Handle what the background threads and the global hotkeys sent, ten times a second. An error in one message
+        goes to the error log; the next ones, and the next time, still come."""
+        while not self._closed:
+            try:
+                message = self.q.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                self._handle(*message)
+            except Exception as exc:
+                self._trouble(f"message: {message[0]}", exc)
+        if not self._closed:
+            self.after(100, self._pump)
+
+    def _handle(self, kind, *rest):
+        if kind == "log":
+            self.status.set(rest[0][:200])
+        elif kind == "count":
+            self._progress_count(*rest)
+        elif kind == "hotkey":
+            self._hotkey(rest[0])
+        elif kind == "tray":
+            self._tray_action(rest[0])
+        elif kind == "gone":
+            self._files_gone(rest[0])
+        elif kind == "details":
+            self._details_read(*rest)
+        elif kind == "trouble":
+            self._say_trouble(rest[0])
+        else:
+            cancelled = self._job is not None and self._job.cancel.is_set()
+            self.busy = False
+            self._progress_end()
+            self.refresh_playlists()
+            self.refresh()
+            if kind == "done" and rest[2]:
+                rest[2](rest[1])
+            else:
+                text = str(rest[1]) + ("\n\n(Cancelled before it finished.)" if cancelled and kind == "done" else "")
+                (messagebox.showerror if kind == "error" else messagebox.showinfo)(rest[0], text)

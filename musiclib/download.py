@@ -4,7 +4,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import files, resolver, tags
+from . import checkup, files, resolver, tags
+from .dedupe import DIFFERENT_SECONDS
 from .normalize import safe_filename, track_key
 
 LARGE_DOWNLOAD = 500   # more songs than this ask for an explicit OK (app) or --yes (command line)
@@ -188,8 +189,9 @@ def _update_failed_log(failed_log, attempted_keys, failures):
 
 
 def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
-                   auto_cookies, embed_art, strict_match, on_count=None, cancel=None, dest_for=None):
-    """`dest_for` maps track id -> folder for rows that do not go to `dest` itself."""
+                   auto_cookies, embed_art, strict_match, on_count=None, cancel=None, dest_for=None, finish=None, settle=None):
+    """`dest_for` maps track id -> folder for rows that do not go to `dest` itself. `finish(row, path)`, if given,
+    has the last word on a downloaded file: it returns where it ended up, or raises to turn it down. `settle(row, path)` follows once the song has the file."""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     dest_for = dest_for or {}
@@ -207,8 +209,12 @@ def _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_
             attempted.add(r["key"])
             try:
                 path = fut.result()
+                if finish:
+                    path = finish(r, path)
                 with lib.tx():
                     lib.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (path, r["id"]))
+                if settle:
+                    settle(r, path)
                 ok += 1
                 progress(f"[ok] {r['artist']} - {r['title']}")
             except Exception as e:  # keep going; report at the end
@@ -236,6 +242,78 @@ def download_missing(lib, dest, playlist=None, limit=None, workers=4, failed_log
         rows = rows[:limit]
     return _download_rows(lib, rows, dest, workers, failed_log, progress, cookies_from_browser, cookies_file,
                           auto_cookies, embed_art, strict_match, on_count, cancel)
+
+
+NEW_FOLDER = ".musiclib-new"  # downloads that will replace a file wait here, beside it
+
+
+def replace_files(lib, rows, workers=4, progress=print, cookies_from_browser=None, cookies_file=None,
+                  auto_cookies=True, strict_match=True, on_count=None, cancel=None):
+    """Download songs again whose file is damaged or of low quality. The new file goes in the old one's folder, with
+    what the old one's tags said (album, year, cover...), and only then does the old one go to the Recycle Bin: a
+    song whose download fails, or is no better, keeps its file. Returns (ids of the songs with a new file, failed
+    list, old files that could not be moved)."""
+    rows = [r for r in rows if r["local_path"]]
+    old = {r["id"]: Path(r["local_path"]) for r in rows}
+    dest_for = {tid: p.parent / NEW_FOLDER for tid, p in old.items()}
+    if not rows:
+        return [], [], []
+
+    def finish(row, path):
+        was, now = checkup.inspect(old[row["id"]]), checkup.inspect(path)
+        problem = now["why"] and f"the new file is no good: {now['why']}"
+        if not now["why"] and not was["why"]:
+            if abs(now["length"] - was["length"]) > DIFFERENT_SECONDS:
+                problem = "only another version of it was found (its length differs)"
+            elif now["bitrate"] <= was["bitrate"]:
+                problem = "no better one was found"
+        if problem:
+            os.remove(path)
+            raise RuntimeError(problem)
+        try:
+            tags.copy_extra_tags(old[row["id"]], path)
+        except Exception:
+            pass  # not an mp3, or too damaged to read: the new file has its artist and title
+        folder, stem, n = old[row["id"]].parent, Path(path).stem, 1
+        final = wanted[row["id"]] = folder / f"{stem}.mp3"
+        while final.exists():
+            n += 1
+            final = folder / f"{stem} ({n}).mp3"
+        os.replace(path, final)
+        return str(final)
+
+    def settle(row, path):
+        done.append(row["id"])
+        was, name = str(old[row["id"]]), wanted[row["id"]]
+        with lib.tx():  # what was read from the old file, the new one may even have its name: it is read again
+            lib.conn.execute("UPDATE tracks SET tags_path=NULL, duration=NULL, fingerprint=NULL WHERE id=?", (row["id"],))
+        if lib.conn.execute("SELECT 1 FROM tracks WHERE local_path=?", (was,)).fetchone():
+            return  # another song has that file too
+        try:
+            stayed = files.trash([was])
+        except OSError:
+            stayed = [was]
+        left.extend(stayed)
+        if not stayed and not name.exists():  # the old one had the name that the new one should have
+            try:
+                os.rename(path, name)
+            except OSError:
+                return  # it is playing already
+            with lib.tx():
+                lib.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (str(name), row["id"]))
+
+    wanted, done, left = {}, [], []
+    try:
+        _, failed = _download_rows(lib, rows, next(iter(dest_for.values())), workers, None, progress,
+                                    cookies_from_browser, cookies_file, auto_cookies, True, strict_match, on_count,
+                                    cancel, dest_for=dest_for, finish=finish, settle=settle)
+    finally:
+        for folder in set(dest_for.values()):
+            try:
+                folder.rmdir()
+            except OSError:
+                pass  # something is still in it
+    return done, failed, left
 
 
 def playlist_folders(playlists):

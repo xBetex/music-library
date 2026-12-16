@@ -3,7 +3,10 @@
 Terms are separated by spaces (quote values containing spaces); all terms must match.
 
   local | missing | orphan        has a file / has no file / is in no playlist
+  favourite                       marked with the heart
   artist:daft  title:"one more"   substring match (accents and case ignored); bare words match artist+title
+  album:transa  genre:rock        the same, in the album or genre its file says
+  year:1972  year:1990..1999      the year its file says; also year:>=2020
   playlist:psy  owner:john        in a playlist whose name / owner contains the text
   playlists:>=3                   number of playlists the track is in
   plays:0  plays:>5               play count
@@ -11,7 +14,7 @@ Terms are separated by spaces (quote values containing spaces); all terms must m
   played:>90d  unplayed:90d       last played more than 90 days ago, or never
   added:<30d                      added to the library in the last 30 days
   duration:>300  duration:2:30..4:00   length in seconds or m:ss
-  has:spotify  has:youtube  has:file   (also -has:file etc.)
+  has:spotify  has:youtube  has:file  has:album  has:year  has:genre   (also -has:file etc.)
   -term                           negate any term, e.g. -playlist:2019
 
 Examples:  local artist:legiao unplayed:60d      |      playlists:>=3 -has:file      |      added:<14d orphan
@@ -97,6 +100,8 @@ def _compile_term(term):
             fn = lambda r, c: r["local_path"] is not None
         elif key == "missing":
             fn = lambda r, c: r["local_path"] is None
+        elif key in ("favourite", "favorite", "favourites", "favorites"):
+            fn = lambda r, c: bool(r["favourite"])
         elif key == "orphan":
             fn = lambda r, c: not c.membership.get(r["id"])
         else:
@@ -106,10 +111,11 @@ def _compile_term(term):
     if not value:
         raise ValueError(f"'{key}:' needs a value")
     nv = norm(value)
-    if key == "artist":
-        fn = lambda r, c: nv in norm(r["artist"])
-    elif key == "title":
-        fn = lambda r, c: nv in norm(r["title"])
+    if key in ("artist", "title", "album", "genre"):
+        fn = lambda r, c: nv in norm(r[key] or "")
+    elif key == "year":
+        cmp_ = _comparator(value)
+        fn = lambda r, c: cmp_(int(r["year"]) if str(r["year"] or "").isdigit() else None)
     elif key == "playlist":
         fn = lambda r, c: any(nv in n for n, _ in c.membership.get(r["id"], []))
     elif key == "owner":
@@ -139,10 +145,11 @@ def _compile_term(term):
         fn = lambda r, c: cmp_(r["duration"])
     elif key == "has":
         what = value.lower()
-        col = {"spotify": "spotify_url", "youtube": "youtube_url", "file": "local_path", "local": "local_path"}.get(what)
+        col = {"spotify": "spotify_url", "youtube": "youtube_url", "file": "local_path", "local": "local_path",
+               "album": "album", "year": "year", "genre": "genre"}.get(what)
         if not col:
-            raise ValueError(f"has:{value} - use spotify, youtube or file")
-        fn = lambda r, c: r[col] is not None
+            raise ValueError(f"has:{value} - use spotify, youtube, file, album, year or genre")
+        fn = lambda r, c: bool(r[col])
     else:
         raise ValueError(f"unknown term '{key}:' (see `musiclib smart-help`)")
     return (lambda r, c: not fn(r, c)) if neg else fn

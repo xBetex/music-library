@@ -76,6 +76,27 @@ class Desktop:
         self.hotkeys_on = tk.BooleanVar(value=self.lib.get_setting("global_hotkeys", "1") == "1")
         if self.hotkeys_on.get():
             self._start_hotkeys()
+        self.media_keys = hotkeys.GlobalHotkeys(lambda action: self.q.put(("hotkey", action)))
+        self.media_keys_on = tk.BooleanVar(value=self.lib.get_setting("media_keys", "1") == "1")
+
+    def _media_keys_follow(self, state):
+        """The keyboard's own play/pause, next, previous and stop keys are musiclib's from the first song it plays until
+        it stops. Windows gives them to one program at a time, so not while there is nothing to control here."""
+        want = self.media_keys_on.get() and state in ("playing", "paused")
+        if want and not self.media_keys.running:
+            self.media_keys.start(arrows=False, media=True)
+        elif not want and self.media_keys.running:
+            self.media_keys.stop()
+
+    def _toggle_media_keys(self):
+        on = self.media_keys_on.get()
+        self.lib.set_setting("media_keys", "1" if on else "0")
+        playing = self.player.current is not None and (not self.player.paused or self.media_keys.running)
+        self._media_keys_follow("playing" if playing else "stopped")
+        if on and self.media_keys.failed:
+            return self.status.set("Media keys not available (another program uses them): " + ", ".join(self.media_keys.failed))
+        self.status.set("The keyboard's media keys control musiclib while it plays" if on else
+                        "The keyboard's media keys are left to other programs")
 
     def _start_hotkeys(self):
         if not hotkeys.supported():
@@ -97,7 +118,7 @@ class Desktop:
 
     def _hotkey(self, action):
         handlers = {"play_pause": self.toggle_play, "next": self.player.next, "previous": self.player.previous,
-                    "random": self.random_pick}
+                    "random": self.random_pick, "stop": self.player.pause}  # so that play goes on from there
         if action in handlers:
             handlers[action]()
             self.status.set(f"Hotkey: {hotkeys.ACTION_LABELS[action]}")

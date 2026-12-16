@@ -80,7 +80,7 @@ cd C:\musiclib
 python -m musiclib.gui
 ```
 
-Os seus dados ficam no arquivo **`library.db`**, dentro da pasta do programa. Ele é criado sozinho na primeira vez. **Faça cópia desse arquivo de vez em quando**: é a sua biblioteca inteira.
+Os seus dados ficam no arquivo **`library.db`**, dentro da pasta do programa. Ele é criado sozinho na primeira vez. O programa **faz uma cópia dele por dia** e guarda as últimas sete (seção 5).
 
 ---
 
@@ -116,6 +116,8 @@ Para apagar músicas do computador pelo próprio programa: botão direito nelas 
 
 Baixe apenas o que você tem direito de baixar.
 
+Se os downloads começarem a falhar, use **Download → Update yt-dlp…**: o YouTube muda sempre, e o yt-dlp (que faz os downloads) precisa estar em dia. Quando o seu tem mais de 60 dias, o programa oferece a atualização antes de baixar.
+
 ### Baixar várias playlists de uma vez
 
 1. Abra a página **Playlists** (**Ctrl + 2**) ou a aba **Playlists** à direita e selecione várias playlists com **Ctrl** ou **Shift** + clique. O campo de filtro ajuda a achar playlists.
@@ -127,13 +129,14 @@ Baixe apenas o que você tem direito de baixar.
 ### 4.4 Ouvir
 
 - A lista mostra **todas** as músicas, por maior que seja a biblioteca (ela desenha só as linhas que aparecem na tela, então 40 mil músicas rolam, ordenam e buscam tão rápido quanto 40). Na lista: **↑ / ↓**, **Page Up / Page Down**, **Home / End** andam (com **Shift**, selecionam do ponto onde você estava); **Ctrl + A** seleciona todas; **Ctrl + clique** marca ou desmarca uma, **Shift + clique** marca um trecho.
-- A **busca** (campo *Search*) ignora acentos, maiúsculas e a ordem das palavras: *legiao tempo* acha *Legião Urbana - Tempo Perdido*. Ela procura no artista, no título, no álbum, nas playlists e nos donos, e roda quando você para de digitar (ou ao apertar **Enter**).
+- A **busca** (campo *Search*) ignora acentos, maiúsculas e a ordem das palavras: *legiao tempo* acha *Legião Urbana - Tempo Perdido*. Ela procura no artista, no título, no álbum, nas playlists e nos donos, e roda quando você para de digitar (ou ao apertar **Enter**). **Ctrl + F** leva direto a ela.
+- **Favoritas**: **Ctrl + D**, o botão direito (*Add to favourites*) ou o coração ao lado dos botões do player marcam a música com ♥. Na primeira, o programa cria a playlist inteligente **★ Favourites**, com todas elas.
 - **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.
 - **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
 - **Fechar a janela (X) não fecha o programa**: ele vai para a **bandeja do sistema** (perto do relógio) e a música continua. Clique no ícone da bandeja para abrir de novo; botão direito nele: tocar/pausar, próxima, anterior, aleatória e **Quit** (sair de verdade). Para o X fechar mesmo, desmarque **View → Close button hides the window to the tray**.
 - Botão direito numa música → *Show in Explorer* abre a pasta dela com o arquivo selecionado.
-- **Álbuns e pastas**: no alto, ao lado de *Songs* e *Playlists*, as páginas **Albums** e **Folders** mostram a biblioteca por álbum e por pasta. Duplo clique abre na lista de músicas (**Show all songs** volta a todas). Em *Albums*, **Covers** troca a tabela por uma grade de capas; botão direito toca ou põe na fila.
+- **Álbuns e pastas**: no alto, ao lado de *Songs* e *Playlists*, as páginas **Albums** e **Folders** mostram a biblioteca por álbum e por pasta. Duplo clique abre na lista de músicas (**Show all songs** volta a todas). Em *Albums*, **Covers** troca a tabela por uma grade de capas; botão direito toca ou põe na fila. Álbuns com uma música só ficam de fora: marque **One-song albums** para vê-los (o filtro procura neles também).
 - **Colunas**: botão direito no título de uma coluna (ou **View → Columns in the song list**) escolhe quais aparecem: álbum, ano, duração, data de adição, caminho do arquivo… Clique no título para ordenar e arraste-o para mudar a coluna de lugar (**Reset columns** volta ao padrão). Para ver só o que está no computador, marque **Local** no alto; a escolha fica para a próxima vez.
 - **Barra de rolagem** ao lado das listas: clique nela para ir direto àquele ponto; ao arrastar, um balão mostra em que artista ou playlist você está.
 - Botão direito numa música: *Play next*, *Add to queue*, *Add to playlist*…
@@ -163,10 +166,14 @@ Baixe apenas o que você tem direito de baixar.
 
 Dá para desligar em **Player → Global hotkeys**.
 
+As **teclas de mídia** do teclado (tocar/pausar, próxima, anterior, parar) também controlam o musiclib enquanto ele está tocando. Para deixá-las com outros programas, desmarque **Player → The keyboard's media keys**.
+
 ---
 
 ## 5. Outras coisas úteis
 
+- **File → Backups…**: as cópias da biblioteca (uma por dia, as últimas sete). Dá para fazer uma na hora, guardar em outra pasta ou **restaurar** uma: a biblioteca volta a ser como era naquele dia, e a de agora também fica guardada, caso você queira desfazer. As músicas em si não são copiadas. Se a biblioteca estiver num disco diferente do da sua pasta de usuário, as cópias ficam em `musiclib-backups`, na pasta de usuário, para um disco queimado não levar as duas.
+- **Library → Check files…**: confere os arquivos e mostra três listas. **Second copies**: músicas com mais de um arquivo (fica o melhor; os outros podem ir para a Lixeira). **Low quality**: 128 kbps ou menos. **Damaged**: vazios ou com o download pela metade. Nas duas últimas, **Download again…** baixa a música de novo, e o arquivo antigo só vai para a Lixeira se o novo for melhor. Nada acontece sem você escolher e confirmar.
 - **Library → Find duplicates (by name)**: mostra músicas repetidas e pergunta antes de juntar.
 - **Library → Relink loose files…**: junta arquivos soltos que são, na verdade, músicas que já estão na biblioteca.
 - **Online → Update playlist from Spotify/YouTube…**: atualiza uma playlist importada com as novidades.
@@ -190,6 +197,8 @@ Em **View → Show what I'm playing on Discord**. Na primeira vez ele pede um *A
 | A importação do Spotify falha | O Spotify às vezes muda a página. Confira se a playlist é pública e tente de novo mais tarde; atualize o programa (seção 7). |
 | A playlist importa incompleta (ex.: 30 de 33 músicas) | O Spotify só entrega as primeiras ~30 músicas na página; o resto é lido por um Edge invisível, via pacote `playwright`. Rode `pip install playwright` (ou `pip install -e .` de novo na pasta do programa), confirme que o **Microsoft Edge** está instalado e importe a playlist outra vez. |
 | Não abre ao clicar duas vezes no `.bat` | Rode `python -m musiclib.gui` no PowerShell dentro da pasta e leia a mensagem de erro. |
+| Apareceu "Something went wrong" embaixo | O programa continua funcionando. **Help → Error log** abre os detalhes (arquivo `musiclib.log`), úteis para pedir ajuda. |
+| Os downloads pararam de funcionar (erro 403) | **Download → Update yt-dlp…** e, se ele pedir, feche e abra o programa. |
 | Quero um perfil inteiro do Spotify | **File → Import Spotify profile URL…** (ou `python -m musiclib import-spotify-profile <link>`). O Spotify mostra só cerca de 10 playlists por perfil sem login. |
 
 ---
@@ -205,7 +214,7 @@ git pull
 pip install -e ".[art,presence]"
 ```
 
-A sua biblioteca é atualizada automaticamente na primeira vez que abrir. Mesmo assim, guarde uma cópia do `library.db` antes.
+A sua biblioteca é atualizada automaticamente na primeira vez que abrir.
 
 ---
 

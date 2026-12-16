@@ -5,6 +5,7 @@
 *.db-shm
 *.db.bak*
 failed_downloads.json
+musiclib.log
 cookies.txt
 *cookies*.txt
 .env

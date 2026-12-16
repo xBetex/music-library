@@ -20,7 +20,7 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - name: Install
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev,art]"
       - name: Lint
         run: ruff check .
       - name: Test (Windows)

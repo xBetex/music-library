@@ -10,7 +10,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .. import dedupe as dd
-from .. import files, importers, stats, tags
+from .. import checkup, files, importers, stats, tags
+from .check_files import CheckWindow
 from .common import FILE_CHECK_EVERY, _fmt, _import_summary
 
 
@@ -136,6 +137,19 @@ class LibraryTools:
             self.refresh()
             self.tree.yview_moveto(top)  # the list stays where it was
 
+    # ---- second copies, low quality and damaged files ---------------------------------------------------------
+    def check_files(self):
+        """Read every file of the folders the library's files are in (a few minutes the first time, for thousands on
+        a slow disk), then show what was found."""
+        self.run_bg("Checking files", lambda lib, job: checkup.check(lib, job.count, job.cancel),
+                    on_done=self._files_checked, cancellable=True)
+
+    def _files_checked(self, found):
+        if not any(found[k] for k in ("copies", "low", "damaged")):
+            return messagebox.showinfo("Check files", f"{found['checked']:,} files checked: no second copies, none of low "
+                                       "quality, none damaged.")
+        self._check_window = CheckWindow(self, found)
+
     def prune(self):
         self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")
 
@@ -202,7 +216,7 @@ class LibraryTools:
         self._dedupe_dialog(groups, "by name")
 
     def dedupe_audio(self):
-        from . import fingerprint
+        from .. import fingerprint
 
         if not fingerprint.fpcalc_path():
             return self._need_fpcalc()
@@ -218,7 +232,7 @@ class LibraryTools:
                             "3. Restart the app.")
 
     def fingerprint_files(self):
-        from . import fingerprint
+        from .. import fingerprint
 
         if not fingerprint.fpcalc_path():
             return self._need_fpcalc()

@@ -4,11 +4,12 @@ App puts the window together from its parts in musiclib/ui/, one module per area
 import argparse
 import os
 import queue
+import threading
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import browse, menus, playlist_page, smart, theme, tray
+from . import browse, errors, menus, playlist_page, smart, theme, tray
 from . import player as audio
 from .db import Library, beside, default_path
 from .ui import placement
@@ -23,22 +24,27 @@ from .ui.sharing import Sharing
 from .ui.tasks import Tasks
 from .ui.library_tools import LibraryTools
 from .ui.downloads import Downloads
+from .ui.favourites import Favourites
 from .ui.side_scroll import SideScroll
 from .ui.song_table import SongTable
+from .ui.upkeep import BACKUP_AFTER, Upkeep, start_failed
 
 
-class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, tk.Tk):
+class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, Favourites,
+          Upkeep, tk.Tk):
     """The desktop app's window. Its parts live in musiclib/ui/, one module per area; what stays here builds the
     window, its menus and keys, and closes it."""
 
     def __init__(self, db_path=None):
         tray.set_app_id()
+        self._closed = False
+        self.db_path = db_path = db_path or default_path()
+        self.errors = errors.ErrorLog(beside(db_path, errors.LOG_FILE))
         super().__init__()
         self.withdraw()  # shown once built, with its title bar already in the theme's colours
         self.title("Music Library")
         self._set_icon()
         self.minsize(1000, 640)
-        self.db_path = db_path = db_path or default_path()
         self.failed_log = beside(db_path, FAILED_LOG)  # with the library, not wherever the app was started
         self.lib = Library(db_path)
         # the size and place of last time, kept on a screen that is still there
@@ -55,6 +61,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.theme_name = self.lib.get_setting("theme", "dark")
         self.p = theme.apply(self, self.theme_name)
         self._shown = []             # the songs the list has, all of them, in its order
+        self._favourites = set()     # the ids of the songs with a heart
         self._playing_iid = None
         self._dragging = False
         self._sort = ("artist", False)
@@ -102,6 +109,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                 self.state("zoomed")
             except tk.TclError:  # not every window manager has it
                 pass
+        self.after(BACKUP_AFTER, self._daily_backup)
         self.after(100, self._pump)
         self.after(250, self._tick)
 
@@ -260,6 +268,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_separator()
         m.add_command(label="Scan folder...", command=self.scan)
         m.add_command(label="Export .m3u...", command=self.export_m3u)
+        m.add_command(label="Backups...", command=self.backups_window)
         m.add_separator()
         m.add_command(label="Quit", command=self._close)
         m = menu("Playlists")
@@ -277,6 +286,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Save the queue as a playlist...", command=self.save_queue_as_playlist)
         m = menu("Library")
         m.add_command(label="Relink loose files to library tracks...", command=self.relink)
+        m.add_command(label="Check files: second copies, low quality, damaged...", command=self.check_files)
         m.add_command(label="Find duplicates (by name)", command=self.dedupe)
         m.add_command(label="Find duplicates (by audio fingerprint)", command=self.dedupe_audio)
         m.add_command(label="Fingerprint local files", command=self.fingerprint_files)
@@ -295,6 +305,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m = menu("Download")
         m.add_command(label="Download missing...", command=self.download)
         m.add_command(label="Retry failed downloads...", command=self.retry_failed)
+        m.add_separator()
+        m.add_command(label="Update yt-dlp (does the downloading)...", command=self.update_ytdlp)
         m = menu("Player", "y")  # P is Playlists
         m.add_command(label="Play / pause", accelerator="Space", command=self.toggle_play)
         m.add_command(label="Next", accelerator="Ctrl+Right", command=self.player.next)
@@ -302,7 +314,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_separator()
         m.add_checkbutton(label="Global hotkeys: Ctrl+Alt + Up play/pause, Left/Right previous/next, Down random",
                           variable=self.hotkeys_on, command=self._toggle_hotkeys)
+        m.add_checkbutton(label="The keyboard's media keys, while musiclib plays", variable=self.media_keys_on,
+                          command=self._toggle_media_keys)
         m.add_separator()
+        m.add_command(label="Add the song playing to favourites, or remove it", command=self._favourite_playing)
         m.add_command(label="Play selected next", command=lambda: self.queue_selected("next"))
         m.add_command(label="Add selected to queue", command=lambda: self.queue_selected("last"))
         m.add_command(label="Clear queue", command=self.player.clear_up_next)
@@ -335,6 +350,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                           variable=self.close_to_tray, command=self._toggle_close_to_tray)
         m = menu("Help")
         m.add_command(label="Smart playlist query help", command=lambda: messagebox.showinfo("Smart playlists", smart.help_text()))
+        m.add_command(label="Error log", command=self.show_error_log)
 
         self._mnemonics_shown = False
         self.bind_all("<Alt-KeyPress>", self._menu_key, add="+")
@@ -365,11 +381,25 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.bind_all("<Control-Key-2>", lambda e: self.set_view("playlists"))
         self.bind_all("<Control-Key-3>", lambda e: self.set_view("albums"))
         self.bind_all("<Control-Key-4>", lambda e: self.set_view("folders"))
+        for key, do in (("f", self._find_key), ("d", self._favourite_key)):
+            self.bind_all(f"<Control-{key}>", do)
+            self.bind_all(f"<Control-{key.upper()}>", do)  # with Caps Lock on
         self.bind_all("<Control-Right>", lambda e: self.player.next())
         self.bind_all("<Control-Left>", lambda e: self.player.previous())
         # the same Ctrl+Alt+arrows as the global hotkeys, for when those are off or unavailable
         for key, action in (("Up", "play_pause"), ("Right", "next"), ("Left", "previous"), ("Down", "random")):
             self.bind_all(f"<Control-Alt-{key}>", lambda e, a=action: self._hotkey(a))
+
+    def _find_key(self, event):
+        """Ctrl+F: the search box of the song list, or the filter of the page on screen."""
+        if event.widget.winfo_toplevel() is not self:
+            return None  # typed in another window, such as a chooser
+        page = self.pages.get(self.view.get())
+        box = page.filter_entry if page else self.search_entry
+        box.focus_set()
+        box.selection_range(0, "end")
+        box.icursor("end")
+        return "break"
 
     def _space(self, event):
         if isinstance(event.widget, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
@@ -443,11 +473,13 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         return inner
 
     def _close(self):
+        self._closed = True
         try:
             if self._unsaved_plays:
                 self._save_plays()  # last chance for listens that were waiting on a busy database
             self._save_session(final=True)
             self.hotkeys.stop()
+            self.media_keys.stop()
             self.tray.stop()
             self.player.close()
             self.presence.stop()
@@ -468,7 +500,16 @@ def main(argv=None):
             tray.message_box(f"musiclib is already open with this library:\n{db_path}\n\nIts window did not answer; "
                              "quit it from its tray icon (right-click > Quit) and start musiclib again.")
         return
-    App(db_path).mainloop()
+    try:
+        app = App(db_path)
+    except Exception as exc:
+        if not tray.supported():
+            raise
+        # there is no window and no console to say it in
+        line = errors.ErrorLog(beside(db_path, errors.LOG_FILE)).write("start", exc)
+        return tray.message_box(start_failed(db_path, line))
+    threading.excepthook = app._thread_failed
+    app.mainloop()
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from tkinter import messagebox, ttk
 from .. import pick
 from .. import player as audio
 from .common import SESSION_EVERY, COVER, _fmt, _mmss
+from .favourites import HOLLOW
 
 
 class Playing:
@@ -48,6 +49,9 @@ class Playing:
         self.play_btn = ttk.Button(ctl, text="▶", style="Tool.TButton", width=3, command=self.toggle_play)
         self.play_btn.pack(side="left", padx=2)
         ttk.Button(ctl, text="⏭", style="Tool.TButton", width=3, command=self.player.next).pack(side="left")
+        self.heart_btn = ttk.Button(ctl, text=HOLLOW, style="Tool.TButton", width=3, state="disabled",
+                                    command=self._favourite_playing)
+        self.heart_btn.pack(side="left", padx=(2, 0))
 
         extra = ttk.Frame(bar, style="Card.TFrame")
         extra.pack(side="left")
@@ -102,8 +106,9 @@ class Playing:
                 self.seek_var.set(min(pos, float(self.seek.cget("to"))))
                 self.pos_text.set(_mmss(pos))
         except Exception as exc:  # never let a playback hiccup kill the UI loop
-            self.status.set(f"Player: {exc}")
-        self.after(250, self._tick)
+            self._trouble("player", exc)
+        if not self._closed:
+            self.after(250, self._tick)
 
     def _seek_release(self, _event):
         self._dragging = False
@@ -112,6 +117,8 @@ class Playing:
 
     def _player_changed(self, row, state):
         self._tray_tooltip(row, state)
+        self._media_keys_follow(state)
+        self._show_heart()
         if row is None:
             self.now_title.set("Nothing playing")
             self.now_artist.set("Double-click a track, or press Random pick")

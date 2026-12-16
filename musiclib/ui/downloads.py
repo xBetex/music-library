@@ -3,8 +3,12 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .. import download as dl
-from .. import smart
+from .. import smart, updates
 from .side_scroll import SideScroll, place_text
+
+
+def _summary(res):
+    return f"ok {res[0]}, failed {len(res[1])}" + ("\nFailures are saved - use Retry failed downloads." if res[1] else "")
 
 
 class Downloads:
@@ -113,10 +117,29 @@ class Downloads:
             return
         if not self._confirm_download(len(rows), dest):
             return
-        self.run_bg("Downloading", lambda lib, job: "ok %d, failed %d%s" % (
-            lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
-            dl.download_missing(lib, dest, progress=job, failed_log=self.failed_log, rows=rows,
-                                on_count=job.count, cancel=job.cancel)), cancellable=True)
+        self._run_download("Downloading", lambda lib, job: dl.download_missing(
+            lib, dest, progress=job, failed_log=self.failed_log, rows=rows, on_count=job.count, cancel=job.cancel))
+
+    def _run_download(self, label, fn, say=None, on_done=None):
+        """Run fn(lib, job), which returns (ok, failed list, ...), as the background task; `say` makes the text shown at
+        the end from that, and `on_done` shows it instead of a plain message. An old yt-dlp is updated first, if you say so."""
+        update = self._offer_ytdlp_update()
+
+        def work(lib, job):
+            note = ""
+            if update:
+                job("Updating yt-dlp first...")
+                try:
+                    updates.update()
+                except Exception as exc:  # no internet, no pip: the old one may do
+                    note = f"\n\n{exc}"
+            res = fn(lib, job)
+            if any("403" in e["error"] for e in res[1]):
+                note += ("\n\nYouTube refused some of them (403): a newer yt-dlp usually fixes that "
+                         "(Download > Update yt-dlp).")
+            return (say or _summary)(res) + note
+
+        self.run_bg(label, work, on_done=on_done, cancellable=True)
 
     def _confirm_download(self, n, dest, folders=0):
         """Ask before downloading `n` songs; a big batch gets a stronger warning that defaults to No."""
@@ -155,10 +178,8 @@ class Downloads:
         folders = len({n for n in names if any(r["id"] in chosen for r in plan[n])})
         if not self._confirm_download(len(rows), dest, folders):
             return
-        self.run_bg("Downloading playlists", lambda lib, job: "ok %d, failed %d%s" % (
-            lambda r: (r[0], len(r[1]), "\nFailures are saved - use Retry failed downloads." if r[1] else ""))(
-            dl.download_playlists(lib, dest, names, rows=rows, progress=job, failed_log=self.failed_log,
-                                  on_count=job.count, cancel=job.cancel)), cancellable=True)
+        self._run_download("Downloading playlists", lambda lib, job: dl.download_playlists(
+            lib, dest, names, rows=rows, progress=job, failed_log=self.failed_log, on_count=job.count, cancel=job.cancel))
 
     def retry_failed(self):
         """Choose which of the songs that failed to download to try again. The list says where each one is and why it
@@ -191,6 +212,6 @@ class Downloads:
         if not dest or not self._confirm_download(len(chosen), dest):
             return
         only = {r["id"] for r in chosen}
-        self.run_bg("Retrying downloads", lambda lib, job: "ok %d, still failing %d" % (
-            lambda r: (r[0], len(r[1])))(dl.retry_failed(lib, dest, self.failed_log, progress=job, on_count=job.count,
-                                                         cancel=job.cancel, only=only)), cancellable=True)
+        self._run_download("Retrying downloads", lambda lib, job: dl.retry_failed(
+            lib, dest, self.failed_log, progress=job, on_count=job.count, cancel=job.cancel, only=only),
+            say=lambda res: f"ok {res[0]}, still failing {len(res[1])}")

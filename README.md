@@ -30,7 +30,10 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Playlists page**: every playlist in one sortable table with its songs, how many still have no file, its length,
   plays, last listen, source and owner, and what you can do with it a right-click away.
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
-- **Smart playlists**: saved queries such as `local plays:0 added:<30d` that stay up to date.
+- **Smart playlists**: saved queries such as `local plays:0 added:<30d` or `favourite year:1970..1979` that stay up to date.
+- **Favourites**: a heart on the songs you like best, and a playlist of them.
+- **Check files**: finds second copies of a song, low quality files and damaged ones, and downloads songs again without losing the file you have.
+- **Daily backups** of the library, restored from a menu.
 - **Stats dashboard**: a self-contained HTML page with charts.
 - **Share**: print links for a playlist, post it to a Discord channel through a webhook, or show what you are playing, with the album cover, on your Discord profile (Rich Presence, opt-in).
 - **Export** `.m3u`, including smart playlists.
@@ -52,7 +55,7 @@ This installs two commands, `musiclib` (CLI) and `musiclib-gui` (desktop app). W
 
 Playwright is installed with the program: Spotify gives a plain page only the first ~30 songs of a playlist, so the rest is read with a hidden Microsoft Edge window (Edge ships with Windows; without it, or without `playwright`, big playlists import incomplete, e.g. 30 of 33 songs). Optional extras: `".[dev]"` (pytest, ruff). Audio fingerprints need the `fpcalc` tool from [Chromaprint](https://acoustid.org/chromaprint) on `PATH`.
 
-The database is `library.db`, found the same way by the app and the commands, from whatever folder they start in: `--db path` or the `MUSICLIB_DB` environment variable if given; else `library.db` in the current folder, if there is one; else the one in the project folder (installed without the project folder: `%APPDATA%\musiclib` on Windows, `~/.local/share/musiclib` elsewhere). `failed_downloads.json` sits next to it.
+The database is `library.db`, found the same way by the app and the commands, from whatever folder they start in: `--db path` or the `MUSICLIB_DB` environment variable if given; else `library.db` in the current folder, if there is one; else the one in the project folder (installed without the project folder: `%APPDATA%\musiclib` on Windows, `~/.local/share/musiclib` elsewhere). `failed_downloads.json` and the error log, `musiclib.log`, sit next to it.
 
 **Taskbar (Windows):** right-click the running app's taskbar button > *Pin to taskbar* keeps a musiclib icon there, with its own name and icon, that opens the same library. Starting musiclib while it is already open on that library (from the pin, a shortcut or `musiclib-gui`) brings the open window back, even from the tray, instead of starting a second player. The pin remembers the Python and the folder it was made with: after moving the project folder or upgrading Python, unpin it and pin it again.
 
@@ -105,7 +108,8 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 - **Search** by artist, title, album, playlist or owner: every word you type, in any order, accents and case ignored (*legiao tempo* finds *Legião Urbana - Tempo Perdido*).
 - **Columns**: click a heading to sort (an arrow shows which column and which way), drag it to move the column, and right-click it to choose the columns (album, year, duration, date added, file path...). *Reset columns* in that menu brings back the usual ones. Album, year and track number come from the files' tags, read in the background.
 - **Play**: double-click a song. One with no local file opens its Spotify/YouTube link instead.
-- **Right-click** songs for *Play next*, *Add to queue*, *Add to playlist*, *Download song*, *Show in Explorer* (opens the folder with the file selected), and *Album* / *Folder*, which show, play or queue the album or folder the song is in.
+- **Favourites**: `Ctrl+D`, the right-click menu or the heart in the player bar marks songs with a ♥. The smart playlist *Favourites*, made with the first one, lists them.
+- **Right-click** songs for *Play next*, *Add to queue*, *Add to playlist*, *Add to favourites*, *Download song*, *Show in Explorer* (opens the folder with the file selected), and *Album* / *Folder*, which show, play or queue the album or folder the song is in.
 - **Big libraries**: the list shows every song but draws only the rows on screen, so 40,000 songs scroll as quickly as 40. The scrollbar keeps a handle you can grab, goes where you click it, and says where you are while you drag it.
 
 ### Albums and Folders
@@ -113,6 +117,7 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 
 Each page is a sortable table with a filter box. Double-click a row (or press `Enter`) to see its songs in the song list, where *Show all songs* goes back; right-click to play it, play it next or add it to the queue, several at once if you like.
 - **Covers**: *Table | Covers* above the albums switches to a grid of their covers, read from the songs' files as you scroll; the *Sort* box orders it.
+- **One-song albums** are left out until you tick that box or type in the filter: in most libraries they are stray songs, and far more than the rest.
 - An **album** plays in track order. Two artists' *Greatest Hits* stay apart, and a soundtrack or compilation with many artists is one album.
 - A **folder** includes the folders inside it. Only songs with a file are in one.
 
@@ -139,7 +144,20 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 - **Mass download**: highlight several playlists (`Ctrl`/`Shift`), on the Playlists page or in the Playlists tab, and right-click to download them all. The same chooser lists everything missing with its target folder; each playlist goes into its own folder (with an `.m3u`), and more than 500 songs asks for an explicit OK.
 - **Background work**: the status bar shows a progress bar with the count and the time left. Scans, downloads, fingerprinting and tag writing have a **Cancel** button (downloads already running finish first, nothing is lost).
 - **Delete file from computer...** (right-click songs, or the *Library* menu) sends the file to the Recycle Bin (the Trash on macOS and Linux), never deletes it outright. The song stays in the library and its playlists as missing, so a download can get it again.
+- *Download > Update yt-dlp* gets the newest version of what does the downloading; an old one is the usual reason downloads fail. The app offers it before a download when yours is more than 60 days old.
 - **Moved your files?** Songs whose file is gone from its old place show as missing. Run *File > Scan folder...* on your music folder to find them where they are now, before downloading anything again.
+
+### Check files
+*Library > Check files* reads the files in the folders your music is in and shows three lists. Nothing happens to a file until you choose it and say yes.
+- **Second copies**: songs that have more than one file (same artist and title in the tags, lengths within 10 seconds). The better one stays and the others can go to the Recycle Bin. Have a look first: a copy may be in an album's folder on purpose.
+- **Low quality**: 128 kbps or less, the lowest first. *Download again* helps with 96 kbps or less; YouTube's sound is not much better than a 128 kbps file.
+- **Damaged**: empty, unreadable or never finished downloading.
+
+*Download again* puts the new file in the old one's folder, with its album, year and cover, and only then moves the old one to the Recycle Bin. A song whose download fails, is no better, or turns out to be another version (its length differs) keeps the file it had.
+
+### Backups and errors
+- The app copies the library once a day and keeps the last seven copies: in `backups` beside the library or, when the library is on another drive than your user folder, in `musiclib-backups` in your user folder, so that one dead disk does not take both. *File > Backups...* lists them, makes one now, keeps them somewhere else and restores one. The library as it was before a restore is kept too, so that can be undone. The music files themselves are not copied.
+- When something unexpected goes wrong the app carries on and says so in the status bar; *Help > Error log* opens the details (`musiclib.log`).
 
 *View > Switch dark / light theme* switches the theme; the menus and the window's title bar follow it (the title bar on Windows 11; Windows 10 only turns it dark or light).
 
@@ -150,6 +168,9 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 | `Ctrl+Alt+Right` / `Ctrl+Alt+Left` | next / previous |
 | `Ctrl+Alt+Down` | random pick (from the current filter, weighted towards what you have not heard lately) |
 | `Space`, `Ctrl+Right`, `Ctrl+Left` | play/pause, next, previous while the window has focus |
+| `Ctrl+F` | the search box, or the filter of the page on screen |
+| `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
+| Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
 | `Up` / `Down`, `Page Up` / `Page Down`, `Home` / `End` | move through the song list (with `Shift` to select from where you started); `Ctrl+A` selects every song shown, `Ctrl`+click adds or takes away one and `Shift`+click selects a range |
 | `Alt+Up` / `Alt+Down` | move the selected songs one place in a playlist you made |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | the Songs / Playlists / Albums / Folders page; `Enter` opens the highlighted playlist, album or folder; on the Playlists page `F2` renames one of yours and `Del` deletes the highlighted playlist |
@@ -157,17 +178,22 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 
 On Windows the four `Ctrl+Alt` combinations are **global**: they work while another program has focus, so you can control the player from a game or a browser. If another program already uses one of them, the app says which in the status bar and the others still work. *Player > Global hotkeys* switches them off (they then only work while the window has focus). On other systems the keys work only while the window has focus.
 
+The keyboard's own media keys go to one program at a time in Windows. musiclib takes them when it starts playing and gives them back when it stops; *Player > The keyboard's media keys* leaves them to other programs.
+
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.
 
 | Term | Meaning |
 |---|---|
 | `local`, `missing`, `orphan` | has a file, has no file, is in no playlist |
+| `favourite` | marked with the heart |
 | `artist:x`, `title:x`, bare words | substring match, accents and case ignored |
+| `album:x`, `genre:x` | the same, in the album or genre the song's file says |
+| `year:1972`, `year:1990..1999`, `year:>=2020` | the year its file says |
 | `playlist:x`, `owner:x` | in a playlist whose name / owner contains `x` |
 | `playlists:>=3`, `plays:0`, `duration:>300` | numeric comparisons (`>`, `>=`, `<`, `<=`, `=`, `a..b`); durations also as `3:30` |
 | `played:<7d`, `unplayed:90d`, `added:<30d` | ages with `h`, `d`, `w`, `mo`, `y`; never-played tracks count as infinitely old |
-| `has:spotify`, `has:youtube`, `has:file` | which sources the track has |
+| `has:spotify`, `has:youtube`, `has:file`, `has:album`, `has:year`, `has:genre` | what the track has |
 
 ```bash
 musiclib smart-save "Fresh" "local plays:0 added:<30d"
@@ -198,21 +224,22 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `db.py` — schema, migrations and merge logic. Importing the same song from several playlists or sources yields one track.
 - `importers.py`, `spotify_scrape.py`, `sync.py` — legacy JSON, Spotify (public page scraper), YouTube (yt-dlp), and diffing a playlist against its live version.
 - `files.py`, `tags.py` — folder scanning, tag reading/writing, cover art.
-- `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection.
+- `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection; `checkup.py` — second copies, low quality and damaged files.
+- `backup.py`, `errors.py`, `updates.py` — daily copies of the library, the error log, and updating yt-dlp.
 - `download.py`, `resolver.py` — yt-dlp downloads, cookie fallback, choosing the right YouTube video.
 - `pick.py`, `smart.py`, `player.py` — shuffle, smart playlists, playback (pygame mixer).
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `favourites.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, and global hotkeys (Windows).
 
 ## Notes and limits
 - Dedupe is conservative but not perfect (e.g. *Purple Pills*/*Purple Hills*); always review before `--apply`.
 - The Spotify importer reads the public web page, not the official API, so it can break when Spotify changes the page. No Spotify or YouTube login is needed, and creating playlists on those services is not supported.
-- Upgrading from an older `library.db`: new columns are added automatically on first start. Keep a copy of the file if it matters to you.
-- While the app or a command runs, `library.db-wal` and `library.db-shm` sit next to the database (SQLite's write-ahead log); they go away when it closes. Copy `library.db` for a backup when musiclib is closed, and keep the database on a local disk rather than a network share.
+- Upgrading from an older `library.db`: new columns are added automatically on first start.
+- While the app or a command runs, `library.db-wal` and `library.db-shm` sit next to the database (SQLite's write-ahead log); they go away when it closes. To copy `library.db` yourself, close musiclib first (its own backups need no such care), and keep the database on a local disk rather than a network share.
 - The built-in player cannot play m4a/wma/aac; those open in your system player.
 - Global hotkeys take `Ctrl+Alt`+arrows away from other programs while musiclib runs (editors use them for multi-cursor editing, some graphics drivers for screen rotation); switch them off under *Player* if that bothers you.
 

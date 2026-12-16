@@ -117,7 +117,8 @@ class BrowsePage:
         self._all, self.rows = [], {}
         self.bar = bar = ttk.Frame(bar_parent)
         self.filter = tk.StringVar()
-        ttk.Entry(bar, textvariable=self.filter, width=24).pack(side="right")
+        self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=24)
+        self.filter_entry.pack(side="right")
         ttk.Label(bar, text="Filter", style="Dim.TLabel").pack(side="right", padx=(0, 6))
         self.filter.trace_add("write", lambda *a: self.redraw())
         self.frame = frame = ttk.Frame(body_parent)
@@ -133,12 +134,21 @@ class BrowsePage:
         self.look = tk.StringVar(value="table")  # or "covers"
         if kind == "album" and cover_grid.available():
             self._add_covers()
+        # most album names in a library come from one stray song each: those are left out until asked for
+        self.ones = tk.BooleanVar(value=kind != "album" or app.lib.get_setting("albums_ones") == "1")
+        if kind == "album":
+            ttk.Checkbutton(bar, text="One-song albums", variable=self.ones, takefocus=0, command=self._ones_changed
+                            ).pack(side="right", padx=(0, 14))
         tree.bind("<Double-1>", self._double)
         tree.bind("<Return>", lambda e: self.open_selected())
         tree.bind("<Button-3>", lambda e: self._menu(e, tree.identify_row(e.y)))
         tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
         self.restyle()
         self._show_look()
+
+    def _ones_changed(self):
+        self.app.lib.set_setting("albums_ones", "1" if self.ones.get() else "0")
+        self.redraw()
 
     # ---- the covers ----
     def _add_covers(self):
@@ -237,6 +247,10 @@ class BrowsePage:
         top = self.tree.yview()[0]
         words = search_words(self.filter.get())
         shown = [r for r in self._all if has_words(fold(f"{r['name']} {r['artist']} {r['year']}"), words)]
+        ones = 0
+        if not self.ones.get() and not words:  # a search looks in all of them
+            ones = sum(r["songs"] == 1 for r in shown)
+            shown = [r for r in shown if r["songs"] > 1]
         col, rev = self._sort
         shown.sort(key=lambda r: r["name"].lower())
         have = [r for r in shown if r[col]]  # those with nothing in the column go last
@@ -256,7 +270,9 @@ class BrowsePage:
             self.tree.focus(keep[0])
         self.tree.yview_moveto(top)
         self._fill_covers()
-        self.app.status.set(f"{len(shown)} {self.kind}(s) shown" if self._all else
+        self.app.status.set(f"{len(shown)} {self.kind}(s) shown" + (
+                                f"; {ones} with one song are not (tick One-song albums, or type in Filter)" if ones else "")
+                            if self._all else
                             f"No {self.kind}s yet: they come from the songs' files (File > Scan folder...)")
         self.show_detail()
 

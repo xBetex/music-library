@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.9 - 2026-12-15
+Fixed
+- Scanning a folder again added a second song for every file that had been matched by a rough name match. A file that
+  has a song now stays with it, and the next scan merges the doubles an earlier one made (plays and dates are kept). A
+  renamed file finds its song again too.
+- One unexpected error could leave the app deaf: no progress, no hotkeys, no end of a download until a restart. Now the
+  app goes on, says so in the status bar and writes the details to `musiclib.log`, beside the library (*Help > Error
+  log*). If the library cannot be opened at all, a message says why and where the newest backup is.
+- *Find duplicates (by audio fingerprint)* and *Fingerprint local files* did nothing.
+
+New
+- **Backups**: the library is copied once a day and the last seven copies are kept, on your user folder's drive if the
+  library is on another one. *File > Backups...* lists them, makes one now and puts one back (which can be undone).
+- **Favourites**: mark songs with a heart (`Ctrl+D`, the song menu, or the heart in the player bar). The first one makes
+  a *Favourites* smart playlist.
+- *Library > Check files* finds second copies of a song, files of 128 kbps or less, and empty or unfinished ones. Copies
+  go to the Recycle Bin; the others can be downloaded again, keeping the old file unless the new one is better.
+- Smart playlists: `album:`, `genre:`, `year:` (`year:1990..1999`), `favourite`, and `has:album`, `has:year`,
+  `has:genre`. Genres are read from the files' tags, once, after this update.
+- The Albums page leaves out albums with a single song, until you tick *One-song albums* or type in the filter.
+- `Ctrl+F` goes to the search box, or to the filter of the page on screen.
+- The keyboard's media keys control musiclib while it plays (Windows; *Player* menu to turn off).
+- *Download > Update yt-dlp*, also offered before a download when yt-dlp is more than 60 days old.
+
 ## 0.9.8 - 2026-12-15
 - The Albums page can show a grid of covers: *Table | Covers* above the list switches, and the choice is kept. The grid
   has a *Sort* box, and the same filter, double-click and right-click menu as the table. Covers come from the songs'
