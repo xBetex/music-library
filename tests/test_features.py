@@ -2335,7 +2335,8 @@ def tk_root(monkeypatch):
     """A Tk window for the menu tests, or a skip where there is no display. Tries a few times: under pytest's output
     capture, Tcl on Windows now and then fails to read its own startup files ("Can't find a usable init.tcl").
     An open menu closes when the app loses the keyboard; whether a test window gets it at all depends on the desktop,
-    so here it does not (test_a_menu_closes_when_another_program_takes_the_keyboard checks that on its own)."""
+    so here it does not (test_a_menu_closes_when_another_program_takes_the_keyboard checks that on its own). Nor does it
+    take the mouse of the whole screen: a click of someone using this PC would close the menu in the middle of a test."""
     import tkinter as tk
 
     from musiclib import menus
@@ -2343,6 +2344,7 @@ def tk_root(monkeypatch):
     real_check = menus.OpenMenu._focus_check
     monkeypatch.setattr(menus.OpenMenu, "_focus_check", lambda self: None)
     monkeypatch.setattr(menus.OpenMenu, "real_focus_check", real_check, raising=False)
+    monkeypatch.setattr(tk.Misc, "grab_set_global", lambda self: None)
     for attempt in range(3):
         try:
             root = tk.Tk()
@@ -2657,6 +2659,7 @@ def test_one_window_per_library_and_a_second_launch_shows_it(tmp_path):
         t.stop()
 
 
+@pytest.mark.window
 @pytest.mark.skipif(os.name != "nt", reason="taskbar pinning is Windows only")
 def test_window_tells_windows_how_to_pin_and_restart_musiclib(tmp_path):
     import tkinter as tk

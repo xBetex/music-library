@@ -14,7 +14,8 @@ ffmpeg must be on PATH to try downloads. Tkinter ships with the official Python 
 ## Before opening a pull request
 ```bash
 ruff check .
-python -m pytest
+python -m pytest -m "not window"   # the quick ones, about 20 s; add the window tests of what you changed: -k name
+python -m pytest                   # all of them, as CI does on every push
 ```
 Tests must not need network access, a sound card or real music files: use the in-memory database
 (`Library(":memory:")`), generated files in `tmp_path`, mocks for yt-dlp/requests, and SDL's dummy audio

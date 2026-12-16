@@ -213,7 +213,9 @@ The search box reads smart terms with `smart.split_search`, which forgives what 
 ```bash
 pip install -e ".[dev,art]"
 ruff check .
-python -m pytest -q            # about 200 tests, a bit over a minute;  -k name runs some
+python -m pytest -q -m "not window"  # the quick tests, about 20 s
+python -m pytest -q -k name          # those of what you changed, window tests too
+python -m pytest -q                  # all, about 200 in a minute and a half; CI runs them on every push
 ```
 CI runs both on Windows and Linux with Python 3.10, 3.12 and 3.13. Keep to these rules:
 

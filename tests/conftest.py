@@ -1,6 +1,13 @@
 import pytest
 
 
+def pytest_collection_modifyitems(items):
+    """The tests that open a window take most of the time: they are marked, so that -m "not window" leaves them out."""
+    for item in items:
+        if {"make_app", "tk_root"} & set(item.fixturenames):
+            item.add_marker("window")
+
+
 @pytest.fixture(autouse=True)
 def no_real_firefox(monkeypatch):
     """No test reads the sign-in of the person who runs it, or opens their Firefox."""

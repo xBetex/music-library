@@ -53,6 +53,7 @@ version = { attr = "musiclib.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["window: opens a window on the screen, which is slow; added by tests/conftest.py to those with make_app or tk_root"]
 
 [tool.ruff]
 line-length = 120
