@@ -168,6 +168,22 @@ class Upkeep:
         if messagebox.askyesno("Update yt-dlp", f"{what} now? It comes from pypi.org, through pip."):
             self.run_bg("Updating yt-dlp", lambda lib, job: updates.update(), on_done=self._ytdlp_updated)
 
+    def get_deno(self, after=None, parent=None):
+        """The helper program that downloads with a sign-in need, if you say so; then `after()`."""
+        if self.busy:
+            return messagebox.showinfo("Busy", "Another task is still running.", parent=parent or self)
+        if not messagebox.askyesno("Get Deno", "To download with your YouTube sign-in, yt-dlp has to run the JavaScript of "
+                                   "YouTube's player. It does that with Deno, a free program.\n\nInstall Deno now? It is about 43 MB "
+                                   "and comes from pypi.org, through pip.", parent=parent or self):
+            return None
+
+        def done(again):
+            if again:
+                return messagebox.showinfo("Get Deno", "Deno is installed. Quit musiclib and start it again to use it.")
+            return after() if after else messagebox.showinfo("Get Deno", "Deno is installed.")
+
+        return self.run_bg("Installing Deno", lambda lib, job: updates.install_deno(), on_done=done)
+
     def _ytdlp_updated(self, res):
         before, now = res
         if before == now:

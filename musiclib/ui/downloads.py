@@ -162,6 +162,7 @@ class Downloads:
     def show_failed(self, text, failed, again):
         """The songs that were not downloaded and why, to copy or to try again; with the YouTube sign-in when it asks for one."""
         asks = sum(youtube_login.asks(f["error"]) for f in failed)
+        deno = 0 if updates.deno() else sum(dl.needs_deno(f["error"]) for f in failed)
         win = self._toplevel("Songs not downloaded", "880x440")
         ttk.Label(win, text=text, wraplength=850).pack(anchor="w", padx=12, pady=(12, 6))
         if asks:
@@ -171,6 +172,11 @@ class Downloads:
                     "musiclib has your sign-in now, so try them again. If YouTube goes on asking, it wants a pause: try again "
                     "in a few hours." if has else "Sign in to YouTube once, in Firefox, and musiclib uses that when it has "
                     "to. Trying again may do too: YouTube does not refuse the same song every time."))).pack(anchor="w", padx=12, pady=(0, 6))
+        if deno:
+            ttk.Label(win, style="Dim.TLabel", wraplength=850, text=(
+                f"YouTube wants a sign-in for {deno} of them. musiclib has yours, but downloading with it needs a helper program, "
+                "Deno. Trying again without it may do too: YouTube does not refuse the same song every time.")).pack(
+                    anchor="w", padx=12, pady=(0, 6))
         bar = ttk.Frame(win)
         bar.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
         body = ttk.Frame(win)
@@ -204,15 +210,26 @@ class Downloads:
             win.destroy()
             self.youtube_sign_in(again, len(failed))
 
+        def get_deno():
+            def after():
+                if win.winfo_exists():
+                    win.destroy()
+                again()
+
+            self.get_deno(after, win)
+
+        if deno:
+            ttk.Button(bar, text="Get Deno...", style="Accent.TButton", command=get_deno).pack(side="left", padx=(0, 6))
         if asks and not has:
             ttk.Button(bar, text="Sign in to YouTube...", style="Accent.TButton", command=sign_in).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="Try them again" if len(failed) > 1 else "Try it again", command=try_again,
-                   style="Side.TButton" if asks and not has else "Accent.TButton").pack(side="left")
+                   style="Side.TButton" if deno or asks and not has else "Accent.TButton").pack(side="left")
         ttk.Button(bar, text="Copy the list", style="Side.TButton", command=copy).pack(side="left", padx=6)
         ttk.Button(bar, text="Close", width=9, command=win.destroy).pack(side="right")
         tv.bind("<Control-c>", copy)
         win.bind("<Escape>", lambda e: win.destroy())
-        self._failed_window = dict(win=win, tree=tv, copy=copy, again=try_again, sign_in=sign_in if asks and not has else None)
+        self._failed_window = dict(win=win, tree=tv, copy=copy, again=try_again, sign_in=sign_in if asks and not has else None,
+                                   get_deno=get_deno if deno else None)
 
     def _confirm_download(self, n, dest, folders=0):
         """Ask before downloading `n` songs; a big batch gets a stronger warning that defaults to No."""

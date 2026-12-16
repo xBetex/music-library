@@ -1,7 +1,10 @@
 """Choose the right YouTube video for a track instead of trusting the first search hit.
 
-`rank_candidates` is pure (testable offline); `find_best_url` does the yt-dlp search.
+`rank_candidates` and `good_ones` are pure (testable offline); `find_urls` does the yt-dlp search.
 """
+import re
+from collections import Counter
+
 from rapidfuzz import fuzz
 
 from .normalize import norm
@@ -12,6 +15,12 @@ _BAD_PHRASES = ("live", "cover", "slowed", "reverb", "sped up", "speed up", "nig
                 "full album", "compilation", "playlist", "mix", "1 hour", "10 hours", "loop", "acoustic",
                 "ao vivo", "tribute")
 MIN_SCORE = 45.0
+# Words in a title that say nothing about the recording.
+_HARMLESS = Counter({w: 9 for w in ("official", "oficial", "audio", "video", "clipe", "clip", "videoclipe", "music", "hq", "hd",
+                                    "4k", "lyrics", "lyric", "letra", "legendado", "legendada", "original", "remaster",
+                                    "remastered", "remasterizado", "feat", "ft")})
+SAME_LENGTH = 10  # seconds
+OTHERS = 3        # videos tried after the best one
 
 
 def _has_phrase(text, phrase):
@@ -69,6 +78,29 @@ def best_candidate(row, entries, min_score=MIN_SCORE):
     return None
 
 
+def _is_the_song(row, title, entry):
+    """Is it called just like the song, by its artist? Anything more in the title may be another recording (a concert, a
+    remix, "Sour Sour Times")."""
+    artist, its = Counter(norm(row["artist"]).split()), Counter(norm(entry.get("title") or "").split())
+    if title - its or its - title - artist - _HARMLESS:
+        return False
+    channel = norm(entry.get("channel") or entry.get("uploader") or "")
+    names = [n for n in (norm(a) for a in re.split(r"[,;&]", row["artist"] or "")) if n]
+    return any(f" {n} " in f" {norm(entry.get('title'))} " or n in channel for n in names) or not names and bool(row["duration"])
+
+
+def good_ones(row, entries):
+    """The best match, then others to take when YouTube does not give that one: surely the same song, and of the right length
+    (the one most of them have, if the song's is not known)."""
+    best = best_candidate(row, entries)
+    title = Counter(norm(row["title"]).split())
+    same = [e for _, e in rank_candidates(row, entries) if e.get("duration") and _is_the_song(row, title, e)]
+    want = row["duration"] or max((e["duration"] for e in same), default=0, key=lambda d: sum(
+        abs(d - e["duration"]) <= SAME_LENGTH for e in same))
+    others = [e for e in same if e is not best and abs(e["duration"] - want) <= SAME_LENGTH]
+    return ([best] if best else []) + others[:OTHERS]
+
+
 def entry_url(entry):
     url = entry.get("url") or entry.get("webpage_url") or ""
     if url and not url.startswith("http") and entry.get("id"):
@@ -91,7 +123,6 @@ def search_youtube(row, n=8, ydl_opts=None):
     return [e for e in (info.get("entries") or []) if e]
 
 
-def find_best_url(row, n=8, ydl_opts=None):
-    """URL of the best-matching video, or None when nothing is convincing."""
-    best = best_candidate(row, search_youtube(row, n, ydl_opts))
-    return entry_url(best) if best else None
+def find_urls(row, n=8, ydl_opts=None):
+    """URLs of the best-matching video and of the others that will do; [] when nothing is convincing."""
+    return [entry_url(e) for e in good_ones(row, search_youtube(row, n, ydl_opts))]

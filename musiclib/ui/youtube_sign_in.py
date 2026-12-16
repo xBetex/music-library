@@ -3,6 +3,7 @@ import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
+from .. import updates
 from .. import youtube_login as yt
 
 LOOK_EVERY = 1500  # ms between looks at whether you have signed in, while the window is open
@@ -79,7 +80,7 @@ class YouTubeSignIn:
                                        "Open YouTube in Firefox" if has else "Sign in with Firefox...",
                                        style="Side.TButton" if has or way.get() != "firefox" else "Accent.TButton")
             said["firefox"].set(
-                "\u2713 Signed in to YouTube. Nothing else to do." if has else
+                "\u2713 Signed in to YouTube." + (" Nothing else to do." if updates.deno() else "") if has else
                 "Firefox is not on this computer." if not there else
                 "Waiting for you to sign in, in the Firefox window that opened..." if state["waiting"] else
                 "Not signed in to YouTube yet.")
@@ -88,6 +89,11 @@ class YouTubeSignIn:
             said["file"].set("" if not file.get() else f"\u2713 It has a YouTube sign-in: {file.get()}" if in_file else
                              f"No YouTube sign-in that is still good in {file.get()}")
             state["ready"] = {"firefox": has, "file": in_file}.get(way.get(), False)
+            if state["ready"] and not updates.deno():
+                helper.pack(fill="x", padx=14, pady=(12, 0), before=small)
+            else:
+                helper.pack_forget()
+            win.geometry(f"640x{win.winfo_reqheight()}")
             if again:
                 state["again"].configure(state="normal" if state["ready"] else "disabled")
 
@@ -108,10 +114,16 @@ class YouTubeSignIn:
         option("firefox", "Use the one in Firefox")
         option("file", "Use a cookies.txt file, exported from another browser")
         option("never", "Never use a sign-in")
-        ttk.Label(win, style="Dim.TLabel", wraplength=610, text="You sign in on YouTube's own page: musiclib does not see your "
+        helper = ttk.Frame(win)  # shown once there is a sign-in and no Deno
+        ttk.Button(helper, text="Get Deno...", style="Accent.TButton", command=lambda: self.get_deno(
+            lambda: state.update(stamp=None), win)).pack(side="left")
+        ttk.Label(helper, wraplength=470, text="One more thing: downloading with a sign-in needs a helper program, Deno.").pack(
+            side="left", padx=10)
+        small = ttk.Label(win, style="Dim.TLabel", wraplength=610, text="You sign in on YouTube's own page: musiclib does not see your "
                   "password, and keeps no copy of the sign-in. It has to be Firefox because Chrome and Edge lock theirs on "
                   "Windows, so that no other program can use it.\n\nFor hundreds of downloads, a second Google account is "
-                  "safer: YouTube may limit one that downloads a lot.").pack(anchor="w", padx=14, pady=(14, 6))
+                  "safer: YouTube may limit one that downloads a lot.")
+        small.pack(anchor="w", padx=14, pady=(14, 6))
         bar = ttk.Frame(win)
         bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
         if again:
@@ -119,7 +131,7 @@ class YouTubeSignIn:
                                         style="Accent.TButton", command=try_again)
             state["again"].pack(side="left")
         ttk.Button(bar, text="Close", width=9, command=win.destroy).pack(side="right")
-        state.update(save=save, open=firefox, choose=choose, look=look)
+        state.update(save=save, open=firefox, choose=choose, look=look, helper=helper)
         self._sign_in_window = state
         win.bind("<Destroy>", closed)
         win.bind("<Escape>", lambda e: win.destroy())

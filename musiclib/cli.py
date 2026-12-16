@@ -207,6 +207,8 @@ def _sign_in_hint(failed):
     n = sum(youtube_login.asks(f["error"]) for f in failed)
     if n:
         print(f"YouTube asks for a sign-in for {n} of them: sign in to YouTube in Firefox and try again (or pass --cookies FILE).")
+    if any(dl.needs_deno(f["error"]) for f in failed):
+        print('Downloads with a sign-in need Deno, a helper program of yt-dlp: pip install "yt-dlp[default]" deno')
 
 
 def _run(args, lib):

@@ -745,7 +745,7 @@ def test_download_track_falls_through_attempts_until_one_works(tmp_path, monkeyp
     row = {"artist": "A", "title": "T", "youtube_url": "https://youtu.be/x", "duration": None, "id": 1, "key": "a|t"}
     tried = []
 
-    def fake_fetch(r, dest, stem, attempt, embed_art, strict):
+    def fake_fetch(r, dest, stem, attempt, embed_art):
         tried.append(attempt)
         if attempt == ("chrome", None):
             raise RuntimeError("ERROR: Failed to decrypt with DPAPI")
@@ -762,10 +762,120 @@ def test_download_track_falls_through_attempts_until_one_works(tmp_path, monkeyp
 
     # a real failure (not cookie related) is not retried with other cookies
     tried.clear()
+    monkeypatch.setattr(download.resolver, "search_youtube", lambda *a: [])
     monkeypatch.setattr(download, "_fetch", lambda *a: tried.append(a[3]) or (_ for _ in ()).throw(RuntimeError("Video unavailable")))
     with pytest.raises(RuntimeError, match="unavailable"):
         download.download_track({**row, "title": "U"}, tmp_path, strategy=download.CookieStrategy("chrome", auto=True, extra_files=[]))
-    assert len(tried) == 2   # one attempt plus the single no-artwork retry, no cookie hopping
+    assert len(tried) == 1   # no cookie hopping, and no second try without artwork
+
+
+def _found(*videos):
+    """Search results: (id, title, seconds, channel)."""
+    return lambda row, *a, **k: [dict(id=i, title=t, duration=d, channel=c) for i, t, d, c in videos]
+
+
+def test_other_videos_are_tried_only_if_they_are_the_same_song():
+    from musiclib import resolver
+
+    ids = lambda row, *videos: [e["id"] for e in resolver.good_ones(row, _found(*videos)(row))]  # noqa: E731
+    row = {"artist": "Teapots", "title": "Purple Tune", "duration": None}
+    videos = [("clip", "Teapots - Purple Tune (Official Video)", 204, "Teapots"), ("a", "Teapots - Purple Tune", 255, "Harry"),
+              ("live", "Teapots - Purple Tune (Roseland NYC)", 250, "Bram"), ("twice", "Purple Purple Tune", 248, "Teapots"),
+              ("b", "Purple Tune", 254, "Teapots"), ("cover", "Purple Tune", 254, "Some Singer"), ("c", "Teapots – Purple Tune HQ", 249, "X")]
+    got = ids(row, *videos)
+    assert got[0] == "clip" and set(got[1:]) == {"a", "b", "c"}  # the length most of them have
+    assert set(ids({**row, "duration": 204}, *videos)) == {"clip"}  # its length is known: no other fits
+    assert ids(row, ("no", "Something else", 200, "Y")) == []
+
+
+def test_a_refused_video_gives_way_to_another_and_the_sign_in_comes_last(tmp_path, monkeypatch):
+    from musiclib import resolver, updates, youtube_login as yt
+
+    monkeypatch.setattr(resolver, "search_youtube", lambda row, *a, **k: _found(
+        *((i, f"A - {row['title']}", 200, "A") for i in ("one", "two")))(row))
+    monkeypatch.setattr(yt, "ready", lambda pair: pair == ("firefox", None))
+    monkeypatch.setattr(download.tags, "write_tags", lambda *a, **k: [])
+    monkeypatch.chdir(tmp_path)
+    tried, says = [], {}
+
+    def fetch(row, dest, stem, attempt, *a):
+        key = (row["youtube_url"][-3:], attempt[0])
+        tried.append(key)
+        if key in says:
+            raise RuntimeError(says[key])
+        (dest / f"{stem}.mp3").write_bytes(b"x")
+
+    monkeypatch.setattr(download, "_fetch", fetch)
+    strategy = download.CookieStrategy(auto=True, extra_files=[])
+
+    def get(title, url=None, **refusals):
+        tried.clear()
+        says.clear()
+        says.update({(k[:3], "firefox" if k.endswith("_signed") else None): v for k, v in refusals.items()})
+        return download.download_track(dict(artist="A", title=title, youtube_url=url, duration=200), tmp_path, strategy=strategy)
+
+    get("1", one=BOT)  # the next good one, without your sign-in
+    assert tried == [("one", None), ("two", None)]
+    get("2", url="https://youtu.be/old", old="Private video")  # its own link is dead: the search
+    assert tried == [("old", None), ("one", None)]
+    for n in range(strategy.IN_A_ROW):  # all refused: your sign-in, for the best one
+        get(f"3{n}", one=BOT, two=BOT)
+        assert tried == [("one", None), ("two", None), ("one", "firefox")]
+    get("4")
+    assert tried == [("one", "firefox")]  # needed for several in a row: first, from now on
+    with pytest.raises(OSError):  # not about the video: no other is tried
+        monkeypatch.setattr(download, "_fetch", lambda *a: (_ for _ in ()).throw(OSError("no internet")))
+        get("6")
+    monkeypatch.setattr(download, "_fetch", fetch)
+
+    # with the sign-in YouTube gives no sound: without Deno that is why, and it is not tried for the other songs
+    gone = "ERROR: [youtube] one: Requested format is not available. Use --list-formats"
+    strategy = download.CookieStrategy(auto=True, extra_files=[])
+    monkeypatch.setattr(updates, "deno", lambda: None)
+    for title, calls in (("7", 3), ("8", 2)):
+        with pytest.raises(RuntimeError) as exc:
+            get(title, one=BOT, two=BOT, one_signed=gone)
+        assert download.needs_deno(exc.value) and not yt.asks(exc.value) and len(tried) == calls
+    assert "Deno" in download.failure_reason(exc.value) and "no sound" in download.failure_reason(gone)
+    get("9", one=BOT)
+    assert tried == [("one", None), ("two", None)]
+    monkeypatch.setattr(updates, "deno", lambda: "deno")
+    with pytest.raises(RuntimeError, match="not a bot"):
+        get("10", one=BOT, two=BOT, one_signed=gone)
+
+
+def test_the_window_of_failed_songs_offers_the_helper_program(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    from musiclib import updates, youtube_login as yt
+
+    db = tmp_path / "l.db"
+    Library(db).close()
+    app = make_app(db)
+    asked, again, here = [], [], []
+    monkeypatch.setattr(updates, "deno", lambda: "deno" if here else None)
+    monkeypatch.setattr(updates, "install_deno", lambda: here.append(1) and False)
+    monkeypatch.setattr(yt, "ready", lambda pair: True)
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or len(asked) > 1)
+    failed = [{"artist": "A", "title": "One", "error": download.NEEDS_DENO}]
+    app.show_failed("1 not", failed, lambda: again.append(1))
+    w = app._failed_window
+    assert w["sign_in"] is None and "musiclib has yours" in " ".join(_texts(w["win"]))
+    w["get_deno"]()  # "No"
+    assert "pypi.org" in asked[0] and not here and not app.busy
+    app.youtube_sign_in()
+    s = app._sign_in_window
+    app.update()
+    assert s["helper"].winfo_manager() and "Nothing else" not in s["said"]["firefox"].get()
+    s["win"].destroy()
+    w["get_deno"]()
+    assert _wait_until(app, lambda: again, 5) and here and not w["win"].winfo_exists()
+    app.show_failed("1 not", failed, lambda: None)
+    assert app._failed_window["get_deno"] is None  # it is there now
+    app.youtube_sign_in()
+    s = app._sign_in_window
+    assert not s["helper"].winfo_manager() and "Nothing else to do" in s["said"]["firefox"].get()
+    s["win"].destroy()
 
 
 # --- discord rich presence -------------------------------------------------------------------------------------

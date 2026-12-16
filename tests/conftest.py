@@ -11,6 +11,17 @@ def no_real_firefox(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_youtube(monkeypatch):
+    """No test searches YouTube (a search finds one good video) or installs Deno; whether this computer has it says nothing."""
+    from musiclib import resolver, updates
+
+    monkeypatch.setattr(resolver, "search_youtube", lambda row, *a, **k: [
+        {"id": "x", "title": f"{row['artist']} - {row['title']}", "duration": row["duration"], "channel": row["artist"]}])
+    monkeypatch.setattr(updates, "deno", lambda: "deno")
+    monkeypatch.setattr(updates, "install_deno", lambda: pytest.fail("a test installed Deno"))
+
+
+@pytest.fixture(autouse=True)
 def _no_lyrics_site(monkeypatch):
     """No test asks lrclib.net for lyrics."""
     from musiclib import lyrics

@@ -20,7 +20,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Watched music folders**: songs you add to them show up by themselves, and moved or renamed files keep their plays.
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Progress you can see**: scans, downloads, fingerprinting and tagging show a progress bar with time left in the app, and can be cancelled.
-- **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried (the app lists them with their playlist and why they failed, so you choose which). A song whose file you delete or move away counts as missing again on its own, unless it is on a drive that is not connected.
+- **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit, and when YouTube refuses that video another good one is taken; failures are logged and can be retried (the app lists them with their playlist and why they failed, so you choose which). A song whose file you delete or move away counts as missing again on its own, unless it is on a drive that is not connected.
 - **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume and mute, shuffle, repeat, cover art, play counts, a **play history** (every listen is logged, newest first), and a choice of audio output device. It carries on where you left off after a restart.
 - **Global hotkeys** (Windows): `Ctrl+Alt` + arrows play/pause, skip and pick a random song while another window has focus.
 - **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, keep them in any order, drag and drop songs between the list, the queue and your playlists, and preview the cover of the selected song.
@@ -130,7 +130,9 @@ YouTube now and then refuses a song until somebody signs in: "confirm you're not
 1. *Sign in with Firefox...* opens YouTube's own sign-in page in Firefox. Sign in there.
 2. musiclib notices it by itself, also with Firefox still open, and *Try the songs again* gets them.
 
-That is needed once. The sign-in is only used once YouTube has refused a song without it (after a bot check, also for the rest of that batch); trying again without one often works too, as YouTube does not refuse the same song every time. musiclib does not see your password and keeps no copy of the sign-in: it reads YouTube's cookies from Firefox when it needs them, and gives them to yt-dlp and nothing else. It has to be Firefox because Chrome and Edge lock their cookies on Windows; from those, export a `cookies.txt` file and choose it in the same window. For hundreds of downloads a second Google account is safer, as YouTube may limit an account that downloads a lot. *Never use a sign-in* turns all this off.
+Downloading with a sign-in also needs [Deno](https://deno.com), a free helper program that yt-dlp runs the JavaScript of YouTube's player with. When it is missing, the same windows have a **Get Deno...** button, which installs it through pip (about 43 MB).
+
+That is needed once. A refused video is first looked for elsewhere: other videos of the same song, with the same title and length (no concerts or remixes). The sign-in is used only when YouTube refuses those too, and first only after several songs in a row needed it; trying again without one often works too, as YouTube does not refuse the same song every time. musiclib does not see your password and keeps no copy of the sign-in: it reads YouTube's cookies from Firefox when it needs them, and gives them to yt-dlp and nothing else. It has to be Firefox because Chrome and Edge lock their cookies on Windows; from those, export a `cookies.txt` file and choose it in the same window. For hundreds of downloads a second Google account is safer, as YouTube may limit an account that downloads a lot. *Never use a sign-in* turns all this off.
 
 ### Music folders
 *File > Music folders...* has the folders musiclib watches while it is open, also from the tray. Choose the one your music is in, and there is nothing to scan any more:
@@ -280,7 +282,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `files.py`, `watch.py`, `tags.py`, `details.py` — folder scanning, watching folders, tag reading/writing, cover art, and editing what songs say about themselves.
 - `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection; `checkup.py` — second copies, low quality and damaged files.
 - `backup.py`, `errors.py`, `updates.py` — daily copies of the library, the error log, and updating yt-dlp.
-- `download.py`, `resolver.py`, `youtube_login.py` — yt-dlp downloads, your YouTube sign-in for when it is needed, choosing the right YouTube video.
+- `download.py`, `resolver.py`, `youtube_login.py` — yt-dlp downloads, your YouTube sign-in for when it is needed, choosing the right YouTube videos.
 - `pick.py`, `smart.py`, `player.py` — shuffle, smart playlists, playback (pygame mixer).
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.

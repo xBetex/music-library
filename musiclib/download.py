@@ -5,7 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import checkup, files, resolver, tags, youtube_login
+from . import checkup, files, resolver, tags, updates, youtube_login
 from .dedupe import DIFFERENT_SECONDS
 from .normalize import safe_filename, track_key
 
@@ -22,17 +22,39 @@ def is_cookie_problem(message) -> bool:
     return any(k in m for k in _COOKIE_PROBLEM_MARKERS)
 
 
+# What YouTube says about one video, where another of the same song may do.
+_REFUSALS = ("not available", "unavailable", "private video", "removed", "no longer", "terminated", "copyright", "blocked",
+             "members-only", "members only", "confirm your age", "login details", "sign in")
+NO_SOUND = "Requested format is not available"  # yt-dlp's words when YouTube names no sound it can take
+NEEDS_DENO = "YouTube wants a sign-in for it, and downloads with a sign-in need the helper program Deno"
+
+
+def _refused(exc):
+    m = str(exc).lower()
+    return is_cookie_problem(exc) or any(k in m for k in _REFUSALS)
+
+
+def needs_deno(error):
+    """Was the song not downloaded because the helper program is not there?"""
+    return NEEDS_DENO in str(error or "")
+
+
 class CookieStrategy:
     """Ordered list of (browser, cookies_file) attempts shared by all download threads.
 
     Starts with what the user asked for. When a bot check, the Chrome/Edge DPAPI decrypt error
     (yt-dlp issue 10927) or a 403 shows up it falls back to no cookies (cheapest, usually enough), then
     to your YouTube sign-in: the one in Firefox and a cookies.txt next to the project, or what `sign_in` says
-    (see youtube_login.py). Whatever works is tried first from then on."""
+    (see youtube_login.py). Whatever works is tried first from then on; your sign-in only once it was needed for several
+    songs in a row, as most need none."""
+
+    IN_A_ROW = 3
 
     def __init__(self, browser=None, cookies_file=None, auto=True, extra_files=None, sign_in=""):
         self._lock = threading.Lock()
         self._yours = youtube_login.attempt(sign_in)
+        self._needed = 0       # songs in a row that needed your sign-in
+        self.no_sound = False  # YouTube gave none to a download with cookies (give_up)
         first = (browser, cookies_file)
         self.attempts = [first]
         if auto:
@@ -59,8 +81,21 @@ class CookieStrategy:
         each time, so signing in helps the downloads that are waiting too."""
         return attempt != self._yours or youtube_login.ready(attempt)
 
+    def is_yours(self, attempt):
+        return attempt == self._yours
+
+    def give_up(self, attempt):
+        """No song gets any sound this way: not the next ones either."""
+        with self._lock:
+            self.no_sound = True
+            if attempt in self.attempts and len(self.attempts) > 1:
+                self.attempts.remove(attempt)
+
     def mark_good(self, attempt):
         with self._lock:
+            self._needed = self._needed + 1 if attempt == self._yours else 0
+            if attempt == self._yours and self._needed < self.IN_A_ROW:
+                return
             if attempt in self.attempts:
                 self.attempts.remove(attempt)
                 self.attempts.insert(0, attempt)
@@ -70,16 +105,34 @@ def _label(row):
     return f"{row['artist']} - {row['title']}" if row["artist"] else row["title"]
 
 
-def _fetch(row, dest, stem, attempt, embed_art, strict_match):
+class _Videos:
+    """The videos to try for a song, best first: its own link if it has one, then what a search finds. The search waits
+    until it is needed."""
+
+    def __init__(self, row, strict_match):
+        self.row, self.strict, self.searched = row, strict_match, False
+        self.found = [row["youtube_url"]] if row["youtube_url"] else []
+
+    def __iter__(self):
+        n = 0
+        while True:
+            while n < len(self.found):
+                yield self.found[n]
+                n += 1
+            if self.searched:
+                return
+            self.searched = True
+            self.found += [u for u in resolver.find_urls(self.row) if u not in self.found]
+            if not self.found:
+                if self.strict:
+                    raise RuntimeError("no convincing YouTube match (use --loose to take the first search result)")
+                self.found.append(f"ytsearch1:{self.row['artist']} {self.row['title']}".strip())
+
+
+def _fetch(row, dest, stem, attempt, embed_art):
+    """Download the video at row["youtube_url"] as an mp3."""
     import yt_dlp
 
-    url = row["youtube_url"]
-    if not url:
-        url = resolver.find_best_url(row, ydl_opts=youtube_login.ydl_opts(*attempt))
-        if not url:
-            if strict_match:
-                raise RuntimeError("no convincing YouTube match (use --loose to take the first search result)")
-            url = f"ytsearch1:{row['artist']} {row['title']}".strip()
     post = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]
     opts = {
         "format": "bestaudio/best",
@@ -95,43 +148,68 @@ def _fetch(row, dest, stem, attempt, embed_art, strict_match):
         opts["postprocessor_args"] = {"thumbnailsconvertor+ffmpeg_o": ["-c:v", "mjpeg", "-vf", "crop=ih:ih"]}
     opts["postprocessors"] = post
     opts.update(youtube_login.ydl_opts(*attempt))
+    if deno := updates.deno():
+        opts["js_runtimes"] = {"deno": {"path": deno}}
     with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
+        ydl.download([row["youtube_url"]])
 
 
 def download_track(row, dest: Path, cookies_from_browser=None, cookies_file=None, strategy=None,
                    embed_art=True, strict_match=True):
-    """Download one track as a tagged mp3 with yt-dlp (needs ffmpeg). Returns the file path."""
+    """Download one track as a tagged mp3 with yt-dlp (needs ffmpeg). Returns the file path. When YouTube refuses a video,
+    other good matches are tried; your sign-in comes last, and only for the videos that ask for one."""
     dest = Path(dest)
     stem = safe_filename(_label(row))
     target = dest / f"{stem}.mp3"
     if target.exists():
         return str(target)
     strategy = strategy or CookieStrategy(cookies_from_browser, cookies_file, auto=False)
-    last = None
-    for attempt in strategy.snapshot():
-        if last is not None and not strategy.usable(attempt):
-            continue
+    videos, first = _Videos(row, strict_match), None  # the first thing that went wrong says most
+    gone, locked = set(), []                           # refused whoever asks; refused without a (good) sign-in
+
+    def get(url, attempt):
+        one = {**dict(row), "youtube_url": url}
         try:
-            try:
-                _fetch(row, dest, stem, attempt, embed_art, strict_match)
-            except Exception as exc:
-                if target.exists():
-                    pass  # audio is there; only the cover-art step failed
-                elif embed_art and not is_cookie_problem(exc) and "no convincing" not in str(exc):
-                    _fetch(row, dest, stem, attempt, False, strict_match)  # retry once without artwork
-                else:
-                    raise
-            if "confirm your age" not in str(last):  # that was this video: the next one may need no sign-in
-                strategy.mark_good(attempt)
-            last = None
-            break
+            _fetch(one, dest, stem, attempt, embed_art)
         except Exception as exc:
-            last = exc
-            if not is_cookie_problem(exc):
-                break  # a real failure (video gone, no match...): other cookies will not help
-    if last is not None:
-        raise last
+            if target.exists():
+                return  # audio is there; only the cover-art step failed
+            if not embed_art or _refused(exc):
+                raise
+            _fetch(one, dest, stem, attempt, False)  # retry once without artwork
+
+    def download():
+        nonlocal first
+        for attempt in strategy.snapshot():
+            if first is not None and not strategy.usable(attempt):
+                continue
+            for url in locked[:2] if first is not None and strategy.is_yours(attempt) else videos:
+                if url in gone:
+                    continue
+                try:
+                    get(url, attempt)
+                    if "confirm your age" not in str(first):  # that was this video: the next one may need no sign-in
+                        strategy.mark_good(attempt)
+                    return True
+                except Exception as exc:
+                    first = first or exc
+                    if NO_SOUND in str(exc) and attempt != (None, None):
+                        strategy.give_up(attempt)
+                        break
+                    if not _refused(exc):
+                        raise  # no internet, no ffmpeg...: the same for any video
+                    if not youtube_login.asks(exc) and not is_cookie_problem(exc):
+                        gone.add(url)
+                    elif url not in locked:
+                        locked.append(url)
+                    if attempt != (None, None) and not youtube_login.asks(exc) and is_cookie_problem(exc):
+                        break  # these cookies are no good
+        return False
+
+    if not download():
+        if strategy.no_sound and (youtube_login.asks(first) or NO_SOUND in str(first)) and not updates.deno():
+            raise RuntimeError(NEEDS_DENO)
+        raise first
     if not target.exists():
         raise RuntimeError("download produced no file")
     try:
@@ -160,8 +238,11 @@ _REASONS = (  # (text in the error, what it means), first match wins
     ("Login details are needed", "YouTube asks for a sign-in"),
     ("Please sign in", "YouTube asks for a sign-in"),
     ("Private video", "private video"),
-    ("not available", "the video is not available any more"),
-    ("unavailable", "the video is not available any more"),
+    (NEEDS_DENO, "YouTube wants a sign-in, which needs a helper program (Deno)"),
+    (NO_SOUND, "YouTube offered no sound to download for this video"),
+    ("in your country", "the video is not available in your country"),
+    ("not available", "the video is not available"),
+    ("unavailable", "the video is not available"),
     ("no convincing YouTube match", "no YouTube video matched well enough"),
     ("timed out", "the connection timed out"),
 )

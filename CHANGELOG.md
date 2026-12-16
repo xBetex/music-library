@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.17 - 2026-12-16
+Better
+- **A video that YouTube refuses no longer loses the song**: other videos of it are tried, if they have the same title and
+  the right length (no concerts or remixes).
+- Your YouTube sign-in is used only for the songs that need it. After one bot check it used to be tried first for all the rest.
+- Downloads with a sign-in need Deno, a helper program of yt-dlp. musiclib says so when it is missing, and installs it if you
+  say yes (*Get Deno...*).
+
+Fixed
+- "The video is not available any more" was also said of videos that are there, when YouTube only offered no sound for them.
+
 ## 0.9.16 - 2026-12-16
 New
 - **Lyrics of the song playing**, in a *Lyrics* tab on the right and in a window (the *Lyrics* button in the player bar, or
