@@ -93,3 +93,67 @@ def test_sync_diff_and_apply():
     assert sync.apply_diff(l, "P", d, remove_gone=True)["removed"] == 1
     assert sorted(r["title"] for r in l.tracks(playlist="P")) == ["Keep", "New"]
     assert l.stats()["tracks"] == 3  # 'Old' stays in the library
+
+
+def test_titles_of_symbols_are_songs_of_their_own(tmp_path):
+    from musiclib import download, resolver, smart
+
+    assert norm("???") == "???" and norm(" \u2026 ") == "..." and norm("What?") == "what" and norm("  ") == "" == norm(None)
+    l, artist = lib(), "The Band With Quite A Long Name"
+    ids = [l.upsert_track(artist, t) for t in ("???", "!!!", "?", "+", "What?")]
+    assert len(set(ids)) == 5 and l.upsert_track(artist.upper(), " ??? ") == ids[0]
+    assert dedupe.find_duplicates(l, 80) == []  # nor are they offered as one
+    names = [download._stem(r) for r in l.tracks()]
+    assert len(set(names)) == 5 and not any(set(n) & set('<>:"/\\|?*') for n in names)
+    assert all(track_key("", n.split(" - ")[1]) == track_key("", r["title"]) for n, r in zip(names, l.tracks()))
+    found = lambda q: {r["title"] for r in smart.run(l, q)}
+    assert found("title:!!!") == {"!!!"} and found("title:?") == {"???", "?", "What?"} and found("+") == found("band")
+    assert found("band - what") == {"What?"}  # pasted as "Artist - Title"
+    row = l.conn.execute("SELECT * FROM tracks WHERE id=?", (ids[0],)).fetchone()
+    right, wrong = ({"title": f"{artist} - {t}", "duration": 200, "channel": artist} for t in ("???", "Other"))
+    assert resolver.rank_candidates(row, [wrong, right])[0][1] is right
+
+
+def test_an_old_library_gets_new_keys_for_titles_of_symbols(tmp_path):
+    db = tmp_path / "old.db"
+    l = Library(db)
+    l.add_playlist("P", [{"artist": "X", "title": "???"}], url="https://open.spotify.com/playlist/1")
+    l.add_playlist("Q", [{"artist": "X", "title": "Song"}], url="https://open.spotify.com/playlist/2")
+    nameless = l.upsert_track("", "Alone")
+    for name in "PQ":
+        l.mark_checked(name, 2)
+    with l.tx():  # as older versions had it
+        l.conn.execute("UPDATE tracks SET key='x|' WHERE title='???'")
+        l.conn.execute("DELETE FROM settings WHERE key='keys_made'")
+    l.close()
+    for _ in range(2):  # the second time there is nothing left to do
+        l = Library(db)
+        assert {r["key"] for r in l.tracks()} == {"x|???", "x|song", "|alone"} and l.track_id("", "Alone") == nameless
+        assert l.track_id("X", "!!!") is None
+        # what "!!!" was lost in is read whole at the next look online; other playlists are not
+        assert dict(l.conn.execute("SELECT name, online_total FROM playlists").fetchall()) == {"P": None, "Q": 2}
+        l.close()
+
+
+def test_a_transaction_inside_another_is_saved_with_it():
+    l = lib()
+    try:
+        with l.tx():
+            with l.tx():  # first thing in it: must not be saved by itself
+                l.upsert_track("A", "inner")
+            l.upsert_track("A", "outer")
+            raise RuntimeError
+    except RuntimeError:
+        pass
+    assert l.tracks() == []
+    with l.tx():
+        l.upsert_track("A", "kept")
+        try:
+            with l.tx():
+                l.upsert_track("A", "failed")
+                raise ValueError
+        except ValueError:
+            pass
+        l.set_setting("x", "1")
+    l.conn.rollback()  # nothing is left unsaved
+    assert [r["title"] for r in l.tracks()] == ["kept"] and l.get_setting("x") == "1"

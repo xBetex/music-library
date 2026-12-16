@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.18 - 2026-12-16
+Fixed
+- **Songs whose titles are only symbols**, such as "???" and "!!!", were taken for one song when they had the same artist. They
+  are songs of their own now, also when looking for duplicates, matching files, downloading and in smart playlists. Libraries
+  are put right when they open; a song that was lost in another one comes back the next time its playlist is updated.
+
 ## 0.9.17 - 2026-12-16
 Better
 - **A video that YouTube refuses no longer loses the song**: other videos of it are tried, if they have the same title and

@@ -1,0 +1,238 @@
+# musiclib, described for an LLM
+
+This file explains the whole program to a language model that has not seen its code. It describes version 0.9.18 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+
+## 1. What it is
+
+musiclib is a personal, local music library and player. It joins music that is scattered across Spotify playlists, YouTube playlists and folders of audio files into one library, shows which songs have no file yet, downloads those, and plays everything.
+
+- **Type:** a Python desktop app (Tkinter) plus a command line, over one SQLite file. No server, no account, no telemetry.
+- **Platforms:** made for Windows 10/11. The app and the commands also run on Linux (tested in CI); macOS is not tested in CI. The parts that are Windows only are marked below.
+- **Scale it is built for:** tens of thousands of songs, hundreds of playlists.
+- **Licence and source:** MIT, <https://github.com/xBetex/music-library>. A personal project, not a product.
+- **It is not:** a streaming client, a Spotify API client, a tag database like MusicBrainz Picard, or multi-user. It cannot create or change playlists on Spotify or YouTube.
+
+### The central idea
+A **track** is a song, not a file. One row holds the song's Spotify link, YouTube link and local file path together, and any of them may be empty. **Playlists** point at tracks. Importing the same song from three playlists gives one track in three playlists.
+
+Two songs are the same track when their **key** is equal: `normalize.track_key(artist, title)`, which is `norm(artist) + "|" + norm(title)`. `norm` lowercases, strips accents and punctuation, and drops bracketed noise such as "(Official Video)" or "[Remastered]". A title of symbols only ("???") keeps them. Keys are unique in the database, so two different songs with the same key cannot both be in the library. "Song" and "Song (feat. Y)" have different keys.
+
+### Words used in the code and the app
+| Word | Meaning |
+|---|---|
+| local | the track has a `local_path` |
+| missing | the track has no file, so it can be downloaded |
+| orphan | the track is in no playlist |
+| manual playlist | one you made in musiclib (`source='manual'`); the only kind whose songs and name can be edited |
+| imported playlist | a mirror of a Spotify/YouTube playlist; it can be updated or deleted, not edited |
+| smart playlist | a saved query, shown with a ★; it has no stored songs |
+| up next / queue | songs lined up by hand; they play before the rest of the list that is playing (the "context") |
+
+## 2. Requirements and how to run it
+
+Python 3.10 or newer with Tkinter.
+
+| Needed for | What |
+|---|---|
+| always installed by pip | yt-dlp, rapidfuzz, mutagen, requests, pyperclip, pygame, playwright |
+| downloads | `ffmpeg` on PATH |
+| covers | Pillow (extra `art`) |
+| Discord status | pypresence (extra `presence`) |
+| Spotify playlists longer than one page | Microsoft Edge, driven hidden by playwright |
+| downloads with a YouTube sign-in | Deno; the app offers to install it through pip |
+| audio fingerprints | `fpcalc` (Chromaprint) on PATH, or `MUSICLIB_FPCALC` |
+
+```bash
+pip install -e ".[art]"
+musiclib-gui                 # the app;  also: python -m musiclib.gui, or MusicLibrary.bat on Windows
+musiclib <command> --help    # the command line;  also: python -m musiclib <command>
+```
+`Instalar.bat` does the whole installation on Windows for people who do not program.
+
+**Which library is opened**, the same for the app and the commands: `--db PATH` (before the command), else `$MUSICLIB_DB`, else `library.db` in the current folder, else `library.db` in the project folder (or, without a project folder, `%APPDATA%\musiclib` or `~/.local/share/musiclib`). **Every command opens that library and upgrades its schema**, even one that only reads. When experimenting, always pass `--db` with a scratch file.
+
+Beside the library live `failed_downloads.json`, `musiclib.log` (the error log), and while it is open `library.db-wal` and `library.db-shm`. Backups go to `backups` beside it, or to `musiclib-backups` in the user's folder when the library is on another drive.
+
+Environment variables: `MUSICLIB_DB`, `MUSICLIB_FPCALC`, `MUSICLIB_DISCORD_WEBHOOK`, `MUSICLIB_DISCORD_CLIENT_ID`, `MUSICLIB_DISCORD_IMAGE`; tests only: `MUSICLIB_REQUIRE_DISPLAY`.
+
+## 3. What the user can do
+
+**Get songs in**
+- Import public Spotify playlists and profiles (by reading the public web pages, no login or API key) and YouTube playlists (through yt-dlp).
+- Scan a folder, or name **watched music folders** whose changes come in by themselves. Files are matched to tracks by tags or by an `Artist - Title` file name: first exactly, then fuzzily; what matches nothing becomes a new track.
+- Check one or all imported playlists for new and removed songs, with pauses between requests; nothing changes until the user chooses.
+
+**Get the missing files:** choose missing songs and download them as tagged 192 kbps mp3 with cover art. Failures are listed with a plain reason and can be retried.
+
+**Browse:** five pages, *Songs, Playlists, Albums* (table or grid of covers), *Folders* and *Favourites*; filters by playlist, owner and All/Local/Missing; a search over title, artist, album, playlist and owner that ignores accents and word order; columns the user can choose, move and sort.
+
+**Play:** queue, seek, volume, mute, shuffle, repeat, output device, history, mini player, tray icon, buttons in the taskbar preview, notifications, global hotkeys and media keys (the last five are Windows only). The **random pick** (the dice) favours songs not heard lately. After a restart it carries on with the same queue, song and position.
+
+**Lyrics:** shown in a side tab or a window, following the song when they have times. They come from the file's tags, an `.lrc` file beside it, lrclib.net (only once the user has allowed it) or the user's own text, and are kept in the library.
+
+**Keep it tidy:** edit details of one or many songs (also written to the files' tags, with undo), find duplicates by name or by fingerprint, find second copies, low quality and damaged files, relink loose files, write tags, delete files to the Recycle Bin, daily backups with restore.
+
+**Share:** export `.m3u`, copy links, post a playlist to a Discord channel through a webhook, show the song playing on Discord (opt-in), a statistics page in HTML.
+
+### Commands
+```
+import-json  import-spotify  import-spotify-profile  import-youtube  scan  prune  relink  dedupe  fingerprint
+missing  download  retry-failed  tag  update-playlist  links  discord-post  random  presence-check
+playlists  playlist-new  playlist-delete  playlist-rename  playlist-add  playlist-remove
+stats  history  smart-save  smart-list  smart-run  smart-delete  smart-help  export-m3u
+```
+`relink`, `dedupe`, `tag` and `update-playlist` only show what they would do unless given `--apply`. Others act at once, for example `prune`, `download` (which wants `--yes` above 500 songs) and `playlist-delete --files` (moves files to the Recycle Bin). `discord-post` sends at once unless given `--dry-run`.
+
+### Smart playlist queries (`smart.py`)
+Terms are separated by spaces and all must match; `-` in front negates; quotes hold spaces together.
+
+| Terms | Meaning |
+|---|---|
+| `local` `missing` `orphan` `favourite` | see the words above; `favourite` has the heart |
+| bare words, `artist:x` `title:x` `album:x` `genre:x` | contains x, accents and case ignored |
+| `lyrics:"some words"` | these words in a row in the lyrics the library has |
+| `playlist:x` `owner:x` `playlists:>=3` | in a playlist whose name or owner contains x; in how many playlists |
+| `year:1990..1999` `plays:0` `duration:2:30..4:00` | numbers with `>` `>=` `<` `<=` `=` or a range `a..b` |
+| `played:<7d` `unplayed:90d` `added:<30d` | ages in `h d w mo y`; never played counts as infinitely long ago |
+| `has:spotify` `has:youtube` `has:file` `has:album` `has:year` `has:genre` `has:lyrics` | what the track has |
+
+Example: `local favourite unplayed:90d -genre:rock`. There is no OR.
+
+## 4. Data model (SQLite, `db.py`)
+
+| Table | Holds |
+|---|---|
+| `tracks` | `id, artist, title, key (unique), spotify_url, youtube_url, local_path, duration (s), play_count, last_played, added_at, fingerprint, album, year, track_no, genre, favourite, tags_path` |
+| `playlists` | `id, name (unique), url, source, owner, checked_at, online_total` |
+| `playlist_tracks` | `playlist_id, track_id, position`; a song is at most once in a playlist |
+| `plays` | one row per listen: `track_id, played_at` |
+| `smart_playlists` | `name, query` |
+| `settings` | text `key, value`: theme, volume, window, filters, the queue (`session`, JSON), folders, switches |
+| `track_aliases` | `key, track_id`: spellings that were merged or edited away, pointing at the track that stayed |
+| `seen_files` | `path, size, changed, track_id` of files a scan has read, so unchanged ones are not read again |
+| `lyrics` | per `track_id`: `text` (LRC if it has times), `timed, source, words` (searchable form), `shift, path, looked_at` |
+
+Facts that are easy to get wrong:
+- Times are Unix seconds. `year` is text. `track_no` of the second disc starts at 1001.
+- `local_path` set does not prove that the file exists. `files.gone_files` tells a deleted file from one on a drive that is not connected; only the first counts as missing.
+- `tags_path` is the file the album, year and genre were read from; a different `local_path` means they are to be read again.
+- A playlist and a smart playlist can never have the same name.
+- Looking a track up by key must go through `Library.track_id_for_key`, which also knows the aliases. That is why merged songs stay merged when a playlist is updated.
+- `lyrics.source` is `file`, `lrclib`, `yours`, `instrumental`, `none` (the user wants none) or empty.
+- The schema changes by adding to `SCHEMA` (`CREATE TABLE IF NOT EXISTS`) and to the column lists in `Library._migrate`. There is no version number; old libraries must open without a manual step.
+- The database is in WAL mode: the window reads while a background task writes. A second writer waits up to 5 seconds, then gets `sqlite3.OperationalError`.
+- Write inside `with lib.tx():`, which saves everything or, after an error, nothing. One inside another is saved with the outer one.
+- `track_key` must give old libraries the same keys. If it has to change, raise `KEYS_MADE` in `db.py` and make the old keys again in `_migrate`.
+
+## 5. How the code is put together
+
+```
+cli.py ─┐                                 ┌─ db.py (Library: all tables)
+        ├─> modules without any window ───┤
+gui.py ─┘   (import, files, download, ...)└─ files on disk, Spotify, YouTube, lrclib.net, Discord
+  └─ ui/*.py  one mixin class per area of the window
+```
+Most of the logic is in modules that know nothing about Tkinter and take a `Library` as first argument, so the app, the commands and the tests share it.
+
+### Modules in `musiclib/`
+| Module | Job |
+|---|---|
+| `db.py` | `Library`: schema, upgrades, tracks, playlists, plays, settings; `tx()` is the transaction |
+| `normalize.py` | `norm`, `track_key`, `fold` (for searching), splitting and making file names |
+| `importers.py`, `spotify_scrape.py` | reading playlists from JSON, Spotify pages and YouTube |
+| `sync.py`, `update_all.py` | the difference between a playlist and its online version; the same for all, politely |
+| `files.py`, `watch.py` | scanning, what is new or gone, relinking, Recycle Bin; watching folders |
+| `tags.py`, `details.py` | reading and writing tags and covers; editing a song's details with undo |
+| `dedupe.py`, `fingerprint.py`, `checkup.py` | duplicates by name, by sound; copies, low quality, damage |
+| `resolver.py`, `download.py` | choosing YouTube videos; downloading, the failure list, replacing files |
+| `youtube_login.py`, `updates.py` | the user's YouTube sign-in; updating yt-dlp, installing Deno |
+| `lyrics.py` | LRC times, lyrics in files, the library and lrclib.net, choosing the right ones |
+| `player.py` | `Player`: pygame mixer, context and up next, shuffle, repeat, resuming |
+| `pick.py`, `smart.py`, `history.py`, `stats.py` | random pick, queries, play log, dashboard |
+| `share.py`, `export.py`, `art.py`, `presence.py` | Discord webhook, `.m3u`, cover links, Discord status |
+| `backup.py`, `errors.py` | daily copies and restoring; the error log |
+| `theme.py`, `menus.py` | colours; the app's own drop-down and right-click menus |
+| `playlist_page.py`, `browse.py` | the Playlists page; the Albums and Folders pages |
+| `tray.py`, `taskbar.py`, `hotkeys.py`, `player_key.py` | Windows integration through ctypes; one window per library |
+| `cli.py`, `gui.py`, `launch.py` | the command line; the `App` class and its start; what a taskbar pin runs |
+
+### The window (`gui.App`)
+`App` inherits from 17 mixins in `musiclib/ui/` and from `tk.Tk`. They share state through `self`, so a method or attribute name must be unique over all of them. Main ones: `main_area` (song list, filters, search), `side_panel`, `playing` (player bar, session), `playlists`, `downloads`, `library_tools`, `lyrics_window`, `music_folders`, `edit_details`, `mini`, `desktop` (tray, taskbar, hotkeys), `tasks`, `upkeep`.
+
+`ui/song_table.py` is a Treeview that holds only the rows on screen; the app talks to it through `set_rows`, `selection`, `see` and so on. Never fill a plain Treeview with the whole library.
+
+### Threads
+- Tkinter is touched only by the main thread. Other threads put messages on `self.q`, which `_pump` empties every 100 ms.
+- `self.run_bg(label, fn, on_done, cancellable)` runs `fn(lib, job)` on a thread **with a database connection of its own**. One such task runs at a time. `job(text)` sets the status line, `job.count(done, total)` the progress bar, `job.cancel` is an Event.
+- `_tick` runs every 250 ms: the player, the position, the lyrics. The player goes on to the next song only when `tick()` is called.
+- The folder watch, hotkeys, tray icon, Discord status and reading of covers and lyrics have threads of their own.
+
+## 6. Rules the program follows
+
+**Matching a file to a song** (`files.scan_folder`): a moved file is known by its size and time and keeps its song; then exact key; then fuzzy (90) to songs still without a file. Files that a scan has read and that did not change are skipped.
+
+**Duplicates by name** (`dedupe.py`): `token_sort_ratio` of 95 or more (90 if the lengths are within 2 s). Never if the lengths differ by more than 10 s, or if numbers, Roman numerals or words such as live, remix or acoustic differ. Merging adds up the plays, joins the playlists, fills gaps (file, links, details) from the dropped track, and leaves an alias.
+
+**Choosing a video** (`resolver.py`): 8 search results are scored by title, artist or channel, and length, with a penalty for live, cover, remix and the like unless the song's own title has the word. Below 45 nothing is taken. After the best one, up to 3 others are kept if they surely are the same song and within 10 s of its length.
+
+**Downloading** (`download.py`): 4 at a time. For each song: its own YouTube link if it has one, then the search. A refused video gives way to the next. The user's sign-in is tried last and only for videos that asked for one; it goes first only after 3 songs in a row needed it. It is read from Firefox (or a `cookies.txt`) when needed and never stored. Chrome and Edge cannot be read on Windows.
+
+**A listen counts** after 30 seconds, or half the song if that is shorter.
+
+**Random pick** (`pick.py`): weight `1 / (1 + plays)`, times 3 if never played, otherwise growing with the time since the last listen up to about 13 times; songs of the last 7 days are left out when there are enough others.
+
+**Lyrics online** (`lyrics.py`): one song at a time, with a second's pause between songs when getting them for the whole library. Artist and title must match (85), and times are only taken from a recording within 4 s of the same length. What is found is kept for good. A song without any, or with lyrics that have no times, is looked for again after 30 days.
+
+**Being polite to sites:** pauses between requests, and a break when the site answers 429.
+
+### What leaves the computer
+| To | What | When |
+|---|---|---|
+| Spotify, YouTube | playlist links; artist and title as a search | imports, updates, downloads |
+| lrclib.net | artist and title | only once lyrics online are allowed |
+| Discord app | title, artist, cover link | only if switched on |
+| Spotify oEmbed, Apple iTunes Search | a track link, or artist and title | covers for the Discord status |
+| a Discord webhook | playlist and song links | only when the user posts |
+| pypi.org | pip installs | updating yt-dlp or getting Deno, after a yes |
+
+`library.db` is private: it has the listening history, and a saved webhook in plain text.
+
+## 7. Known limits
+- The player plays mp3, ogg, opus, flac and wav. m4a, wma and aac open in the system's player.
+- Spotify is read from its public pages, so a change there can break imports. YouTube changes often; an old yt-dlp is the usual reason downloads fail.
+- Downloads are converted to mp3, so they are never better than YouTube's own sound.
+- Deno is asked for because of how yt-dlp's code handles signed-in downloads; that path has not been tested with a real account.
+- Duplicate detection by name makes mistakes (*Purple Pills* and *Purple Hills*): the result is meant to be reviewed.
+- `library.db` belongs on a local disk, not on a network share.
+
+## 8. If you change the code
+
+```bash
+pip install -e ".[dev,art]"
+ruff check .
+python -m pytest -q            # about 200 tests, a bit over a minute;  -k name runs some
+```
+CI runs both on Windows and Linux with Python 3.10, 3.12 and 3.13. Keep to these rules:
+
+1. **Tests use no internet, sound card or real music.** Use `Library(":memory:")` or `tmp_path`, generated audio and stand-ins. The fixture `make_app(db_path)` starts the real window without tray, hotkeys or Discord, and fails the test if the error log got anything. `tests/conftest.py` blocks YouTube, Firefox, Deno and lrclib.net.
+2. **Never test on the user's own library or music folders.** Use copies and `--db`.
+3. **Nothing destructive without asking.** Files go to the Recycle Bin, never deleted outright. Commands that change many things preview first.
+4. **Nothing new goes online without the user switching it on.**
+5. **Keep the window quick.** Slow work goes to a thread, and long lists draw only what is on screen.
+6. **Old libraries must keep opening.** Only add columns and tables.
+7. **Windows-only code** sits behind a `supported()` check, so that Linux keeps working.
+8. **Never commit** databases, music, cookies, logs or webhook links.
+9. Comments say why, not what; lines are at most 120 characters; no new dependency without a good reason.
+10. Changes that users notice get a line in `CHANGELOG.md`, and the README and `docs/GUIA.md` if they describe it. The version is in `musiclib/__init__.py`. The app's texts are in English.
+
+### Where to start for common changes
+| To change | Look at |
+|---|---|
+| a column or a filter of the song list | `ui/main_area.py` |
+| a menu entry | `gui.App._build_menu` |
+| a query term | `smart.compile_query`, its module docstring, the README table |
+| a command | `cli.build_parser` and the branch for it further down |
+| a setting | `Library.get_setting` / `set_setting`; there is no list to register it in |
+| a stored field of a song | `SCHEMA`, `_TRACK_MIGRATIONS`, `merge_tracks`, and `details.py` if it can be edited |
+| why a download failed | `download.py` (`_REASONS`, `download_track`), `resolver.py` |
+| a new window area | a mixin in `ui/`, added to the bases of `gui.App` |

@@ -25,7 +25,7 @@ import shlex
 import time
 
 from . import lyrics
-from .normalize import norm
+from .normalize import fold, norm, only_symbols
 
 DAY = 86400.0
 _UNITS = {"h": DAY / 24, "d": DAY, "w": 7 * DAY, "mo": 30 * DAY, "y": 365 * DAY}
@@ -98,6 +98,15 @@ def _age_of(ts, ctx, never=float("inf")):
     return never if not ts else max(0.0, ctx.now - ts)
 
 
+def _contains(value):
+    """function(text) -> is the value in it? Symbols are looked for as they are, as norm() takes them out of most texts."""
+    if only_symbols(value):
+        symbols = fold(value).strip()
+        return lambda text: symbols in fold(text)
+    words = norm(value)
+    return lambda text: words in norm(text)
+
+
 def _compile_term(term):
     neg = term.startswith("-") and len(term) > 1
     if neg:
@@ -114,14 +123,16 @@ def _compile_term(term):
         elif key == "orphan":
             fn = lambda r, c: not c.membership.get(r["id"])
         else:
-            w = norm(term)
-            fn = lambda r, c, w=w: w in norm(f"{r['artist']} {r['title']}")
+            # a lone "-" or "&", as in "Artist - Title", is no word to look for
+            has = _contains("" if term in ("-", "\u2013", "\u2014", "&", "+", "/", ",", "|") else term)
+            fn = lambda r, c: has(f"{r['artist']} {r['title']}")
         return (lambda r, c: not fn(r, c)) if neg else fn
     if not value:
         raise ValueError(f"'{key}:' needs a value")
     nv = norm(value)
     if key in ("artist", "title", "album", "genre"):
-        fn = lambda r, c: nv in norm(r[key] or "")
+        has = _contains(value)
+        fn = lambda r, c: has(r[key] or "")
     elif key == "lyrics":
         fn = lambda r, c: r["id"] in c.lyrics(value)
     elif key == "year":

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import checkup, files, resolver, tags, updates, youtube_login
 from .dedupe import DIFFERENT_SECONDS
-from .normalize import safe_filename, track_key
+from .normalize import only_symbols, safe_filename, track_key
 
 LARGE_DOWNLOAD = 500   # more songs than this ask for an explicit OK (app) or --yes (command line)
 
@@ -105,6 +105,15 @@ def _label(row):
     return f"{row['artist']} - {row['title']}" if row["artist"] else row["title"]
 
 
+_WIDE = {ord(c): ord(c) + 0xFEE0 for c in '<>:"/\\|?*.'}  # look-alikes of what a file name cannot have (or end in)
+
+
+def _stem(row):
+    """The name of a song's file. Of a title like "???" nothing would be left, and another such song have the same name."""
+    title = row["title"].translate(_WIDE) if only_symbols(row["title"]) else row["title"]
+    return safe_filename(_label({"artist": row["artist"], "title": title}))
+
+
 class _Videos:
     """The videos to try for a song, best first: its own link if it has one, then what a search finds. The search waits
     until it is needed."""
@@ -159,7 +168,7 @@ def download_track(row, dest: Path, cookies_from_browser=None, cookies_file=None
     """Download one track as a tagged mp3 with yt-dlp (needs ffmpeg). Returns the file path. When YouTube refuses a video,
     other good matches are tried; your sign-in comes last, and only for the videos that ask for one."""
     dest = Path(dest)
-    stem = safe_filename(_label(row))
+    stem = _stem(row)
     target = dest / f"{stem}.mp3"
     if target.exists():
         return str(target)

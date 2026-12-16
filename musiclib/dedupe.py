@@ -3,7 +3,7 @@ from collections import defaultdict
 
 from rapidfuzz import fuzz
 
-from .normalize import norm
+from .normalize import norm, only_symbols
 
 
 _ROMAN = {"ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"}
@@ -14,7 +14,7 @@ _VERSION_WORDS = {"live", "remix", "acoustic", "instrumental", "demo", "cover", 
 def _digits(s):
     """Tokens that make two similar titles genuinely different songs/versions."""
     return sorted(set(re.findall(r"\d+", s)) |
-                  {t for t in s.split() if t in _ROMAN or t in _VERSION_WORDS})
+                  {t for t in s.split() if t in _ROMAN or t in _VERSION_WORDS or only_symbols(t)})
 
 
 SAME_SECONDS = 2.0       # lengths this close count as the same recording

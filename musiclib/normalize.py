@@ -8,12 +8,18 @@ _NOISE = re.compile(
 
 
 def norm(text: str) -> str:
-    """Lowercase, strip accents, noise tags like (Official Video), punctuation and extra spaces."""
-    text = _NOISE.sub("", text or "")
+    """Lowercase, strip accents, noise tags like (Official Video), punctuation and extra spaces. A text with nothing else in
+    it, such as the titles "???" and "+", keeps them: without, they would all be the same."""
+    raw, text = text, _NOISE.sub("", text or "")
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c)).lower()
     text = re.sub(r"[^\w\s]", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip() or " ".join(fold(raw).split())
+
+
+def only_symbols(text: str) -> bool:
+    """Has it no letter and no digit?"""
+    return not re.search(r"\w", text or "")
 
 
 def fold(text: str) -> str:

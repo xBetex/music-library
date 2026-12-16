@@ -7,7 +7,7 @@ from collections import Counter
 
 from rapidfuzz import fuzz
 
-from .normalize import norm
+from .normalize import fold, norm, only_symbols
 
 # Versions nobody wants unless the song title itself asks for them.
 _BAD_PHRASES = ("live", "cover", "slowed", "reverb", "sped up", "speed up", "nightcore", "karaoke", "8d",
@@ -41,6 +41,9 @@ def score_candidate(row, entry):
         score += 10  # auto-generated artist channels carry the studio recording
     if _has_phrase(e_title, "official audio"):
         score += 5
+
+    if only_symbols(title) and title not in fold(entry.get("title")):
+        score -= 40  # norm() has taken the likes of "???" out of the video's title
 
     wanted_words = f"{artist} {title}"
     for phrase in _BAD_PHRASES:

@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS lyrics(
 
 # Columns added after the first release; existing databases get them via ALTER TABLE.
 DETAILS_READ = "2"  # what files.read_details takes from a file's tags; raise it when that grows (2: the genre)
+KEYS_MADE = "2"  # how normalize.track_key makes keys; raise it when it makes other ones (2: titles of symbols, like "???")
 _TRACK_MIGRATIONS = {
     "play_count": "INTEGER NOT NULL DEFAULT 0",
     "last_played": "REAL",
@@ -148,6 +149,7 @@ class Library:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path)
+        self._in_tx = False
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
         if self.path != ":memory:":
@@ -180,6 +182,16 @@ class Library:
         if self.get_setting("details_read") != DETAILS_READ:
             self.conn.execute("UPDATE tracks SET tags_path=NULL, year=NULLIF(year,'0000')")
             self.conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('details_read',?)", (DETAILS_READ,))
+        # titles like "???" and "!!!" used to have the same, empty key, so an artist had one song for all of them. The playlists
+        # that one is in are read whole the next time they are looked at online (update_all.py), which finds the others
+        if self.get_setting("keys_made") != KEYS_MADE:
+            for r in self.conn.execute("SELECT id, artist, title, key FROM tracks WHERE key LIKE '%|' OR key LIKE '|%'").fetchall():
+                key = track_key(r["artist"], r["title"])
+                if key != r["key"] and self.track_id_for_key(key) is None:
+                    self.conn.execute("UPDATE tracks SET key=? WHERE id=?", (key, r["id"]))
+                    self.conn.execute("UPDATE playlists SET online_total=NULL WHERE id IN "
+                                      "(SELECT playlist_id FROM playlist_tracks WHERE track_id=?)", (r["id"],))
+            self.conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('keys_made',?)", (KEYS_MADE,))
         # playlist order: older databases get the position column; their existing order is the order
         # the songs were added in (for imported playlists that is the order of the online playlist)
         links = {r["name"] for r in self.conn.execute("PRAGMA table_info(playlist_tracks)")}
@@ -195,12 +207,28 @@ class Library:
 
     @contextmanager
     def tx(self):
+        """Save what is done inside, or none of it if it fails. One inside another is saved with the outer one."""
+        if self._in_tx:
+            if not self.conn.in_transaction:
+                self.conn.execute("BEGIN")  # else the savepoint would be saved by itself
+            self.conn.execute("SAVEPOINT inner_tx")
+            try:
+                yield self.conn
+            except BaseException:
+                self.conn.execute("ROLLBACK TO inner_tx")
+                raise
+            finally:
+                self.conn.execute("RELEASE inner_tx")
+            return
+        self._in_tx = True
         try:
             yield self.conn
             self.conn.commit()
         except Exception:
             self.conn.rollback()
             raise
+        finally:
+            self._in_tx = False
 
     # --- tracks -----------------------------------------------------------
     def upsert_track(self, artist, title, url=None, local_path=None, duration=None) -> int:
