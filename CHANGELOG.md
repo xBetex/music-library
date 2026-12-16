@@ -13,6 +13,9 @@ New
   and goes on from there the next time.
 - The buttons in the taskbar's preview of the window have a fifth: a random pick (the dice).
 
+Better
+- The covers on the Albums page no longer creep up a row when the window changes its width.
+
 ## 0.9.15 - 2026-12-16
 New
 - **YouTube sign-in** (*Download > YouTube sign-in...*), for the songs YouTube refuses with "confirm you're not a bot" or an

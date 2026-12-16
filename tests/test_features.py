@@ -3671,6 +3671,15 @@ def test_the_albums_page_shows_a_grid_of_covers(tmp_path, make_app, monkeypatch)
         grid._layout()
         assert grid._across == across and first in grid._cells and first - grid.first_shown() < across
         first = grid.first_shown()
+    for start in range(0, 130, 7):  # wherever it was: no row higher, or it would creep up with each new width
+        grid.winfo_width = lambda: 2 * cover_grid.CELL_W + 5
+        grid._layout()
+        grid.yview_moveto(start / 150)
+        first = grid.first_shown()
+        grid.winfo_width = lambda: 3 * cover_grid.CELL_W + 5
+        grid._layout()
+        assert 0 <= first - grid.first_shown() < 3, start
+    grid.yview_moveto(0.5)
     del grid.winfo_width
     grid._layout()
     app.toggle_theme()

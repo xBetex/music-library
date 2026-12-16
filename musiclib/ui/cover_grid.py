@@ -111,7 +111,7 @@ class CoverGrid(tk.Canvas):
         self._cells = set()
         self.configure(bg=self._palette()["surface"], scrollregion=(0, 0, width, total))
         if self._across != before and first:  # the rows hold other items now: stay at the same ones
-            self.yview_moveto(self._place(first)[1] / total)
+            self.yview_moveto(-(-self._place(first)[1] // STEP) * STEP / total)  # rounded up: never to the row above
         self._draw()
 
     def _place(self, n):
