@@ -4615,7 +4615,15 @@ def test_the_mini_player_takes_the_place_of_the_big_window(tmp_path, make_app):
     app.open_mini()
     app.update()
     mini = app.mini
-    assert app.state() == "withdrawn" and mini.win.state() == "normal" and mini.win.attributes("-topmost")
+    assert app.state() == "withdrawn" and mini.win.state() == "normal"
+
+    def on_top(yes):
+        """The pin says so, and so does the window (on Linux that takes a window manager, which CI has not)."""
+        assert str(app.mini.pin.cget("style")) == ("MiniOn.TButton" if yes else "Mini.TButton")
+        if os.name == "nt":
+            assert bool(app.mini.win.attributes("-topmost")) == yes
+
+    on_top(True)
     assert mini.play.cget("text") == "⏸" and app.now_title.get() == "Song 1"
     app.open_mini()
     assert app.mini is mini  # only one
@@ -4642,22 +4650,24 @@ def test_the_mini_player_takes_the_place_of_the_big_window(tmp_path, make_app):
     assert app.player.volume > 0.8
 
     mini.pin.invoke()  # not on top any more, and it stays that way
-    assert not mini.win.attributes("-topmost") and app.lib.get_setting("mini_on_top") == "0"
+    on_top(False)
+    assert app.lib.get_setting("mini_on_top") == "0"
     app.toggle_theme()
     app.hide_window()  # the tray icon shows and hides the window in use
     assert mini.win.state() == "withdrawn" and app.state() == "withdrawn"
     app.toggle_window()
     assert mini.win.state() == "normal" and app.state() == "withdrawn"
-    mini.win.geometry("+300+200")
+    mini.win.geometry("+100+80")
     app.update()
     app.close_mini()
     assert app.state() == "normal" and app.mini is None and not mini.win.winfo_exists()
     app.player.next()
     app.open_mini()
     app.update()
-    assert "+300+200" in app.mini.win.geometry() and not app.mini.win.attributes("-topmost")
+    assert "+100+80" in app.mini.win.geometry()
+    on_top(False)
     app._save_session(final=True)
-    assert "+300+200" in app.lib.get_setting("mini_window")
+    assert "+100+80" in app.lib.get_setting("mini_window")
     app._close()  # with the mini player open
 
 
