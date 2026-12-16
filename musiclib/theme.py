@@ -112,7 +112,7 @@ def apply(root, name="dark"):
     st.configure("TLabelframe.Label", background=p["bg"], foreground=p["fg2"])
     st.configure("TSeparator", background=p["border"])
     st.configure("TNotebook", background=p["bg"], bordercolor=p["border"], tabmargins=(0, 0, 0, 0))
-    st.configure("TNotebook.Tab", background=p["surface2"], foreground=p["fg2"], padding=(14, 4),
+    st.configure("TNotebook.Tab", background=p["surface2"], foreground=p["fg2"], padding=(7, 4),
                  bordercolor=p["border"])
     st.map("TNotebook.Tab", background=[("selected", p["surface"])], foreground=[("selected", p["accent"])])
 

@@ -69,6 +69,7 @@ class Playlists:
                       command=lambda: self.toggle_favourite(rows))
         m.add_command(label="Edit details..." if len(rows) == 1 else f"Edit details of {len(rows)} songs...",
                       accelerator="Ctrl+E", command=lambda: self.edit_details(rows))
+        m.add_command(label="Lyrics...", state="normal" if len(rows) == 1 else "disabled", command=lambda: self.find_lyrics(rows[0]))
         pl = self._playlist_arg()
         if pl and self.lib.is_manual(pl):
             m.add_command(label=f"Remove from '{pl}'", command=lambda: self.remove_from_playlist(rows))

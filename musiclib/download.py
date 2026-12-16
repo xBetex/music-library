@@ -287,6 +287,7 @@ def replace_files(lib, rows, workers=4, progress=print, cookies_from_browser=Non
         was, name = str(old[row["id"]]), wanted[row["id"]]
         with lib.tx():  # what was read from the old file, the new one may even have its name: it is read again
             lib.conn.execute("UPDATE tracks SET tags_path=NULL, duration=NULL, fingerprint=NULL WHERE id=?", (row["id"],))
+            lib.conn.execute("UPDATE lyrics SET path=NULL WHERE track_id=?", (row["id"],))
         if lib.conn.execute("SELECT 1 FROM tracks WHERE local_path=?", (was,)).fetchone():
             return  # another song has that file too
         try:

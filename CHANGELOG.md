@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.16 - 2026-12-16
+New
+- **Lyrics of the song playing**, in a *Lyrics* tab on the right and in a window (the *Lyrics* button in the player bar, or
+  `Ctrl+L`): the line being sung stands out and a click on a line goes there. They come from the song's file, or from lrclib.net once you allow it; that is off until you
+  turn it on, and sends the artist and the title. Kept in the library; the music files are not changed.
+- *Find others...* there, or *Lyrics...* on a song's right-click menu, to choose another result, correct the text or paste
+  your own.
+- **Songs by words of their lyrics**: `lyrics:words you remember` in the search box, and `lyrics:"..."` and `has:lyrics` in
+  smart playlists.
+- *Library > Get lyrics for all songs...* looks for the missing ones slowly, while you do something else. It can be stopped
+  and goes on from there the next time.
+- The buttons in the taskbar's preview of the window have a fifth: a random pick (the dice).
+
 ## 0.9.15 - 2026-12-16
 New
 - **YouTube sign-in** (*Download > YouTube sign-in...*), for the songs YouTube refuses with "confirm you're not a bot" or an

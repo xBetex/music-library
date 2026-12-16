@@ -104,6 +104,16 @@ CREATE TABLE IF NOT EXISTS seen_files(
     changed INTEGER NOT NULL,   -- st_mtime_ns
     track_id INTEGER NOT NULL   -- its song, which may play another copy; 0: it could not be read
 );
+CREATE TABLE IF NOT EXISTS lyrics(
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    text TEXT,                         -- with times if it has them, as in .lrc files; NULL: none known
+    timed INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT '',   -- see lyrics.py
+    words TEXT,                        -- what a search looks in (lyrics.words_of)
+    shift REAL NOT NULL DEFAULT 0,     -- seconds the lines come later than their times say
+    path TEXT,                         -- the file that was read for lyrics
+    looked_at REAL                     -- when it was looked for online
+);
 """
 
 # Columns added after the first release; existing databases get them via ALTER TABLE.
@@ -254,6 +264,7 @@ class Library:
                 self.conn.execute("DELETE FROM track_aliases WHERE key=?", (key,))
                 if remember:
                     self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (row["key"], track_id))
+                self.conn.execute("UPDATE lyrics SET looked_at=NULL WHERE track_id=?", (track_id,))  # by its new name
             sets = "".join(f", {f}=?" for f in changes)
             self.conn.execute(f"UPDATE tracks SET key=?{sets} WHERE id=?", (key, *changes.values(), track_id))
         return {f: row[f] for f in changes}
@@ -468,6 +479,8 @@ class Library:
         self.conn.execute("UPDATE track_aliases SET track_id=? WHERE track_id=?", (keep_id, drop_id))
         self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (d["key"], keep_id))
         self.conn.execute("UPDATE seen_files SET track_id=? WHERE track_id=?", (keep_id, drop_id))
+        if not self.conn.execute("SELECT 1 FROM lyrics WHERE track_id=? AND text IS NOT NULL", (keep_id,)).fetchone():
+            self.conn.execute("UPDATE OR REPLACE lyrics SET track_id=? WHERE track_id=? AND text IS NOT NULL", (keep_id, drop_id))
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
         for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year", "track_no",
                     "genre"):

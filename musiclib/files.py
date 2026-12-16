@@ -242,6 +242,7 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
                 summary["replaced"] += 1
             if key in seen and seen[key][:2] != stamp:  # changed: what it says of its album may have too
                 lib.conn.execute("UPDATE tracks SET tags_path=NULL WHERE id=? AND tags_path=local_path", (track_id,))
+                lib.conn.execute("UPDATE lyrics SET path=NULL WHERE track_id=?", (track_id,))
             lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
                              (path, dur, track_id))
             plays[track_id] = path

@@ -260,8 +260,11 @@ class MainArea:
 
     def _search_filter(self, rows):
         """The rows whose artist, title, album, playlists or owners hold every word of the search, in any order, case and
-        accents ignored ("legiao tempo" finds Legião Urbana - Tempo Perdido)."""
-        words = search_words(self.search.get())
+        accents ignored ("legiao tempo" finds Legião Urbana - Tempo Perdido). What follows "lyrics:" is looked for in lyrics."""
+        text, sung = self._split_search(self.search.get())
+        if sung is not None:
+            rows = [r for r in rows if r["id"] in sung]
+        words = search_words(text)
         return [r for r in rows if has_words(self._hay_of(r), words)] if words else rows
 
     def _hay_of(self, r):
@@ -493,6 +496,7 @@ class MainArea:
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
             self._read_details_soon()
+            self._read_lyrics_soon()
             if self._warm_after is None:
                 self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
         if self._base[2] != self._sort:

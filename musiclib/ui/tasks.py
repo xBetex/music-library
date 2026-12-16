@@ -105,6 +105,8 @@ class Tasks:
             self._details_read(*rest)
         elif kind == "folder":
             self._folder_changed(*rest)
+        elif kind == "lyrics":
+            self._lyrics_news(*rest)
         elif kind == "trouble":
             self._say_trouble(rest[0])
         else:

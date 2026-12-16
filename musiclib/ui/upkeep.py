@@ -134,6 +134,8 @@ class Upkeep:
     def _restore_backup(self, path, parent=None):
         """Make this copy the library, and show it. True if it worked."""
         self._save_plays()
+        if self._lyrics_all:
+            self._lyrics_all["stop"].set()
         self.player.stop()
         try:
             backup.restore(self.lib, path, backup.folder_for(self.lib))

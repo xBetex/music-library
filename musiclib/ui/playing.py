@@ -73,8 +73,11 @@ class Playing:
         self.vol.bind("<ButtonRelease-1>", self._save_volume)
         for slider in (self.seek, self.vol):
             jump_to_click(slider)
+        words = ttk.Button(extra, text="Lyrics", width=6, style="Side.TButton", command=self.toggle_lyrics)
+        words.pack(side="left", padx=(12, 0))
+        tooltip(words, "The lyrics of the song playing (Ctrl+L)", self)
         mini = ttk.Button(extra, text="Mini", width=5, style="Side.TButton", command=self.open_mini)
-        mini.pack(side="left", padx=(12, 0))
+        mini.pack(side="left", padx=(4, 0))
         tooltip(mini, "The mini player, in place of this window (Ctrl+M)", self)
 
     def _save_volume(self, _event=None):
@@ -132,6 +135,7 @@ class Playing:
                 pos = self.player.position()
                 self.seek_var.set(min(pos, float(self.seek.cget("to"))))
                 self.pos_text.set(_mmss(pos))
+            self._lyrics_tick()
         except Exception as exc:  # never let a playback hiccup kill the UI loop
             self._trouble("player", exc)
         if not self._closed:
@@ -145,6 +149,7 @@ class Playing:
     def _player_changed(self, row, state):
         self._show_playing(row, state)
         self._mini_follow()
+        self._lyrics_follow()
         self._notice_song(row, state)
 
     def _show_playing(self, row, state):
@@ -264,6 +269,7 @@ class Playing:
         values = {"window": self._window_geometry, "window_zoomed": "1" if self._window_zoomed else "0",
                   "shuffle": "1" if self.player.shuffle else "0", "repeat": self.player.repeat,
                   "playlist": playlist, "owner": owner, "mini_window": self._mini_geometry,
+                  "lyrics_window": self._lyrics_geometry,
                   "session": json.dumps(self.player.snapshot(), separators=(",", ":"))}
         changed = {k: v for k, v in values.items() if self._session_saved.get(k) != v}
         if not changed:

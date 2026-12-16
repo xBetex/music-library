@@ -18,6 +18,7 @@ from .ui.desktop import Desktop
 from .ui.side_panel import SidePanel
 from .ui.drag_drop import DragDrop
 from .ui.main_area import COLUMNS, MainArea
+from .ui.lyrics_window import Lyrics
 from .ui.mini import Mini
 from .ui.music_folders import MusicFolders
 from .ui.playlists import Playlists
@@ -36,7 +37,7 @@ from .ui.youtube_sign_in import YouTubeSignIn
 
 
 class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, Favourites,
-          EditDetails, Mini, MusicFolders, YouTubeSignIn, Upkeep, tk.Tk):
+          EditDetails, Lyrics, Mini, MusicFolders, YouTubeSignIn, Upkeep, tk.Tk):
     """The desktop app's window. Its parts live in musiclib/ui/, one module per area; what stays here builds the
     window, its menus and keys, and closes it."""
 
@@ -93,6 +94,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.player.device = self.lib.get_setting("audio_device") or None
         self.device_var = tk.StringVar(value=self.player.device or "")
         self._init_mini()
+        self._init_lyrics()
         self._init_notices()
         self._build()
         self._init_presence()
@@ -201,6 +203,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         notebook.add(playlists_tab, text="Playlists")
         notebook.add(history_tab, text="History")
         notebook.add(actions_page, text="Actions")
+        lyrics_tab = ttk.Frame(notebook, padding=(8, 6))
+        notebook.add(lyrics_tab, text="Lyrics")
+        self._build_lyrics_tab(lyrics_tab)
         actions = self._scrolled(actions_page)
         self._build_queue_tab(queue_tab)
         self._build_playlists_tab(playlists_tab)
@@ -306,6 +311,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Edit details of the selected songs...", accelerator="Ctrl+E", command=self.edit_details)
         m.add_command(label="Undo the last change of details", command=self.undo_details)
         m.add_separator()
+        m.add_command(label="Find songs by words of their lyrics...", command=self.search_by_lyrics)
+        m.add_command(label="Get lyrics for all songs...", command=self.lyrics_all_window)
+        m.add_separator()
         m.add_command(label="Relink loose files to library tracks...", command=self.relink)
         m.add_command(label="Check files: second copies, low quality, damaged...", command=self.check_files)
         m.add_command(label="Find duplicates (by name)", command=self.dedupe)
@@ -362,6 +370,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_radiobutton(label="Favourites", variable=self.view, value="favourites", accelerator="Ctrl+5",
                           command=self._show_view)
         m.add_separator()
+        m.add_command(label="Lyrics of the song playing", accelerator="Ctrl+L", command=self.toggle_lyrics)
         m.add_command(label="Mini player", accelerator="Ctrl+M", command=self.open_mini)
         m.add_checkbutton(label="Keep the mini player on top of other windows", variable=self.mini_on_top,
                           command=self._toggle_mini_on_top)
@@ -417,7 +426,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.bind_all("<Control-Key-4>", lambda e: self.set_view("folders"))
         self.bind_all("<Control-Key-5>", lambda e: self.set_view("favourites"))
         for key, do in (("f", self._find_key), ("d", self._favourite_key), ("e", self._details_key),
-                        ("m", self._mini_key),
+                        ("m", self._mini_key), ("l", self._lyrics_key),
                         ("p", lambda e: self._pick_key(e, self.pl_box)),
                         ("o", lambda e: self._pick_key(e, self.owner_box))):
             self.bind_all(f"<Control-{key}>", do)
@@ -507,6 +516,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         theme.title_bar(self, self.p)
         if self.mini:
             self.mini.restyle()
+        self.lyrics_tab.restyle()
+        if self.lyrics:
+            self.lyrics.restyle()
         for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
             if isinstance(w, tk.Toplevel) and not w.overrideredirect():
                 theme.title_bar(w, self.p)
@@ -544,6 +556,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._closed = True
         try:
             self._stop_watching()
+            self._stop_lyrics()
             if self._unsaved_plays:
                 self._save_plays()  # last chance for listens that were waiting on a busy database
             self._save_session(final=True)

@@ -1,5 +1,5 @@
 """The buttons in the taskbar's preview of the window (rest the mouse on musiclib's taskbar button): previous,
-play/pause, next and mute. Windows only, plain Win32 through ctypes; elsewhere nothing happens.
+play/pause, next, random pick and mute. Windows only, plain Win32 through ctypes; elsewhere nothing happens.
 
 - A click comes as a WM_COMMAND message to the window, marked THBN_CLICKED. Tk drops those, so `Buttons` puts its own
   procedure in front of the window's, takes them out and hands everything else on. `on_action(name)` is called in the
@@ -12,7 +12,7 @@ import os
 import queue
 import threading
 
-ACTIONS = ("previous", "play_pause", "next", "mute")
+ACTIONS = ("previous", "play_pause", "next", "random", "mute")  # Windows shows seven at most
 FIRST_ID = 100               # the buttons' ids in the click messages: FIRST_ID + place in ACTIONS
 THBN_CLICKED = 0x1800
 WM_SETTINGCHANGE, WM_NCDESTROY, WM_COMMAND = 0x001A, 0x0082, 0x0111
@@ -29,6 +29,7 @@ def supported():
 def faces(playing, muted):
     """(icon, tooltip) for each of ACTIONS."""
     return [("previous", "Previous"), ("pause", "Pause") if playing else ("play", "Play"), ("next", "Next"),
+            ("dice", "Random pick"),
             ("muted", "Unmute") if muted else ("sound", "Mute")]
 
 
@@ -59,7 +60,14 @@ def _muted(x, y):
     return _inside(_CONE, x, y) or max(abs(across), abs(down)) <= .19 and min(abs(across - down), abs(across + down)) <= .08
 
 
+def _dice(x, y):
+    across, down = abs(x - .5), abs(y - .5)
+    corner = max(0, across - .3) ** 2 + max(0, down - .3) ** 2 <= .12 ** 2
+    return corner and all((x - at) ** 2 + (y - at) ** 2 > .1 ** 2 for at in (.27, .5, .73))  # the three
+
+
 SHAPES = {
+    "dice": _dice,
     "previous": lambda x, y: _next(1 - x, y),
     "play": lambda x, y: _inside([(.2, .08), (.2, .92), (.9, .5)], x, y),
     "pause": lambda x, y: .1 <= y <= .9 and (.18 <= x <= .4 or .6 <= x <= .82),

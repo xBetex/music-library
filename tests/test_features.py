@@ -2926,7 +2926,7 @@ def test_each_part_of_the_window_has_its_own_method_names():
     from musiclib import gui
 
     parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
-    assert len(parts) == 17
+    assert len(parts) == 18
     seen = {}
     for cls in parts:
         for name in vars(cls):
@@ -4483,7 +4483,7 @@ def test_mute_keeps_the_volume_and_the_taskbar_buttons_follow_the_player(tmp_pat
         app.q.put(("tray", action))
         _wait(app, .25)
 
-    assert shown() == ["previous", "play", "next", "sound"]
+    assert shown() == ["previous", "play", "next", "dice", "sound"]
     app._start_queue(list(app._shown), 0)
     app.player.set_volume(.5)
     assert shown()[1] == "pause"
@@ -4493,16 +4493,20 @@ def test_mute_keeps_the_volume_and_the_taskbar_buttons_follow_the_player(tmp_pat
     click("next")
     assert app.player.current["title"] == "Song 2" and shown()[1] == "pause"
     click("mute")
-    assert app.player.muted and shown()[3] == "muted" and str(app.mute_btn.cget("text")) == MUTED
+    assert app.player.muted and shown()[4] == "muted" and str(app.mute_btn.cget("text")) == MUTED
     assert pygame.mixer.music.get_volume() == 0 and app.player.volume == .5
     click("previous")
     assert app.player.current["title"] == "Song 1" and pygame.mixer.music.get_volume() == 0  # the next songs too
     app.mute_btn.invoke()
-    assert not app.player.muted and shown()[3] == "sound" and str(app.mute_btn.cget("text")) == SOUND
+    assert not app.player.muted and shown()[4] == "sound" and str(app.mute_btn.cget("text")) == SOUND
     assert pygame.mixer.music.get_volume() == pytest.approx(.5, abs=.01)
     app.toggle_mute()
     app._volume_moved(.7)  # dragging the slider brings the sound back
-    assert not app.player.muted and app.player.volume == .7 and shown()[3] == "sound"
+    assert not app.player.muted and app.player.volume == .7 and shown()[4] == "sound"
+    picked = []
+    app.random_pick = lambda: picked.append(1)
+    click("random")
+    assert picked == [1]
     app.player.stop()
     assert shown()[1] == "play"
 
@@ -4512,7 +4516,7 @@ def test_the_taskbar_icons_are_all_different_and_drawn_at_any_size():
 
     for size in (16, 20, 32):
         icons = {name: taskbar.draw(name, size) for name in taskbar.SHAPES}
-        assert len(set(icons.values())) == 6 and {len(i) for i in icons.values()} == {size * size * 4}
+        assert len(set(icons.values())) == 7 and {len(i) for i in icons.values()} == {size * size * 4}
         for name, pixels in icons.items():
             assert max(pixels[3::4]) == 255 and pixels[3] == 0, name  # solid somewhere, clear in the corner
     assert taskbar.draw("play", 16)[:3] == b"\xff" * 3 and taskbar.draw("play", 16, light=True)[:3] == b"\x20" * 3
@@ -4546,7 +4550,7 @@ def test_clicks_on_the_taskbar_buttons_reach_the_app(tk_root, monkeypatch):
     assert clicks == list(taskbar.ACTIONS)
     post(taskbar.WM_COMMAND, taskbar.THBN_CLICKED << 16 | 7)  # not one of ours
     post(taskbar.WM_COMMAND, taskbar.FIRST_ID)                # a menu's
-    assert len(clicks) == 4
+    assert len(clicks) == len(taskbar.ACTIONS)
     post(buttons._created)  # the window is back from the tray: its new taskbar button has none of ours
     assert (taskbar.ADD_BUTTONS, hwnd) in jobs
     del jobs[:]
@@ -4556,7 +4560,7 @@ def test_clicks_on_the_taskbar_buttons_reach_the_app(tk_root, monkeypatch):
     assert jobs == [(taskbar.UPDATE_BUTTONS, hwnd)]
     buttons.stop()
     post(taskbar.WM_COMMAND, taskbar.THBN_CLICKED << 16 | taskbar.FIRST_ID)
-    assert len(clicks) == 4 and not buttons._windows
+    assert len(clicks) == len(taskbar.ACTIONS) and not buttons._windows
     assert tk_root.winfo_exists()
 
 
@@ -5190,3 +5194,257 @@ def test_a_long_title_is_cut_for_a_notification():
     from musiclib import tray
 
     assert tray._cut("a" * 63, 63) == "a" * 63 and tray._cut("a" * 64, 63) == "a" * 62 + "\u2026"
+
+
+# ---- lyrics (all of them made up) -------------------------------------------------------------------------------------
+LRC = """[ar:Band]
+[00:01.00]The kettle hums a purple tune
+[00:03.50]
+[00:05.00][00:09.00]And teaspoons dance across the moon
+[00:07.00]My slippers don't know where they go"""
+PLAIN = "A wooden duck went out for bread\nand came back home with jam instead"
+
+
+def _result(artist, title, duration, text=LRC, **more):
+    from musiclib import lyrics
+
+    return dict(dict(artist=artist, title=title, album="", duration=duration, text=text, words=lyrics.plain(text),
+                     instrumental=False), **more)
+
+
+def test_lyrics_with_times_are_read_moved_and_edited():
+    from musiclib import lyrics
+
+    lines = lyrics.parse(LRC)
+    assert [s for s, _ in lines] == [1, 3.5, 5, 7, 9] and lines[2][1] == lines[4][1] and lines[1][1] == ""
+    assert [lyrics.line_at(lines, s) for s in (0, 1, 4.9, 5, 100)] == [-1, 0, 1, 2, 4]
+    assert lyrics.parse("[offset:+500]\n" + LRC)[0][0] == 0.5 and lyrics.parse(PLAIN) == [] == lyrics.parse(None)
+    assert lyrics.parse("[00:01.00]<00:01.00>Word <00:01.50>by word\n[00:02:50]more")[0][1] == "Word by word"
+    assert lyrics.parse(lyrics.with_times(lines)) == lines and lyrics.plain(PLAIN) == PLAIN
+    # a corrected word keeps the times; other lines do not
+    fixed = lyrics.parse(lyrics.edited(lyrics.plain(LRC).replace("purple", "yellow"), LRC))
+    assert [s for s, _ in fixed] == [1, 3.5, 5, 7, 9] and "yellow" in fixed[0][1]
+    assert lyrics.edited(PLAIN, LRC) == PLAIN
+
+
+def test_lyrics_inside_a_file_or_beside_it_are_kept_and_searched(tmp_path):
+    from mutagen.id3 import ID3, USLT
+
+    from musiclib import lyrics, smart
+
+    lib_ = _lib()
+    a, b, c = (str(_mp3(tmp_path / f"{n}.mp3", 128, 4, artist="Band", title=n)) for n in ("Uno", "Dos", "Tres"))
+    tags = ID3(a)
+    tags.add(USLT(encoding=3, lang="eng", desc="", text=PLAIN))
+    tags.save(a)
+    (tmp_path / "Dos.lrc").write_text(LRC, encoding="utf-8")
+    tags = ID3(c)
+    tags.add(USLT(encoding=3, lang="eng", desc="", text="www.example.com"))  # too short to be lyrics
+    tags.save(c)
+    ids = [lib_.upsert_track("Band", n, local_path=p) for n, p in (("Uno", a), ("Dos", b), ("Tres", c))]
+    lib_.conn.commit()
+    assert len(lyrics.unread(lib_)) == 3
+    lyrics.save_read(lib_, [(t, p, lyrics.from_file(p)) for t, p in lyrics.unread(lib_)])
+    assert not lyrics.unread(lib_)
+    got = [lyrics.get(lib_, t) for t in ids]
+    assert [(r["source"], r["timed"]) for r in got] == [("file", 0), ("file", 1), ("", 0)] and got[0]["text"] == PLAIN
+    assert lyrics.with_words(lib_, "DUCK went") == {ids[0]} and lyrics.with_words(lib_, "went duck") == set()
+    assert lyrics.with_words(lib_, "dont know whe") == {ids[1]} == lyrics.with_words(lib_, "don\u2019t know")  # begun; apostrophes
+    assert lyrics.with_words(lib_, "uck went") == set() == lyrics.with_words(lib_, " ")
+    found = lambda q: {r["id"] for r in smart.run(lib_, q)}  # noqa: E731
+    assert found('lyrics:"wooden duck"') == {ids[0]} and found("has:lyrics") == set(ids[:2]) and found("-has:lyrics") == {ids[2]}
+    # the lyrics you chose stay when the file is read again, and a song's lyrics go with it
+    lyrics.save(lib_, ids[0], "Mine, and quite long enough to count", lyrics.YOURS)
+    lib_.conn.execute("UPDATE lyrics SET path=NULL")
+    lib_.conn.commit()
+    lyrics.save_read(lib_, [(t, p, lyrics.from_file(p)) for t, p in lyrics.unread(lib_)])
+    assert lyrics.get(lib_, ids[0])["source"] == "yours" and not lyrics.unread(lib_)
+    lib_.merge_tracks(ids[2], ids[0])
+    assert lyrics.get(lib_, ids[2])["source"] == "yours" and lyrics.get(lib_, ids[0]) is None
+
+
+def test_only_the_lyrics_of_the_same_song_are_taken_from_the_site():
+    from musiclib import lyrics
+
+    song = dict(id=1, artist="Band, Other", title="Purple Tune (feat. Other) - Remastered 2011", duration=200)
+    assert lyrics.query_of(song) == ("Band", "Purple Tune")
+    assert lyrics.query_of(dict(artist="X", title="Opus (Part 2)"))[1] == "Opus (Part 2)"
+    assert lyrics.query_of(dict(artist="X", title="Comfort (Dealer)"))[1] == "Comfort (Dealer)"
+    right = _result("Band", "Purple Tune", 201)
+    assert lyrics.best(song, [_result("Stranger", "Purple Tune", 200), _result("Band", "Green Tune Two", 200), right]) == (
+        LRC, "lrclib")
+    text, _ = lyrics.best(song, [_result("Band", "Purple Tune", 260)])  # another recording: its words, not its times
+    assert not lyrics.parse(text) and "kettle" in text
+    assert lyrics.best(song, [_result("Band", "Purple Tune", 200, text="", instrumental=True)]) == ("", "instrumental")
+    assert lyrics.best(song, []) is None
+
+
+def test_lyrics_for_all_songs_go_on_where_they_stopped(monkeypatch):
+    from musiclib import lyrics
+
+    lib_ = _lib()
+    ids = [lib_.upsert_track("Band", t, local_path=f"{t}.mp3", duration=200) for t in ("Alpha", "Bravo", "Charlie", "Delta")]
+    lib_.upsert_track("Band", "No file")
+    lib_.conn.commit()
+    lyrics.save(lib_, ids[3], None, lyrics.NONE)  # none wanted: never looked for
+    asked, stop = [], threading.Event()
+
+    def search(artist, title):
+        asked.append(title)
+        if asked == ["Alpha", "Bravo"]:
+            raise lyrics.SiteBusy("a break")
+        return [_result("Band", title, 200)] if title != "Charlie" else []
+
+    monkeypatch.setattr(lyrics, "search", search)
+    monkeypatch.setattr(lyrics, "LONG_PAUSE", 0)
+    told = []
+
+    def tell(done, total, found, row):
+        told.append((done, total, found))
+        if len(told) == 3:
+            stop.set()
+
+    assert lyrics.look_for_all(lib_, stop, tell, pause=0) == "stopped"
+    assert asked == ["Alpha", "Bravo", "Bravo"] and told == [(0, 3, 0), (1, 3, 1), (2, 3, 2)]
+    stop.clear()
+    assert lyrics.look_for_all(lib_, stop, tell, pause=0) is None and asked[3:] == ["Charlie"]
+    assert lyrics.wanted(lib_) == [] and lyrics.counts(lib_) == {"files": 4, "lyrics": 2, "timed": 2, "left": 0}
+    lib_.edit_track(ids[2], {"title": "Charlie Two"})  # a corrected name is worth another look
+    assert [r["id"] for r in lyrics.wanted(lib_)] == [ids[2]]
+
+    def down(artist, title):
+        raise OSError("no internet")
+
+    monkeypatch.setattr(lyrics, "search", down)
+    monkeypatch.setattr(stop, "wait", lambda s: None)
+    assert "no internet" in lyrics.look_for_all(lib_, stop, lambda *a: None, pause=0)
+
+
+def test_the_lyrics_window_follows_the_song_and_a_click_jumps(make_app, tmp_path, monkeypatch):
+    import types
+
+    from musiclib import lyrics
+    from musiclib.ui import lyrics_window
+
+    db = str(tmp_path / "t.db")
+    lib_ = Library(db)
+    a = lib_.upsert_track("Band", "Purple Tune", local_path=str(_mp3(tmp_path / "a.mp3", 128, 10, artist="Band", title="a")), duration=10)
+    b = lib_.upsert_track("Band", "Duck", local_path=str(_mp3(tmp_path / "b.mp3", 128, 10, artist="Band", title="b")), duration=10)
+    lyrics.save(lib_, a, LRC, lyrics.LRCLIB)
+    lib_.close()
+    asked, said = [], []
+    monkeypatch.setattr(lyrics, "search", lambda artist, title: asked.append(title) or [_result("Band", "Duck", 10, text=PLAIN)])
+    app = make_app(db)
+    try:
+        app.open_lyrics()
+        w = app.lyrics.view
+        assert w.note.get() == "Nothing is playing"
+        at = {"s": 5.2}
+        monkeypatch.setattr(app.player, "position", lambda: at["s"])
+        sought = []
+        monkeypatch.setattr(app.player, "seek", sought.append)
+        w.show(_row(app.lib, a))
+        w.follow(5.2)
+        now = lambda: w.text.get(*w.text.tag_ranges("now")).strip()  # noqa: E731
+        assert now().startswith("And teaspoons") and "lrclib.net" in w.note.get()
+        w.follow(4.0)  # the empty line in between: the one before it stays
+        assert now().startswith("The kettle")
+        w.move(lyrics_window.STEP)
+        assert lyrics.get(app.lib, a)["shift"] == 0.5 and w.timing_text.get() == "+0.5 s"
+        w.text.see(f"{1 + lyrics_window.PAD}.0")
+        app.update()
+        x, y, width, height = w.text.bbox(f"{1 + lyrics_window.PAD}.2")
+        w._clicked(types.SimpleNamespace(x=x + 1, y=y + height // 2))
+        assert sought == [1.5]  # its time, moved
+
+        # without lyrics: nothing goes online until you say yes
+        monkeypatch.setattr(lyrics_window.messagebox, "askyesno", lambda *a, **k: said.append(a) and False)
+        w.show(_row(app.lib, b))
+        assert "no lyrics" in w.text.get("1.0", "end") and not asked and not app.lyrics_online.get()
+        playing = _row(app.lib, b)
+        monkeypatch.setattr(type(app.player), "current", property(lambda self: playing))
+        app.lyrics_online.set(True)
+        w._online()  # ticked, and "No"
+        assert said and not app.lyrics_online.get() and not asked
+        monkeypatch.setattr(lyrics_window.messagebox, "askyesno", lambda *a, **k: True)
+        app.lyrics_online.set(True)
+        w._online()
+        assert _wait_until(app, lambda: "wooden duck" in w.text.get("1.0", "end"), 5)
+        assert asked == ["Duck"] and "without times" in w.note.get() and app.lib.get_setting(lyrics.ONLINE) == "1"
+
+        # the search box
+        app.search.set("lyrics:wooden du")
+        app._search_now()
+        assert app.tree.get_children() == (str(b),) or [r["id"] for r in app._shown] == [b]
+        app.search.set('lyrics:"purple tune" band')
+        app._search_now()
+        assert [r["id"] for r in app._shown] == [a]
+        app.search.set("")
+        app.toggle_theme()
+
+        # the tab: nothing is read for it until it is seen, and one question online serves the window too
+        tab, read = app.lyrics_tab, []
+        get = lyrics.get
+        monkeypatch.setattr(lyrics, "get", lambda lib, tid: read.append(tid) or get(lib, tid))
+        app.toggle_lyrics()
+        assert app.lyrics is None and not tab.winfo_viewable()
+        app._player_changed(playing, "playing")
+        assert not read and tab.stale
+        app.nb.select(app.nb.index("end") - 1)
+        assert _wait_until(app, lambda: "wooden duck" in tab.text.get("1.0", "end"), 3) and not tab.stale
+        playing = _row(app.lib, a)
+        at["s"] = 5.2
+        app._player_changed(playing, "playing")
+        assert tab.text.get(*tab.text.tag_ranges("now")).startswith("The kettle")  # moved half a second, above
+        assert tab.follow(5.2) == pytest.approx(.15)
+        app.lib.conn.execute("DELETE FROM lyrics")
+        app.lib.conn.commit()
+        asked.clear()
+        app.open_lyrics()
+        app._lyrics_follow()
+        assert _wait_until(app, lambda: not app._lyrics_asked, 5) and asked == ["Purple Tune"]
+    finally:
+        app.destroy()
+
+
+def test_other_lyrics_are_chosen_corrected_or_typed_in(make_app, tmp_path, monkeypatch):
+    from musiclib import lyrics
+
+    db = str(tmp_path / "t.db")
+    lib_ = Library(db)
+    a = lib_.upsert_track("Band", "Purple Tune", duration=200)
+    lib_.set_setting(lyrics.ONLINE, "1")
+    lib_.close()
+    monkeypatch.setattr(lyrics, "search", lambda artist, title: [
+        _result("Band", "Purple Tune", 300, text=PLAIN), _result("Band", "Purple Tune", 201)])
+    app = make_app(db)
+    try:
+        row = _row(app.lib, a)
+        f = app.find_lyrics(row)
+        assert _wait_until(app, lambda: len(f.items) == 2, 5)
+        app.update()
+        assert "kettle" in f.text.get("1.0", "end") and f.tree.set("0", "kind") == "with times"  # the one that fits is first
+        assert "+100 s" in f.tree.set("1", "length")
+        f.text.insert("1.0", "Oh, ")
+        f.use()
+        got = lyrics.get(app.lib, a)
+        assert got["source"] == "yours" and got["timed"] and lyrics.parse(got["text"])[0][1].startswith("Oh, The kettle")
+        f = app.find_lyrics(row)
+        assert _wait_until(app, lambda: len(f.items) == 3, 5)  # the ones in use now are offered too
+        f.tree.selection_set("2")
+        app.update()
+        f.use()
+        assert tuple(lyrics.get(app.lib, a))[1:4] == (PLAIN, 0, "lrclib")
+        f = app.find_lyrics(row)
+        f.none()
+        assert lyrics.get(app.lib, a)["source"] == "none" and not app._lyrics_look(row)
+
+        app.lyrics_all_window()
+        app.lyrics_all_window()  # once only
+        w = app._lyrics_all_win
+        assert str(w["go"]["state"]) == "disabled" and "0 of your 0 songs" in w["said"].get()
+        w["win"].destroy()
+        app.update()
+        assert app._lyrics_all_win is None
+    finally:
+        app.destroy()

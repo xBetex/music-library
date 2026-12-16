@@ -6,6 +6,7 @@ Terms are separated by spaces (quote values containing spaces); all terms must m
   favourite                       marked with the heart
   artist:daft  title:"one more"   substring match (accents and case ignored); bare words match artist+title
   album:transa  genre:rock        the same, in the album or genre its file says
+  lyrics:"some words"             songs whose lyrics have these words, one after the other
   year:1972  year:1990..1999      the year its file says; also year:>=2020
   playlist:psy  owner:john        in a playlist whose name / owner contains the text
   playlists:>=3                   number of playlists the track is in
@@ -14,7 +15,7 @@ Terms are separated by spaces (quote values containing spaces); all terms must m
   played:>90d  unplayed:90d       last played more than 90 days ago, or never
   added:<30d                      added to the library in the last 30 days
   duration:>300  duration:2:30..4:00   length in seconds or m:ss
-  has:spotify  has:youtube  has:file  has:album  has:year  has:genre   (also -has:file etc.)
+  has:spotify  has:youtube  has:file  has:album  has:year  has:genre  has:lyrics   (also -has:file etc.)
   -term                           negate any term, e.g. -playlist:2019
 
 Examples:  local artist:legiao unplayed:60d      |      playlists:>=3 -has:file      |      added:<14d orphan
@@ -23,6 +24,7 @@ import re
 import shlex
 import time
 
+from . import lyrics
 from .normalize import norm
 
 DAY = 86400.0
@@ -72,6 +74,13 @@ class Context:
         self.lib = lib
         self.now = now or time.time()
         self._membership = None
+        self._lyrics = {}
+
+    def lyrics(self, words=None):
+        """Ids of the songs whose lyrics have these words; of all with lyrics when there are none."""
+        if words not in self._lyrics:
+            self._lyrics[words] = lyrics.having(self.lib) if words is None else lyrics.with_words(self.lib, words)
+        return self._lyrics[words]
 
     @property
     def membership(self):
@@ -113,6 +122,8 @@ def _compile_term(term):
     nv = norm(value)
     if key in ("artist", "title", "album", "genre"):
         fn = lambda r, c: nv in norm(r[key] or "")
+    elif key == "lyrics":
+        fn = lambda r, c: r["id"] in c.lyrics(value)
     elif key == "year":
         cmp_ = _comparator(value)
         fn = lambda r, c: cmp_(int(r["year"]) if str(r["year"] or "").isdigit() else None)
@@ -143,12 +154,14 @@ def _compile_term(term):
     elif key == "duration":
         cmp_ = _comparator(value, "duration")
         fn = lambda r, c: cmp_(r["duration"])
+    elif key == "has" and value.lower() == "lyrics":
+        fn = lambda r, c: r["id"] in c.lyrics()
     elif key == "has":
         what = value.lower()
         col = {"spotify": "spotify_url", "youtube": "youtube_url", "file": "local_path", "local": "local_path",
                "album": "album", "year": "year", "genre": "genre"}.get(what)
         if not col:
-            raise ValueError(f"has:{value} - use spotify, youtube, file, album, year or genre")
+            raise ValueError(f"has:{value} - use spotify, youtube, file, album, year, genre or lyrics")
         fn = lambda r, c: bool(r[col])
     else:
         raise ValueError(f"unknown term '{key}:' (see `musiclib smart-help`)")

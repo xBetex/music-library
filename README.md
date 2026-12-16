@@ -34,6 +34,8 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` or `favourite year:1970..1979` that stay up to date.
 - **Edit details**: title, artist, album, year, genre and track number of one song or many at once, in the library and in
   the files' tags, with undo.
+- **Lyrics** that follow the song, from its file or from lrclib.net if you allow it, and songs found by words you remember
+  from them.
 - **Mini player**, on top of other windows if you like, and **notifications** when the song changes.
 - **Favourites**: a heart on the songs you like best, and a playlist of them.
 - **Check files**: finds second copies of a song, low quality files and damaged ones, and downloads songs again without losing the file you have.
@@ -113,7 +115,7 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 
 ### The song list
 - **Filter** by playlist (or ★ smart playlist), owner and *All / Local / Missing*. The *Playlist* and *Owner* boxes (`Ctrl+P`, `Ctrl+O`) open a list to type in: it finds playlists by name or by owner, and shows how many songs each has. The × in a box clears it.
-- **Search** by artist, title, album, playlist or owner: every word you type, in any order, accents and case ignored (*legiao tempo* finds *Legião Urbana - Tempo Perdido*).
+- **Search** by artist, title, album, playlist or owner: every word you type, in any order, accents and case ignored (*legiao tempo* finds *Legião Urbana - Tempo Perdido*). `lyrics:` before words you remember from a song looks in the lyrics instead ([more](#lyrics)).
 - **Columns**: click a heading to sort (an arrow shows which column and which way), drag it to move the column, and right-click it to choose the columns (album, year, duration, date added, file path...). *Reset columns* in that menu brings back the usual ones. Album, year and track number come from the files' tags, read in the background.
 - **Play**: double-click a song. One with no local file opens its Spotify/YouTube link instead.
 - **Favourites**: `Ctrl+D`, the right-click menu or the heart in the player bar marks songs with a ♥. The **♥ Favourites** page (`Ctrl+5`) lists them, with a search and filters of its own; the smart playlist *Favourites*, made with the first one, is there for exporting or sharing them.
@@ -170,8 +172,18 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 - **Notifications** (Windows): *View > Notify me when the song changes* shows the song and its cover in a notification, without a sound, while another program is in use.
 - *Player > Audio output* picks the speakers or headphones.
 - **Tray**: the close button hides the window and the music keeps playing. Click the tray icon to bring it back, or right-click it for play/pause, next, previous, random pick and Quit. *View > Close button hides the window to the tray* turns this off.
-- **Taskbar buttons** (Windows): rest the mouse on musiclib's taskbar button and the preview of the window has previous, play/pause, next and mute under it, also while the window is minimised. With the window in the tray there is no taskbar button; use the tray icon's menu.
+- **Taskbar buttons** (Windows): rest the mouse on musiclib's taskbar button and the preview of the window has previous, play/pause, next, a random pick (the dice) and mute under it, also while the window is minimised. With the window in the tray there is no taskbar button; use the tray icon's menu.
 - **It carries on where you left off**: the window's size and place, the playlist and filters, Shuffle and Repeat, and the queue, with the song that was playing cued where it stopped (press Play). This is saved every half minute too, so a power cut loses little.
+
+### Lyrics
+![The lyrics window](docs/screenshot-lyrics.png)
+
+The *Lyrics* tab on the right shows the words of the song playing. The *Lyrics* button in the player bar (or `Ctrl+L`) opens them in a larger window, which can stay on top of other windows, beside the mini player too.
+- **With times**, the line being sung stands out and a click on a line goes there. If the lines come too late or too soon, *−* and *+* move them for that song. Lyrics without times show as plain text.
+- **Where they come from**: first the song's own file, or an `.lrc` file with the same name beside it. Tick *Look online* (*Online* in the tab) to have the others looked for at [lrclib.net](https://lrclib.net), a free site that needs no account. This is **off until you turn it on**, because the artist and title of the song are sent there. What is found is kept in your library, so it works offline afterwards; your music files are not changed.
+- **Wrong or missing?** *Find others...* (*Find...* in the tab, or right-click a song > *Lyrics...*) shows everything the site has, with each recording's length, and lets you search by another name, correct the text or paste your own.
+- **Find a song by its words**: type `lyrics:` and the words you remember, in the order they are sung, in the search box. It looks in the lyrics your library has.
+- ***Library > Get lyrics for all songs...*** looks for all that are missing, one song at a time: about half an hour per 1,000 songs. You can go on using the app, stop it, and go on another day.
 
 ### Downloading and deleting files
 - *Download > Download missing...* lists the missing songs and lets you tick which to fetch.
@@ -206,6 +218,7 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 | `Ctrl+P` / `Ctrl+O` | choose the playlist / the owner the song list shows: type part of the name, `Enter` picks |
 | `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
 | `Ctrl+E` | edit the details of the selected songs, or of the highlighted albums' or folder's |
+| `Ctrl+L` | the lyrics of the song playing |
 | `Ctrl+M` | the mini player, and back |
 | Media player key | opens musiclib, or brings its window back, once *Player > The keyboard's media player key opens musiclib* is ticked (Windows) |
 | Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
@@ -229,11 +242,12 @@ A query is a list of terms separated by spaces; all must match. Quote values con
 | `favourite` | marked with the heart |
 | `artist:x`, `title:x`, bare words | substring match, accents and case ignored |
 | `album:x`, `genre:x` | the same, in the album or genre the song's file says |
+| `lyrics:"some words"` | these words, one after the other, in the song's lyrics |
 | `year:1972`, `year:1990..1999`, `year:>=2020` | the year its file says |
 | `playlist:x`, `owner:x` | in a playlist whose name / owner contains `x` |
 | `playlists:>=3`, `plays:0`, `duration:>300` | numeric comparisons (`>`, `>=`, `<`, `<=`, `=`, `a..b`); durations also as `3:30` |
 | `played:<7d`, `unplayed:90d`, `added:<30d` | ages with `h`, `d`, `w`, `mo`, `y`; never-played tracks count as infinitely old |
-| `has:spotify`, `has:youtube`, `has:file`, `has:album`, `has:year`, `has:genre` | what the track has |
+| `has:spotify`, `has:youtube`, `has:file`, `has:album`, `has:year`, `has:genre`, `has:lyrics` | what the track has |
 
 ```bash
 musiclib smart-save "Fresh" "local plays:0 added:<30d"
@@ -270,8 +284,9 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `pick.py`, `smart.py`, `player.py` — shuffle, smart playlists, playback (pygame mixer).
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
+- `lyrics.py` — lyrics in files, on lrclib.net and in the library, and their times.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `youtube_sign_in.py` (the sign-in window), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `lyrics_window.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `youtube_sign_in.py` (the sign-in window), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows); `player_key.py` — the keyboard key that opens the media player.
 
