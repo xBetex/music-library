@@ -3,11 +3,14 @@ import base64
 import json
 import os
 import re
+import time
+from email.utils import parsedate_to_datetime
 
 import requests
 from requests.adapters import HTTPAdapter, Retry
 
-
+GONE = "Spotify does not show this playlist: it was deleted or made private"
+EMBED_HOLDS = 100  # songs on the small page made for showing a playlist on other sites
 
 _SPOTIFY_PUBLIC_HEADERS = {
     "User-Agent": (
@@ -20,17 +23,42 @@ _SPOTIFY_PUBLIC_HEADERS = {
 }
 
 
+class RateLimited(ValueError):
+    """Spotify asked for a break (HTTP 429). `wait`: for how many seconds, if it said."""
+
+    def __init__(self, wait=None):
+        self.wait = wait
+        how_long = f"{round(wait / 60)} min" if wait and wait >= 90 else f"{round(wait)} s" if wait else "a while"
+        super().__init__(f"Spotify asks to wait {how_long}: too many of its pages were opened in a short time")
+
+
+def _retry_after(response):
+    """The seconds in a Retry-After header, which may also be a date; None if there is none."""
+    value = (response.headers.get("Retry-After") or "").strip()
+    if value.isdigit():
+        return int(value)
+    try:
+        return max(0, round(parsedate_to_datetime(value).timestamp() - time.time()))
+    except (TypeError, ValueError):
+        return None
+
+
 def _fetch_spotify_page(url):
     with requests.Session() as session:
         session.mount(
             "https://",
-            HTTPAdapter(max_retries=Retry(
+            HTTPAdapter(max_retries=Retry(  # not 429: that is for the caller to heed, not to knock again
                 total=3,
                 backoff_factor=1,
-                status_forcelist=[429, 502, 503, 504],
+                status_forcelist=[502, 503, 504],
+                respect_retry_after_header=False,
             )),
         )
         response = session.get(url, headers=_SPOTIFY_PUBLIC_HEADERS, timeout=20)
+        if response.status_code == 429:
+            raise RateLimited(_retry_after(response))
+        if response.status_code == 404:
+            raise ValueError(GONE)
         response.raise_for_status()
         return response.text
 
@@ -103,13 +131,14 @@ def scrape_profile(profile_url):
     return {"owner": owner, "total": max(total, len(playlists)), "playlists": playlists}
 
 
-def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
+def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks, cancel=None):
+    """(tracks, whether the end of the playlist was reached), read by scrolling through it in a hidden Microsoft Edge."""
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
         print(f"Playwright is unavailable; using only embedded playlist entries: {exc}")
-        return []
+        return [], False
 
     try:
         with sync_playwright() as playwright:
@@ -120,24 +149,28 @@ def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
                 browser = playwright.chromium.launch(**launch_options)
             except PlaywrightError as exc:
                 print(f"Could not launch a browser for the public playlist: {exc}")
-                return []
+                return [], False
 
             try:
                 page = browser.new_page()
-                page.goto(
+                response = page.goto(
                     playlist_url,
                     wait_until="domcontentloaded",
                     timeout=45000,
                 )
+                if response is not None and response.status == 429:
+                    raise RateLimited()
                 page.wait_for_selector(
                     '[data-testid="playlist-tracklist"]',
                     timeout=30000,
                 )
 
-                collected = {}
+                collected, seen = {}, set()
                 scroll_position = 0
                 max_scroll_steps = min(max(total_tracks + 20, 100), 2000)
                 for _ in range(max_scroll_steps):
+                    if cancel is not None and cancel.is_set():
+                        break
                     scroll_info = page.evaluate(
                         """position => {
                             const scroller = [...document.querySelectorAll('*')]
@@ -169,38 +202,42 @@ def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
                             const titleLink = links.find(link =>
                                 /\\/(track|episode)\\//.test(link.href)
                             );
-                            if (!titleLink) return null;
                             const index = row.innerText.trim().match(/^\\s*(\\d+)/);
+                            const position = index ? Number(index[1]) : null;
+                            if (!titleLink) return {position, title: null};  // a file of the owner's PC
                             const artists = links
                                 .filter(link => /\\/(artist|show)\\//.test(link.href))
                                 .map(link => link.innerText.trim())
                                 .filter(Boolean);
                             return {
-                                position: index ? Number(index[1]) : null,
+                                position,
                                 title: titleLink.innerText.trim(),
                                 artist: [...new Set(artists)].join(', '),
                                 url: titleLink.href
                             };
-                        }).filter(Boolean)"""
+                        })"""
                     )
                     for track in visible_tracks:
                         position = track["position"]
                         if position is None:
-                            position = max(collected, default=0) + 1
+                            position = max(seen, default=0) + 1
+                        seen.add(position)
+                        if track["title"] is None:
+                            continue
                         collected[position] = {
                             "title": track["title"],
                             "artist": track["artist"],
                             "url": track["url"],
                         }
 
-                    if len(collected) >= total_tracks:
+                    if len(seen) >= total_tracks:
                         break
 
                     if (
                         scroll_info["top"] + scroll_info["height"]
                         >= scroll_info["scrollHeight"] - 5
                     ):
-                        before_count = len(collected)
+                        before_count = len(seen)
                         page.wait_for_timeout(900)
                         latest_info = page.evaluate(
                             """() => {
@@ -220,7 +257,7 @@ def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
                             latest_info
                             and latest_info["top"] + latest_info["height"]
                             >= latest_info["scrollHeight"] - 5
-                            and len(collected) == before_count
+                            and len(seen) == before_count
                         ):
                             break
                         if latest_info:
@@ -229,15 +266,12 @@ def _scrape_playlist_tracks_in_browser(playlist_url, total_tracks):
 
                     scroll_position += 550
 
-                return [
-                    collected[position]
-                    for position in sorted(collected)
-                ]
+                return [collected[position] for position in sorted(collected)], len(seen) >= total_tracks
             finally:
                 browser.close()
     except PlaywrightError as exc:
         print(f"Could not read the full public Spotify playlist in a browser: {exc}")
-        return []
+        return [], False
 
 
 def _item_track(item_type, item_id, title, artist, seconds=None):
@@ -291,8 +325,26 @@ def _parse_item(item):
     return _item_track(item_type, item_id, title, artist, ms / 1000.0 if isinstance(ms, (int, float)) else None)
 
 
-def scrape_playlist_tracks(playlist_url):
-    """Return public track and episode metadata embedded in a Spotify playlist page."""
+def _embed_tracks(playlist_id):
+    """(the first EMBED_HOLDS songs of a playlist, how many entries they came from), from the small page other sites show it
+    with: one request, where the hidden browser makes a hundred. ([], 0) if that page is not what it used to be."""
+    state = _extract_spotify_initial_state(_fetch_spotify_page(f"https://open.spotify.com/embed/playlist/{playlist_id}"))
+    try:
+        items = state["props"]["pageProps"]["state"]["data"]["entity"]["trackList"]
+        tracks = []
+        for item in items:
+            kind, item_id = item["uri"].split(":")[1:3]
+            if kind in ("track", "episode") and item.get("title"):
+                tracks.append(_item_track(kind, item_id, item["title"], (item.get("subtitle") or "").replace("\xa0", " "),
+                                          (item.get("duration") or 0) / 1000.0))
+        return tracks, len(items)
+    except (KeyError, TypeError, ValueError):
+        return [], 0
+
+
+def read_playlist_page(playlist_url):
+    """What a playlist's page says, with one request: {"id", "name", "url", "owner", "total_tracks", "tracks" (the first 30
+    or so), "complete" (whether those are all)}. Raises ValueError for a playlist that is not there, RateLimited."""
     playlist_url = re.sub(r"[?#].*$", "", playlist_url.strip()).rstrip("/")
     match = re.fullmatch(
         r"https?://open\.spotify\.com/playlist/([^/]+)",
@@ -305,8 +357,9 @@ def scrape_playlist_tracks(playlist_url):
     playlist_id = match.group(1)
     state = _extract_spotify_initial_state(_fetch_spotify_page(playlist_url))
     entities = state.get("entities", {}).get("items", {})
-    playlist = entities.get(f"spotify:playlist:{playlist_id}", {})
-    content = playlist.get("content", {})
+    playlist = entities.get(f"spotify:playlist:{playlist_id}") or {}
+    if not playlist.get("name") and not playlist.get("content"):
+        raise ValueError(GONE)
     owner = (
         playlist.get("ownerV2", {})
         .get("data", {})
@@ -321,21 +374,38 @@ def scrape_playlist_tracks(playlist_url):
         if track:
             tracks.append(track)
 
-    total_tracks = content.get("totalCount", len(content_items))
-    if isinstance(total_tracks, int) and len(tracks) < total_tracks:
-        browser_tracks = _scrape_playlist_tracks_in_browser(
-            playlist_url,
-            total_tracks,
-        )
-        if len(browser_tracks) > len(tracks):
-            tracks = browser_tracks
-
+    total_tracks = content.get("totalCount")
+    if not isinstance(total_tracks, int):
+        total_tracks = len(content_items)
     return {
-        "name": playlist.get("name", "Unknown Playlist"),
+        "id": playlist_id,
+        "name": playlist.get("name") or "Unknown Playlist",
         "url": playlist_url,
         "owner": owner,
         "tracks": tracks,
         "total_tracks": total_tracks,
+        "complete": len(content_items) >= total_tracks,  # some entries may be no songs, such as files of the owner's PC
     }
+
+
+def read_the_rest(page, cancel=None):
+    """`page` (from read_playlist_page) with all its songs: from the small page when that holds them, else by scrolling
+    through the playlist in a hidden browser. "complete" says whether all were found."""
+    if page["complete"]:
+        return page
+    total = page["total_tracks"]
+    tracks, complete = [], False
+    if total <= EMBED_HOLDS:
+        tracks, entries = _embed_tracks(page["id"])
+        complete = entries >= total
+    if not complete and not (cancel is not None and cancel.is_set()):
+        more, complete = _scrape_playlist_tracks_in_browser(page["url"], total, cancel)
+        tracks = more if len(more) > len(tracks) else tracks
+    return {**page, "tracks": max(page["tracks"], tracks, key=len), "complete": complete}
+
+
+def scrape_playlist_tracks(playlist_url):
+    """A public playlist with all its songs, if they can be had (see read_the_rest)."""
+    return read_the_rest(read_playlist_page(playlist_url))
 
 

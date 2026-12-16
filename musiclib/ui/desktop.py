@@ -6,6 +6,8 @@ import tkinter as tk
 from .. import hotkeys, taskbar, tray
 from .common import _fmt
 
+NOTICE_AFTER = 900  # ms a song has to stay before a notification tells of it
+
 
 class Desktop:
     """Methods of gui.App for this part of the window; they run on the App and share its state."""
@@ -36,20 +38,23 @@ class Desktop:
             self._close()
 
     def hide_window(self):
-        self.withdraw()
+        self._front().withdraw()
         if not self._tray_told:
             self._tray_told = True
             self.tray.notify("musiclib is still running", "The music keeps playing. Click the tray icon to open the "
                              "window again, or right-click it to quit.")
 
     def show_window(self):
-        self.deiconify()
-        self.state("normal")
-        self.lift()
-        self.focus_force()
+        win = self._front()
+        win.deiconify()
+        if win is self:
+            win.state("zoomed" if self._window_zoomed else "normal")
+        win.lift()
+        win.focus_force()
 
     def toggle_window(self):
-        if self.state() == "withdrawn" or self.state() == "iconic" or not self.winfo_viewable():
+        win = self._front()
+        if win.state() in ("withdrawn", "iconic") or not win.winfo_viewable():
             self.show_window()
         else:
             self.hide_window()
@@ -73,6 +78,54 @@ class Desktop:
         if row is not None:
             text = ("" if state == "playing" else "(paused) ") + _fmt(row)
         self.tray.set_tooltip(text[:120])
+
+    # ---- notifications when the song changes ----
+    def _init_notices(self):
+        self.song_notices = tk.BooleanVar(value=self.lib.get_setting("song_notices", "0") == "1")
+        self._noticed = None       # the id of the song last told about
+        self._notice_after = None
+
+    def _toggle_notices(self):
+        on = self.song_notices.get()
+        if on and not self.tray.running:
+            self.song_notices.set(False)
+            return self.status.set("Notifications need musiclib's tray icon, which only Windows has")
+        self.lib.set_setting("song_notices", "1" if on else "0")
+        if on:
+            self.status.set("A notification will say what plays when the song changes, unless you are in musiclib's window")
+            if self.player.state == "playing":
+                self._tell_song(self.player.current)  # what they look like
+            else:
+                self.tray.notify("Notifications are on", "musiclib will say here what plays when the song changes.")
+        return None
+
+    def _notice_song(self, row, state):
+        """The player changed: if another song plays, tell so in a moment. Skipping through songs tells only of the one
+        stayed at; pausing, seeking and coming back to a song tell nothing new."""
+        if self._notice_after is not None:
+            self.after_cancel(self._notice_after)
+            self._notice_after = None
+        if state == "playing" and row["id"] != self._noticed:
+            self._notice_after = self.after(NOTICE_AFTER, lambda: self._tell_song_if_away(row["id"]))
+
+    def _tell_song_if_away(self, track_id):
+        self._notice_after = None
+        row = self.player.current
+        if row is None or row["id"] != track_id:
+            return
+        self._noticed = track_id
+        if self.song_notices.get() and self._away():
+            self._tell_song(row)
+
+    def _away(self):
+        """Is another program's window in use?"""
+        return not self.tk.call("focus")
+
+    def _tell_song(self, row):
+        self._noticed = row["id"]
+        album = " \u00b7 ".join(str(x) for x in (row["album"], row["year"]) if x)
+        self.tray.notify(row["title"], "\n".join(x for x in (row["artist"] or "Unknown artist", album) if x),
+                         self._cover_bytes(row["local_path"]) or b"")
 
     def _init_taskbar(self):
         self.taskbar = taskbar.Buttons(self, lambda action: self.q.put(("tray", action)))

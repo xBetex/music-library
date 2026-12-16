@@ -2,22 +2,28 @@
 from .normalize import track_key
 
 
+def is_spotify(url, source=None):
+    return "spotify.com" in url or (source or "").lower() == "spotify"
+
+
 def fetch_remote(url, source=None):
-    """Return (name, owner, tracks) from the live playlist. Source is guessed from the URL."""
-    if "spotify.com" in url or (source or "").lower() == "spotify":
+    """The live playlist: {"name", "owner", "tracks", "total" (songs it says it has), "complete" (whether "tracks" are all
+    of them)}. Source is guessed from the URL."""
+    if is_spotify(url, source):
         from .spotify_scrape import scrape_playlist_tracks
 
         pl = scrape_playlist_tracks(url)
-        return pl["name"], pl["owner"], pl["tracks"]
+        return {"name": pl["name"], "owner": pl["owner"], "tracks": pl["tracks"], "total": pl["total_tracks"],
+                "complete": pl.get("complete", True)}
     from .importers import read_youtube_playlist
 
     pl = read_youtube_playlist(url)
-    return pl["name"], pl["owner"], pl["tracks"]
+    return {"name": pl["name"], "owner": pl["owner"], "tracks": pl["tracks"], "total": pl["expected"], "complete": True}
 
 
-def diff_playlist(lib, name, remote_tracks):
-    """new: remote tracks not in the library playlist; gone: library rows no longer online;
-    missing: rows of the (updated) playlist without a local file.
+def diff_playlist(lib, name, remote_tracks, complete=True):
+    """new: remote tracks not in the library playlist; gone: library rows no longer online (unknown, so none, unless the
+    online playlist was read to its end); remote_total and library_total.
 
     Songs are compared as library tracks, so a song whose online spelling was merged into another track
     (dedupe, relink) still counts as the same song instead of showing up as new + gone."""
@@ -35,8 +41,9 @@ def diff_playlist(lib, name, remote_tracks):
             remote_ids.add(tid)
         if tid not in local_ids:
             new.append(t)
-    gone = [r for r in local_rows if r["id"] not in remote_ids]
-    return {"new": new, "gone": gone, "remote_total": len(remote_ids) + len(unknown), "library_total": len(local_rows)}
+    gone = [r for r in local_rows if r["id"] not in remote_ids] if complete else []
+    return {"new": new, "gone": gone, "remote_total": len(remote_ids) + len(unknown), "library_total": len(local_rows),
+            "read": len(remote_tracks)}
 
 
 def apply_diff(lib, name, diff, remove_gone=False, url=None, owner=None):

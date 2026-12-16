@@ -132,10 +132,13 @@ Se os downloads começarem a falhar, use **Download → Update yt-dlp…**: o Yo
 - A **busca** (campo *Search*) ignora acentos, maiúsculas e a ordem das palavras: *legiao tempo* acha *Legião Urbana - Tempo Perdido*. Ela procura no artista, no título, no álbum, nas playlists e nos donos, e roda quando você para de digitar (ou ao apertar **Enter**). **Ctrl + F** leva direto a ela.
 - **Filtrar por playlist ou dono**: as caixas **Playlist** e **Owner** (**Ctrl + P** e **Ctrl + O**) abrem uma lista em que você digita parte do nome. A de playlists também acha pelo dono e mostra quantas músicas cada uma tem. O **×** limpa o filtro.
 - **Favoritas**: **Ctrl + D**, o botão direito (*Add to favourites*) ou o coração ao lado dos botões do player marcam a música com ♥. Na primeira, o programa cria a playlist inteligente **★ Favourites**, com todas elas. A página **♥ Favourites** (**Ctrl + 5**) mostra só as favoritas, com busca e filtros próprios.
+- **Corrigir os dados de uma música**: botão direito → **Edit details…** (ou **Ctrl + E**) muda título, artista, álbum, ano, gênero e número da faixa, também dentro do arquivo, para os outros players verem. **Save and next song** (**Ctrl + Enter**) salva e passa para a próxima da lista. Com várias músicas selecionadas (ou pelo botão direito num álbum), o que você digitar vale para todas e o resto fica como está. **Library → Undo the last change of details** desfaz, enquanto o programa estiver aberto.
 - **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.
 - **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).
 - **Fechar a janela (X) não fecha o programa**: ele vai para a **bandeja do sistema** (perto do relógio) e a música continua. Clique no ícone da bandeja para abrir de novo; botão direito nele: tocar/pausar, próxima, anterior, aleatória e **Quit** (sair de verdade). Para o X fechar mesmo, desmarque **View → Close button hides the window to the tray**.
+- **Mini player**: o botão **Mini**, ao lado do volume (ou **Ctrl + M**), troca a janela grande por uma pequena, com capa, música e botões. O alfinete dela deixa a janela sempre por cima das outras, ou não; o quadradinho (ou **Ctrl + M**) volta à janela grande.
+- **Aviso quando a música muda**: marque **View → Notify me when the song changes…** e, enquanto você usa outro programa, uma notificação sem som mostra a música e a capa.
 - **Botões na barra de tarefas**: pare o mouse sobre o botão do musiclib na barra de tarefas e a miniatura da janela mostra anterior, tocar/pausar, próxima e mudo. Funciona também com a janela minimizada. O mudo fica ainda no alto-falante ao lado do volume; mexer no volume traz o som de volta.
 - Botão direito numa música → *Show in Explorer* abre a pasta dela com o arquivo selecionado.
 - **Álbuns e pastas**: no alto, ao lado de *Songs* e *Playlists*, as páginas **Albums** e **Folders** mostram a biblioteca por álbum e por pasta. Duplo clique abre na lista de músicas (**Show all songs** volta a todas). Em *Albums*, **Covers** troca a tabela por uma grade de capas; botão direito toca ou põe na fila. Álbuns com uma música só ficam de fora: marque **One-song albums** para vê-los (o filtro procura neles também).
@@ -179,6 +182,7 @@ As **teclas de mídia** do teclado (tocar/pausar, próxima, anterior, parar) tam
 - **Library → Find duplicates (by name)**: mostra músicas repetidas e pergunta antes de juntar.
 - **Library → Relink loose files…**: junta arquivos soltos que são, na verdade, músicas que já estão na biblioteca.
 - **Online → Update playlist from Spotify/YouTube…**: atualiza uma playlist importada com as novidades.
+- **Update all…**, na página *Playlists*: procura músicas novas em **todas** as playlists do Spotify e do YouTube e mostra a lista, para adicionar tudo ou só em algumas playlists. Para o Spotify não bloquear o seu computador, ele abre uma página por vez, com pausas (uns 6 minutos a cada 100 playlists). Dá para continuar usando o programa e para cancelar: da próxima vez ele continua de onde parou.
 - **View → Stats dashboard (opens in browser)**: abre uma página com gráficos da sua biblioteca.
 - **File → Export .m3u…**: exporta a playlist para outros players.
 - **View → Switch dark / light theme**: tema claro/escuro (a barra de menus, os menus e os de botão direito acompanham o tema; a barra de título também, no Windows 11).
@@ -197,7 +201,7 @@ Em **View → Show what I'm playing on Discord**. Na primeira vez ele pede um *A
 | O download falha dizendo que o `ffmpeg` não existe | Rode `winget install Gyan.FFmpeg`, feche e reabra o programa. |
 | O YouTube pede "confirm you're not a bot" | Use o terminal: `python -m musiclib download <pasta> --cookies-from-browser firefox` (precisa estar logado no YouTube no Firefox). |
 | A importação do Spotify falha | O Spotify às vezes muda a página. Confira se a playlist é pública e tente de novo mais tarde; atualize o programa (seção 7). |
-| A playlist importa incompleta (ex.: 30 de 33 músicas) | O Spotify só entrega as primeiras ~30 músicas na página; o resto é lido por um Edge invisível, via pacote `playwright`. Rode `pip install playwright` (ou `pip install -e .` de novo na pasta do programa), confirme que o **Microsoft Edge** está instalado e importe a playlist outra vez. |
+| A playlist importa incompleta (ex.: 100 de 133 músicas) | O Spotify só entrega as primeiras 100 músicas na página; o resto é lido por um Edge invisível, via pacote `playwright`. Rode `pip install playwright` (ou `pip install -e .` de novo na pasta do programa), confirme que o **Microsoft Edge** está instalado e importe a playlist outra vez. |
 | Não abre ao clicar duas vezes no `.bat` | Rode `python -m musiclib.gui` no PowerShell dentro da pasta e leia a mensagem de erro. |
 | Apareceu "Something went wrong" embaixo | O programa continua funcionando. **Help → Error log** abre os detalhes (arquivo `musiclib.log`), úteis para pedir ajuda. |
 | Os downloads pararam de funcionar (erro 403) | **Download → Update yt-dlp…** e, se ele pedir, feche e abra o programa. |

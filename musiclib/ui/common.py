@@ -21,6 +21,9 @@ PRESETS = [
     ("Played a lot, but not lately", "plays:>=3 unplayed:90d"),
     ("In no playlist", "orphan"),
     ("In 3+ playlists, no file yet", "playlists:>=3 missing"),
+    ("On disk, no album", "local -has:album"),
+    ("On disk, no year", "local -has:year"),
+    ("On disk, no genre", "local -has:genre"),
     ("Short and sweet (under 3 min, on disk)", "local duration:<180"),
 ]
 
@@ -49,7 +52,7 @@ def _import_summary(r, kind):
     got, want = r.get("tracks") or 0, r.get("expected") or 0
     text = f"Imported '{r.get('playlist')}': {got} of {want} songs." if want else f"Imported '{r.get('playlist')}': {got} songs."
     if kind == "spotify" and want and got < want:
-        text += ("\n\nSpotify only hands over the first ~30 songs of a playlist on a plain page read; the rest is read "
+        text += ("\n\nSpotify only hands over the first 100 songs of a playlist on a plain page read; the rest is read "
                  "with a hidden Edge window through the 'playwright' package.\nInstall it (pip install playwright) and "
                  "make sure Microsoft Edge is installed, then import this playlist again.")
     return text
@@ -57,6 +60,15 @@ def _import_summary(r, kind):
 
 def _fmt(r):
     return f"{r['artist']} - {r['title']}" if r["artist"] else r["title"]
+
+
+def jump_to_click(scale):
+    """A click beside the handle takes it there, ready to be dragged on (ttk's own click only moves it by one)."""
+    def press(event):
+        scale.tk.call("ttk::scale::Jump", scale, event.x, event.y)
+        return "break"
+
+    scale.bind("<ButtonPress-1>", press, add="+")
 
 
 def _eta(sec):

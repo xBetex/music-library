@@ -8,8 +8,9 @@ from tkinter import messagebox, ttk
 
 from .. import pick
 from .. import player as audio
-from .common import SESSION_EVERY, COVER, _fmt, _mmss
+from .common import SESSION_EVERY, COVER, _fmt, _mmss, jump_to_click
 from .favourites import HOLLOW
+from .tooltip import tooltip
 
 SOUND, MUTED = "\U0001F50A", "\U0001F507"  # speakers
 
@@ -65,10 +66,19 @@ class Playing:
                    command=self._cycle_repeat).pack(side="left", padx=4)
         self.mute_btn = ttk.Button(extra, text=SOUND, style="Tool.TButton", width=3, command=self.toggle_mute)
         self.mute_btn.pack(side="left", padx=(8, 2))
-        self.vol = ttk.Scale(extra, from_=0, to=1, orient="horizontal", length=90, command=self._volume_moved)
-        self.vol.set(self.player.volume)
+        self.vol_var = tk.DoubleVar(value=self.player.volume)
+        self.vol = ttk.Scale(extra, from_=0, to=1, orient="horizontal", length=90, variable=self.vol_var,
+                             command=self._volume_moved)
         self.vol.pack(side="left")
-        self.vol.bind("<ButtonRelease-1>", lambda e: self.lib.set_setting("volume", f"{self.player.volume:.2f}"))
+        self.vol.bind("<ButtonRelease-1>", self._save_volume)
+        for slider in (self.seek, self.vol):
+            jump_to_click(slider)
+        mini = ttk.Button(extra, text="Mini", width=5, style="Side.TButton", command=self.open_mini)
+        mini.pack(side="left", padx=(12, 0))
+        tooltip(mini, "The mini player, in place of this window (Ctrl+M)", self)
+
+    def _save_volume(self, _event=None):
+        self.lib.set_setting("volume", f"{self.player.volume:.2f}")
 
     def toggle_mute(self):
         self._set_muted(not self.player.muted)
@@ -78,6 +88,7 @@ class Playing:
         self.player.set_muted(on)
         self.mute_btn.configure(text=MUTED if on else SOUND)
         self._taskbar_follow()
+        self._mini_follow()
 
     def _volume_moved(self, value):
         self.player.set_volume(float(value))
@@ -132,6 +143,11 @@ class Playing:
             self.player.seek(self.seek_var.get())
 
     def _player_changed(self, row, state):
+        self._show_playing(row, state)
+        self._mini_follow()
+        self._notice_song(row, state)
+
+    def _show_playing(self, row, state):
         self._tray_tooltip(row, state)
         self._media_keys_follow(state)
         self._taskbar_follow()
@@ -247,7 +263,7 @@ class Playing:
         playlist, owner = self._songs_filters()
         values = {"window": self._window_geometry, "window_zoomed": "1" if self._window_zoomed else "0",
                   "shuffle": "1" if self.player.shuffle else "0", "repeat": self.player.repeat,
-                  "playlist": playlist, "owner": owner,
+                  "playlist": playlist, "owner": owner, "mini_window": self._mini_geometry,
                   "session": json.dumps(self.player.snapshot(), separators=(",", ":"))}
         changed = {k: v for k, v in values.items() if self._session_saved.get(k) != v}
         if not changed:

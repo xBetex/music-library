@@ -7,6 +7,7 @@ unsupported so the caller can hand them to the system player.
 import os
 import random
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -164,6 +165,13 @@ class Player:
         if self._extra is not None:
             return self._extra
         return self.queue[self.index] if 0 <= self.index < len(self.queue) else None
+
+    @property
+    def state(self):
+        """What on_change last said: "playing", "paused", "cued" (put back from last time, not loaded yet) or "stopped"."""
+        if self.current is None:
+            return "stopped"
+        return "cued" if self._cued is not None else "paused" if self.paused else "playing"
 
     # -- up next ---------------------------------------------------------------------
     def add_next(self, rows):
@@ -449,6 +457,38 @@ class Player:
             except Exception:  # older pygame without unload(): stop() is the most it can do
                 pass
         return True
+
+    @contextmanager
+    def released(self, paths):
+        """Inside `with`, none of these files is open: the one playing, which Windows lets nobody write to, is closed and
+        afterwards carries on from the same spot."""
+        row = self.current
+        if row is None or row["local_path"] not in paths or self._cued is not None or not self._ready:
+            yield
+            return
+        pos, was_paused, counted = self.position(), self.paused, self._counted
+        music = self._mixer().music
+        music.stop()
+        if hasattr(music, "unload"):  # pygame 2
+            music.unload()
+        try:
+            yield
+        finally:
+            self._resume_at(pos, was_paused, counted)
+
+    def swap_rows(self, rows_by_id):
+        """The library changed these songs ({id: row}): show them as they are now, in the queue and as the current one.
+        True if one of them was here."""
+        hit = False
+        for rows in (self.queue, self.up_next):
+            for i, r in enumerate(rows):
+                if r["id"] in rows_by_id:
+                    rows[i], hit = rows_by_id[r["id"]], True
+        if self._extra is not None and self._extra["id"] in rows_by_id:
+            self._extra, hit = rows_by_id[self._extra["id"]], True
+        if hit:
+            self.on_queue()
+        return hit
 
     def seek(self, seconds):
         row = self.current

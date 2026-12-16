@@ -62,12 +62,13 @@ def unread_details(lib):
 
 def save_details(lib, found):
     """Keep what read_details found: [(track id, file, album, year, track number, genre, duration)]. A file that says
-    nothing takes nothing away, and a song whose file changed meanwhile is left for the next time."""
+    nothing takes nothing away, and a song whose file changed meanwhile is left for the next time. One read already stays as it
+    is: its details may have been edited since (details.edit)."""
     with lib.tx():
         lib.conn.executemany(
             "UPDATE tracks SET album=COALESCE(?,album), year=COALESCE(?,year), "
             "track_no=COALESCE(?,track_no), genre=COALESCE(?,genre), duration=COALESCE(duration,?), "
-            "tags_path=local_path WHERE id=? AND local_path=?",
+            "tags_path=local_path WHERE id=? AND local_path=? AND local_path IS NOT tags_path",
             [(album, year, number, genre, length, tid, path) for tid, path, album, year, number, genre, length in found])
 
 

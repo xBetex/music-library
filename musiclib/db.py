@@ -64,7 +64,9 @@ CREATE TABLE IF NOT EXISTS playlists(
     name TEXT NOT NULL UNIQUE,
     url TEXT,
     source TEXT,
-    owner TEXT
+    owner TEXT,
+    checked_at REAL,      -- when it was last seen that the library has all of the online playlist, and how many songs
+    online_total INTEGER  -- that had then (update_all.py)
 );
 CREATE TABLE IF NOT EXISTS playlist_tracks(
     playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -152,6 +154,10 @@ class Library:
         for col, decl in _TRACK_MIGRATIONS.items():
             if col not in have:
                 self.conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {decl}")
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(playlists)")}
+        for col, decl in (("checked_at", "REAL"), ("online_total", "INTEGER")):
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE playlists ADD COLUMN {col} {decl}")
         # files whose tags were read by a version that took less from them are read again. A mark of its own, not "is the
         # genre column new?": an older version may go on reading them after this one has added the column
         if self.get_setting("details_read") != DETAILS_READ:
@@ -212,6 +218,38 @@ class Library:
         if row is None:
             row = self.conn.execute("SELECT track_id FROM track_aliases WHERE key=?", (key,)).fetchone()
         return row[0] if row else None
+
+    _EDITABLE = ("title", "artist", "album", "year", "genre", "track_no")
+
+    def _edit_key(self, track_id, changes):
+        row = self.conn.execute("SELECT * FROM tracks WHERE id=?", (track_id,)).fetchone()
+        artist, title = ((changes.get(f, row[f]) or "").strip() for f in ("artist", "title"))
+        if not title:
+            raise ValueError("a song needs a title")
+        return row, track_key(artist, title)
+
+    def check_edit(self, track_id, changes):
+        """Raise ValueError if edit_track could not make these changes: the library has one song per artist and title."""
+        row, key = self._edit_key(track_id, changes)
+        if key != row["key"] and self.track_id_for_key(key) not in (None, track_id):
+            raise ValueError("The library already has another song with this artist and title. If they are the same song, "
+                             "Library > Find duplicates (by name) can make them one.")
+
+    def edit_track(self, track_id, changes, remember=True):
+        """Change a song's title, artist, album, year, genre or track_no. Its old artist and title go on meaning this song
+        (unless `remember` is False), so updating a playlist that has the old spelling does not add it a second time.
+        Returns the values it had."""
+        assert set(changes) <= set(self._EDITABLE)
+        self.check_edit(track_id, changes)
+        row, key = self._edit_key(track_id, changes)
+        with self.tx():
+            if key != row["key"]:
+                self.conn.execute("DELETE FROM track_aliases WHERE key=?", (key,))
+                if remember:
+                    self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (row["key"], track_id))
+            sets = "".join(f", {f}=?" for f in changes)
+            self.conn.execute(f"UPDATE tracks SET key=?{sets} WHERE id=?", (key, *changes.values(), track_id))
+        return {f: row[f] for f in changes}
 
     def track_id(self, artist, title):
         return self.track_id_for_key(track_key(artist or "", title or ""))
@@ -375,6 +413,12 @@ class Library:
     def playlist_id(self, name):
         row = self.conn.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
         return row["id"] if row else None
+
+    def mark_checked(self, name, online_total, when=None):
+        """The library has every song of this online playlist, which has `online_total` of them (update_all.py)."""
+        with self.tx():
+            self.conn.execute("UPDATE playlists SET checked_at=?, online_total=? WHERE name=?",
+                              (when or time.time(), online_total, name))
 
     def playlist_summaries(self):
         """One row per playlist, by name: name, source, owner, url, songs, local (songs with a file), seconds (their

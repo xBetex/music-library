@@ -74,6 +74,8 @@ def import_spotify(lib, url) -> dict:
     pl = scrape_playlist_tracks(url)
     name = _free_name(lib, pl["name"], pl["url"])
     n = lib.add_playlist(name, pl["tracks"], url=pl["url"], source="Spotify", owner=pl["owner"])
+    if pl.get("complete"):
+        lib.mark_checked(name, pl["total_tracks"])
     return {"playlist": name, "tracks": n, "expected": pl["total_tracks"]}
 
 
@@ -163,4 +165,5 @@ def import_youtube(lib, url) -> dict:
     pl = read_youtube_playlist(url)
     name = _free_name(lib, pl["name"], url)
     n = lib.add_playlist(name, pl["tracks"], url=url, source="YouTube", owner=pl["owner"])
+    lib.mark_checked(name, pl["expected"])
     return {"playlist": name, "tracks": n, "expected": pl["expected"]}

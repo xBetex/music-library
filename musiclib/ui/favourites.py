@@ -90,11 +90,12 @@ class Favourites:
         row = self.player.current
         self.heart_btn.configure(text=HEART if row is not None and row["id"] in self._favourites else HOLLOW,
                                  state="disabled" if row is None else "normal")
+        self._mini_follow()
 
     def _favourite_key(self, event):
         """Ctrl+D: the songs selected in the song list, or else the one playing."""
         if isinstance(event.widget, tk.Text):
             return None
-        rows = self._selected_rows() if self.view.get() in ("songs", "favourites") else []
+        rows = self._selected_rows() if self.view.get() in ("songs", "favourites") and not self.mini else []
         self.toggle_favourite(rows or [r for r in [self.player.current] if r is not None])
         return "break"

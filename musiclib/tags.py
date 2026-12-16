@@ -40,6 +40,50 @@ def write_tags(path, artist, title, overwrite=False):
     return written
 
 
+def change(path, values):
+    """Change tags of one file and leave its others alone. `values(now)` gives {tag: text, a list of texts, or None to
+    take it out}; `now(tag)` is the first text that tag has in the file ("" without one). The names are mutagen's easy
+    ones: title, artist, album, date, genre, tracknumber, discnumber.
+
+    Returns what those tags were, {tag: list or None}, which given back to this function undoes it; None when this kind
+    of file has no tags that can be written (wav). Raises OSError or mutagen's error when the file cannot be read or written."""
+    import mutagen
+    from mutagen.easyid3 import EasyID3
+    from mutagen.id3 import ID3, ID3NoHeaderError
+
+    path, mp3 = str(path), Path(path).suffix.lower() == ".mp3"
+    if mp3:
+        try:
+            f = EasyID3(path)
+        except ID3NoHeaderError:
+            f = EasyID3()
+    else:
+        f = mutagen.File(path, easy=True)
+        if f is None or isinstance(f.tags, ID3):
+            return None
+        if f.tags is None:
+            try:
+                f.add_tags()
+            except Exception:
+                return None
+            if isinstance(f.tags, ID3):
+                return None
+    read = lambda tag: [str(v) for v in f.get(tag) or []] or None  # noqa: E731
+    was = {}
+    for tag, value in values(lambda tag: (read(tag) or [""])[0]).items():
+        value = [value] if isinstance(value, str) else value or None
+        was[tag] = read(tag)
+        if value == was[tag]:
+            continue
+        if value:
+            f[tag] = value
+        elif was[tag] is not None:
+            del f[tag]
+    if any(read(tag) != old for tag, old in was.items()):
+        f.save(path) if mp3 else f.save()
+    return was
+
+
 def tag_library(lib, playlist=None, overwrite=False, apply=False, progress=None, on_count=None, cancel=None):
     """Compare each local file's tags with the library. Returns (to_change, changed) lists of
     (track row, fields). With apply=False nothing is written (preview)."""

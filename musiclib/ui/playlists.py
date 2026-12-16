@@ -3,8 +3,15 @@ has), updating imported ones from Spotify or YouTube, and smart playlists."""
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .. import files, menus, smart, sync
+from .. import files, menus, smart, sync, update_all
 from .common import SMART, PRESETS, _fmt
+from .side_scroll import SideScroll
+
+
+def _minutes(playlists):
+    """About how long looking at so many playlists takes."""
+    n = max(1, round(playlists * update_all.SECONDS_EACH / 60))
+    return f"about {n} minute{'s' * (n != 1)}"
 
 
 class Playlists:
@@ -60,6 +67,8 @@ class Playlists:
         marked = self._favourites.issuperset(r["id"] for r in rows)
         m.add_command(label="Remove from favourites" if marked else "Add to favourites", accelerator="Ctrl+D",
                       command=lambda: self.toggle_favourite(rows))
+        m.add_command(label="Edit details..." if len(rows) == 1 else f"Edit details of {len(rows)} songs...",
+                      accelerator="Ctrl+E", command=lambda: self.edit_details(rows))
         pl = self._playlist_arg()
         if pl and self.lib.is_manual(pl):
             m.add_command(label=f"Remove from '{pl}'", command=lambda: self.remove_from_playlist(rows))
@@ -273,9 +282,105 @@ class Playlists:
                     lambda lib, log: sync.fetch_remote(url, source),
                     on_done=lambda res: self._update_dialog(name, url, res))
 
+    # ---- all of them ----
+    def update_all_playlists(self, names=None):
+        """Look online for new songs in every playlist that has a link, or in these, after saying how long that takes."""
+        rows = update_all.candidates(self.lib, names)
+        if not rows:
+            return messagebox.showinfo("Check for new songs", "None of these playlists has a Spotify or YouTube link.")
+        due = update_all.not_recent(rows)
+        if due and len(due) < len(rows):
+            answer = messagebox.askyesnocancel(
+                "Check for new songs", f"{len(rows) - len(due)} of the {len(rows)} playlists had nothing new less than 12 "
+                f"hours ago.\n\nLook only at the other {len(due)} ({_minutes(len(due))})?\n\nNo looks at all {len(rows)} "
+                f"({_minutes(len(rows))}).")
+            if answer is None:
+                return None
+            rows = due if answer else rows
+        elif not messagebox.askokcancel(
+                "Check for new songs", f"Look online for new songs in {len(rows)} playlist(s)?\n\nOne page is opened at a "
+                f"time, with a pause after each, so that Spotify does not block this computer: {_minutes(len(rows))}, more "
+                "if many of them changed. Music and the rest of musiclib go on meanwhile, except downloads, scans and "
+                "other background work. Cancel, in the status bar, keeps what was found so far.\n\n"
+                "Nothing is added before you say so."):
+            return None
+        return self.run_bg("Checking playlists",
+                           lambda lib, job: update_all.check(lib, rows, job.count, job.cancel, job),
+                           on_done=lambda res: self._update_all_window(res), cancellable=True)
+
+    def _update_all_window(self, res):
+        """What the check found: the playlists that changed, each with its songs, to add all at once or some."""
+        text = update_all.summary(res)
+        self.status.set(text)
+        changed = sorted(res["changed"], key=lambda d: (-len(d["new"]), d["name"].lower()))
+        if not changed and not res["failed"]:
+            return messagebox.showinfo("Check for new songs", text)
+        win = self._toplevel("New songs in your playlists", "860x600")
+        ttk.Label(win, text=text, padding=(12, 10, 12, 6), wraplength=830).pack(fill="x")
+        bar = ttk.Frame(win, padding=(12, 8, 12, 12))
+        bar.pack(side="bottom", fill="x")
+        remove = tk.BooleanVar(value=False)
+        gone = sum(len(d["gone"]) for d in changed)
+        if gone:
+            ttk.Checkbutton(win, variable=remove, text=f"Also take out of the playlists the {gone} song(s) no longer online "
+                            "(they stay in the library)").pack(side="bottom", anchor="w", padx=12)
+        body = ttk.Frame(win, padding=(12, 0))
+        body.pack(fill="both", expand=True)
+        tv = ttk.Treeview(body, columns=("new", "gone", "online"), show="tree headings", selectmode="extended")
+        for col, head, width in (("#0", "Playlist", 520), ("new", "New", 70), ("gone", "Gone", 70), ("online", "Online", 80)):
+            tv.heading(col, text=head)
+            tv.column(col, width=width, stretch=col == "#0", anchor="w" if col == "#0" else "e")
+        sb = SideScroll(body, tv.yview, lambda: self.p)
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        tv.tag_configure("gone", foreground=self.p["fg2"])
+        tv.tag_configure("new", foreground=self.p["accent"])
+        lists = {}  # row -> what was found in that playlist
+        for d in changed:
+            iid = tv.insert("", "end", text=d["name"], values=(len(d["new"]) or "", len(d["gone"]) or "", d["online"]),
+                            open=len(changed) <= 5)
+            lists[iid] = d
+            for t in d["new"]:
+                tv.insert(iid, "end", text="+  " + _fmt({"artist": t.get("artist", ""), "title": t["title"]}), tags="new")
+            for r in d["gone"]:
+                tv.insert(iid, "end", text="\u2212  " + _fmt(r) + "   (no longer online)", tags="gone")
+        if res["failed"]:
+            top = tv.insert("", "end", text=f"Could not be read ({len(res['failed'])})", open=not changed, tags="gone")
+            for name, why in res["failed"]:
+                tv.insert(top, "end", text=f"{name}: {why}", tags="gone")
+
+        def add(picked):
+            if self.busy:
+                return messagebox.showinfo("Busy", "Another task is still running.", parent=win)
+            take_out = remove.get()  # here: a thread may not ask the window
+            win.destroy()
+            return self.run_bg("Adding new songs",
+                               lambda lib, job: update_all.apply(lib, picked, take_out, job.count, job.cancel),
+                               on_done=lambda r: self.status.set(
+                                   f"Added {r['added']} song(s) to {r['playlists']} playlist(s)"
+                                   + (f", took out {r['removed']}" if r["removed"] else "")
+                                   + ". Show: Missing lists the ones without a file."), cancellable=True)
+
+        def highlighted():
+            return [lists[i] for i in dict.fromkeys(tv.parent(i) or i for i in tv.selection()) if i in lists]
+
+        def follow(_e=None):
+            some.configure(state="normal" if highlighted() else "disabled")
+
+        n = sum(len(d["new"]) for d in changed)
+        ttk.Button(bar, text=f"Add all {n} new songs" if n else "Update these playlists", style="Accent.TButton",
+                   state="normal" if changed else "disabled", command=lambda: add(changed)).pack(side="left")
+        some = ttk.Button(bar, text="Only the playlists highlighted", command=lambda: add(highlighted()))
+        some.pack(side="left", padx=8)
+        ttk.Button(bar, text="Close", command=win.destroy).pack(side="right")
+        win.bind("<Escape>", lambda e: win.destroy())
+        tv.bind("<<TreeviewSelect>>", follow)
+        follow()
+        return win
+
     def _update_dialog(self, name, url, remote):
-        r_name, r_owner, tracks = remote
-        d = sync.diff_playlist(self.lib, name, tracks)
+        d = sync.diff_playlist(self.lib, name, remote["tracks"], remote["complete"])
         win = self._toplevel(f"Update '{name}'", "900x600")
         head = tk.StringVar()
         ttk.Label(win, textvariable=head, padding=6).pack(fill="x")
@@ -305,6 +410,10 @@ class Playlists:
                      f"New: {len(d['new'])} | Gone: {len(d['gone'])} | Missing locally: {len(missing) + len(d['new'])}")
 
         fill()
+        if not remote["complete"]:
+            ttk.Label(win, text=f"Only {d['read']} of its {remote['total']} songs could be read, so others may be new, and "
+                      "which ones left it is not known. The rest is read with a hidden Microsoft Edge window, through the "
+                      "'playwright' package (pip install playwright).", style="Dim.TLabel", wraplength=880).pack(anchor="w", padx=8)
         remove = tk.BooleanVar(value=False)
         ttk.Checkbutton(win, text="Also remove songs that are no longer in the online playlist (songs stay in the library)",
                         variable=remove).pack(anchor="w", padx=8)
@@ -312,7 +421,9 @@ class Playlists:
         bar.pack(fill="x")
 
         def apply():
-            res = sync.apply_diff(self.lib, name, d, remove.get(), url=url, owner=r_owner)
+            res = sync.apply_diff(self.lib, name, d, remove.get(), url=url, owner=remote["owner"])
+            if remote["complete"]:
+                self.lib.mark_checked(name, remote["total"])
             self.status.set(f"'{name}': added {res['added']}, removed {res['removed']}")
             d["new"], d["gone"] = [], ([] if remove.get() else d["gone"])
             self.refresh_playlists()

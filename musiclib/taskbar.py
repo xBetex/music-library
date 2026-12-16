@@ -155,10 +155,16 @@ class Buttons:
         self._created = user32.RegisterWindowMessageW("TaskbarButtonCreated")
         self._proc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, V, U, W, L)(self._message)  # kept: Windows calls it
 
-    def _hook(self, event=None):
+    def add(self, window):
+        """The same buttons for another window of the app (the mini player). Call before it first shows. They go with it."""
+        if self._thread:
+            window.update_idletasks()
+            self._hook(window=window)
+
+    def _hook(self, event=None, window=None):
         if event is not None and event.widget is not self.root:
             return  # <Map> on the root also fires for every widget inside it
-        hwnd = int(self.root.wm_frame(), 16)
+        hwnd = int((window or self.root).wm_frame(), 16)
         if hwnd not in self._windows:
             before = self._set_proc(hwnd, GWLP_WNDPROC, self._ct.cast(self._proc, self._ct.c_void_p))
             if before:

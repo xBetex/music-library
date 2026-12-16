@@ -15,7 +15,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 </details>
 
 ## Features
-- **Import** public Spotify playlists (no login, no API key) and YouTube playlists (yt-dlp); keep them in sync with `update-playlist`.
+- **Import** public Spotify playlists (no login, no API key) and YouTube playlists (yt-dlp); look for new songs in all of them at once, or in one.
 - **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames (a trailing yt-dlp `[video id]` is ignored), exact first, then fuzzy; `relink` merges loose files that were added as separate tracks.
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Progress you can see**: scans, downloads, fingerprinting and tagging show a progress bar with time left in the app, and can be cancelled.
@@ -31,6 +31,9 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
   plays, last listen, source and owner, and what you can do with it a right-click away.
 - **Smart shuffle** that favours what you have not heard lately, and *Surprise me* for neglected playlists.
 - **Smart playlists**: saved queries such as `local plays:0 added:<30d` or `favourite year:1970..1979` that stay up to date.
+- **Edit details**: title, artist, album, year, genre and track number of one song or many at once, in the library and in
+  the files' tags, with undo.
+- **Mini player**, on top of other windows if you like, and **notifications** when the song changes.
 - **Favourites**: a heart on the songs you like best, and a playlist of them.
 - **Check files**: finds second copies of a song, low quality files and damaged ones, and downloads songs again without losing the file you have.
 - **Daily backups** of the library, restored from a menu.
@@ -79,7 +82,11 @@ musiclib download "D:\Music\Songs\new" --playlist "My playlist" --limit 20
 musiclib download "D:\Music\Songs\new" --playlist "Rock" --playlist "Jazz"   # one folder per playlist (--yes above 500 songs)
 musiclib retry-failed "D:\Music\Songs\new"          # re-run whatever failed
 
-# 5. listen
+# 5. later: what is new in the playlists?
+musiclib update-playlist "My playlist" --apply   # one of them
+musiclib update-playlist --all --apply           # every one: slowly, one page at a time (without --apply it only lists)
+
+# 6. listen
 musiclib random --local --open            # weighted towards what you have not heard lately
 musiclib random --forgotten -n 5          # from the playlist you neglected longest
 musiclib random --smart "local plays:0"   # from a smart playlist or an ad-hoc query
@@ -109,8 +116,11 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 - **Columns**: click a heading to sort (an arrow shows which column and which way), drag it to move the column, and right-click it to choose the columns (album, year, duration, date added, file path...). *Reset columns* in that menu brings back the usual ones. Album, year and track number come from the files' tags, read in the background.
 - **Play**: double-click a song. One with no local file opens its Spotify/YouTube link instead.
 - **Favourites**: `Ctrl+D`, the right-click menu or the heart in the player bar marks songs with a ♥. The **♥ Favourites** page (`Ctrl+5`) lists them, with a search and filters of its own; the smart playlist *Favourites*, made with the first one, is there for exporting or sharing them.
-- **Right-click** songs for *Play next*, *Add to queue*, *Add to playlist*, *Add to favourites*, *Download song*, *Show in Explorer* (opens the folder with the file selected), and *Album* / *Folder*, which show, play or queue the album or folder the song is in.
+- **Edit details** (right-click, or `Ctrl+E`): the title, artist, album, year, genre and track number, saved in the file's tags too, so other players see them. *Save and next song* (`Ctrl+Enter`) goes on to the next one in the list. With several songs selected, or from the menu of an album or a folder, what you type goes into all of them and the rest stays. *Library > Undo the last change of details* puts everything back, until musiclib closes. The examples in *Smart playlists...* find the songs on disk without an album, a year or a genre.
+- **Right-click** songs for *Play next*, *Add to queue*, *Add to playlist*, *Add to favourites*, *Edit details*, *Download song*, *Show in Explorer* (opens the folder with the file selected), and *Album* / *Folder*, which show, play or queue the album or folder the song is in.
 - **Big libraries**: the list shows every song but draws only the rows on screen, so 40,000 songs scroll as quickly as 40. The scrollbar keeps a handle you can grab, goes where you click it, and says where you are while you drag it.
+
+![Editing the details of a song](docs/screenshot-details.png)
 
 ### Albums and Folders
 ![The Albums page, as a grid of covers](docs/screenshot-albums.png)
@@ -129,12 +139,18 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 - **Your own playlists**: create one from the **Playlists** menu or the side panel's **Playlists** tab, which stays as the quick list to drop songs on. Creating one leaves the song list as it is, so you can select songs and press **Add selected songs**, or drag them onto the playlist. Imported playlists can't be edited.
 - **Order**: the **#** column shows a playlist's order, and a playlist opens sorted by it. In one you made, drag songs to a new place (a line shows where they land), use `Alt+Up` / `Alt+Down`, or right-click > *Move...*.
 - **Deleting** a playlist keeps its songs in the library; a tick box also moves to the Recycle Bin the files of its songs that are in no other playlist. Importing a Spotify/YouTube playlist again brings it back.
+- **Update all...** looks online for new songs in all the playlists that came from Spotify or YouTube (highlight some and right-click to look at only those), then lists what is new and what is gone, to add all at once or only some playlists. Nothing changes before you choose. So that Spotify does not block your computer it opens one page at a time, with a pause after each, and reads a playlist whole only when it seems to have changed: about 6 minutes for 100 playlists. If Spotify asks for a break it waits, or stops if the break is a long one; the next check starts with the playlists not looked at yet. A song swapped for another further down than the 30th, with the total unchanged, goes unnoticed: right-click the playlist > *Update from Spotify / YouTube...* always reads all of it.
 - **File > Import Spotify profile URL...** imports every playlist a profile lists.
 
 ### Playing
 - **Queue** tab: drag songs onto it to line them up, and drag its entries into a new order. *Save queue as playlist...* keeps it.
 - **History** tab: what you played, newest first. Double-click to play it again, right-click for *Play next*, *Add to queue* or *Show in the song list*; *Clear history...* empties the log and keeps the play counts.
 - **Cover**: the side panel previews the selected song's; click it to enlarge.
+- **Mini player**: the *Mini* button in the player bar (or `Ctrl+M`) puts a small window in place of the big one, with the cover, the song and the player's buttons. Its pin keeps it on top of other windows, or not; the square (or the cover, or `Ctrl+M`) brings the big window back.
+
+![The mini player](docs/screenshot-mini.png)
+
+- **Notifications** (Windows): *View > Notify me when the song changes* shows the song and its cover in a notification, without a sound, while another program is in use.
 - *Player > Audio output* picks the speakers or headphones.
 - **Tray**: the close button hides the window and the music keeps playing. Click the tray icon to bring it back, or right-click it for play/pause, next, previous, random pick and Quit. *View > Close button hides the window to the tray* turns this off.
 - **Taskbar buttons** (Windows): rest the mouse on musiclib's taskbar button and the preview of the window has previous, play/pause, next and mute under it, also while the window is minimised. With the window in the tray there is no taskbar button; use the tray icon's menu.
@@ -172,6 +188,8 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 | `Ctrl+F` | the search box, or the filter of the page on screen |
 | `Ctrl+P` / `Ctrl+O` | choose the playlist / the owner the song list shows: type part of the name, `Enter` picks |
 | `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
+| `Ctrl+E` | edit the details of the selected songs, or of the highlighted albums' or folder's |
+| `Ctrl+M` | the mini player, and back |
 | Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
 | `Up` / `Down`, `Page Up` / `Page Down`, `Home` / `End` | move through the song list (with `Shift` to select from where you started); `Ctrl+A` selects every song shown, `Ctrl`+click adds or takes away one and `Shift`+click selects a range |
 | `Alt+Up` / `Alt+Down` | move the selected songs one place in a playlist you made |
@@ -224,8 +242,8 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 
 ## How it works
 - `db.py` — schema, migrations and merge logic. Importing the same song from several playlists or sources yields one track.
-- `importers.py`, `spotify_scrape.py`, `sync.py` — legacy JSON, Spotify (public page scraper), YouTube (yt-dlp), and diffing a playlist against its live version.
-- `files.py`, `tags.py` — folder scanning, tag reading/writing, cover art.
+- `importers.py`, `spotify_scrape.py`, `sync.py` — legacy JSON, Spotify (public page scraper), YouTube (yt-dlp), and diffing a playlist against its live version; `update_all.py` — the same for all of them, with pauses.
+- `files.py`, `tags.py`, `details.py` — folder scanning, tag reading/writing, cover art, and editing what songs say about themselves.
 - `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection; `checkup.py` — second copies, low quality and damaged files.
 - `backup.py`, `errors.py`, `updates.py` — daily copies of the library, the error log, and updating yt-dlp.
 - `download.py`, `resolver.py` — yt-dlp downloads, cookie fallback, choosing the right YouTube video.
@@ -233,7 +251,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `favourites.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows).
 

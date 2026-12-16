@@ -14,6 +14,7 @@ from tkinter import ttk
 from . import smart
 from .normalize import fold, has_words, search_words
 from .ui.side_scroll import SideScroll, place_text
+from .ui.tooltip import tooltip
 
 # (column, heading, width, anchor)
 COLUMNS = (("name", "Playlist", 300, "w"), ("songs", "Songs", 66, "e"), ("missing", "Missing", 72, "e"),
@@ -144,14 +145,20 @@ class PlaylistsPage:
         self._all = []  # every summary, as last read: typing, sorting and Show redraw from it without a re-read
 
         self.bar = bar = ttk.Frame(bar_parent)
+        # the filter first: in a small window it keeps its place
+        self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=16)
+        self.filter_entry.pack(side="right")
+        ttk.Label(bar, text="Filter", style="Dim.TLabel").pack(side="right", padx=(8, 6))
         ttk.Label(bar, text="Show", style="Dim.TLabel").pack(side="left")
         for text, val in KINDS:
             ttk.Radiobutton(bar, text=text, value=val, variable=self.kind, command=self.redraw).pack(side="left", padx=3)
-        ttk.Button(bar, text="New playlist...", style="Side.TButton", command=self.new_playlist).pack(
-            side="left", padx=(14, 0))
-        self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=24)
-        self.filter_entry.pack(side="right")
-        ttk.Label(bar, text="Filter", style="Dim.TLabel").pack(side="right", padx=(0, 6))
+        new = ttk.Button(bar, text="New...", width=6, style="Side.TButton", command=self.new_playlist)
+        new.pack(side="left", padx=(10, 0))
+        tooltip(new, "Make a playlist of your own", app)
+        update = ttk.Button(bar, text="Update all...", width=11, style="Side.TButton",
+                            command=lambda: app.update_all_playlists())
+        update.pack(side="left", padx=(6, 0))
+        tooltip(update, "Look online for new songs in the playlists from Spotify and YouTube", app)
         self.filter.trace_add("write", lambda *a: self.redraw())
 
         self.frame = frame = ttk.Frame(body_parent)
@@ -282,6 +289,9 @@ class PlaylistsPage:
             lists = [r["name"] for r in picked if r["kind"] != "smart"]
             m.add_command(label=f"Download {len(lists)} playlists (one folder each)...",
                           state="normal" if lists else "disabled", command=lambda: app.download_playlists(lists))
+            online = [r["name"] for r in picked if r["url"]]
+            m.add_command(label=f"Check {len(online)} playlists for new songs...", state="normal" if online else "disabled",
+                          command=lambda: app.update_all_playlists(online))
             if len(lists) < len(picked):
                 m.add_command(label="(smart playlists are downloaded one at a time)", state="disabled")
             m.post(event.x_root, event.y_root)

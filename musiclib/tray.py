@@ -37,11 +37,12 @@ WM_TRAY = WM_USER + 20
 WM_SHOW = WM_USER + 21       # from a second launch on the same library: show the window
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 0x10
-NIIF_INFO = 1
+NIF_REALTIME = 0x40  # show it now or never: the song may be over by the time another notification is gone
+NIIF_INFO, NIIF_USER, NIIF_NOSOUND, NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME = 1, 4, 0x10, 0x20, 0x80
 MF_STRING, MF_SEPARATOR = 0, 0x800
 TPM_RETURNCMD, TPM_RIGHTBUTTON = 0x100, 0x2
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
-SM_CXSMICON = 49
+SM_CXICON, SM_CXSMICON = 11, 49
 
 
 def supported():
@@ -248,6 +249,10 @@ def message_box(text, title="musiclib"):
         user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
 
 
+def _cut(text, length):
+    return text if len(text) <= length else text[:length - 1] + "\u2026"
+
+
 class Tray:
     def __init__(self, on_action, icon_path=ICON_PATH, tooltip="musiclib", key=None):
         """`key`: the instance_key of the library, so that a second launch on it finds this icon's window."""
@@ -259,6 +264,7 @@ class Tray:
         self._thread = None
         self._ready = threading.Event()
         self._hicon = None
+        self._picture = None  # the icon of the last notification, kept while it may show
         self._taskbar_created = 0
         self._post = None
         self._in_dblclick = False  # between the double-click message and the button release that ends it
@@ -290,11 +296,34 @@ class Tray:
         if self.running:
             self._notify(NIM_MODIFY, NIF_TIP)
 
-    def notify(self, title, message):
-        """A balloon / toast next to the icon."""
-        if self.running:
-            self._info = (title[:63], message[:255])
+    def notify(self, title, message, picture=None):
+        """A balloon / toast next to the icon. With `picture` (the bytes of an image; b"" for none) it is about a song: it
+        shows the picture, makes no sound over the music, and is dropped rather than shown late."""
+        if not self.running:
+            return
+        song = picture is not None
+        if song:  # the one on screen goes first: Windows would drop this one while another shows
+            self._info = ("", "", NIIF_INFO)
             self._notify(NIM_MODIFY, NIF_INFO)
+        self._info = (_cut(title, 63), _cut(message, 255),
+                      NIIF_USER | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME if song else NIIF_INFO)
+        old, self._picture = self._picture, self._icon_of(picture) if picture else None
+        self._notify(NIM_MODIFY, NIF_INFO | (NIF_REALTIME if song else 0))
+        if old:
+            self._destroy_icon(old)
+
+    def _icon_of(self, data):
+        """An image as a Windows icon of the size notifications take, or None."""
+        try:
+            import io
+
+            from PIL import Image, ImageOps
+
+            size = self._icon_size
+            image = ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGBA"), (size, size))
+            return self._create_icon(None, size, size, 1, 32, bytes(size * size), image.tobytes("raw", "BGRA"))
+        except Exception:  # no Pillow, or a damaged picture
+            return None
 
     # ---- Win32 -----------------------------------------------------------------
     def _run(self):
@@ -343,8 +372,13 @@ class Tray:
         user32.TrackPopupMenu.argtypes = [V, U, I, I, I, V, V]
         user32.LoadImageW.argtypes, user32.LoadImageW.restype = [V, wintypes.LPCWSTR, U, I, I, U], V
         user32.LoadIconW.argtypes, user32.LoadIconW.restype = [V, V], V
+        user32.CreateIcon.argtypes = [V, I, I, ctypes.c_ubyte, ctypes.c_ubyte, V, V]
+        user32.CreateIcon.restype = V
+        user32.DestroyIcon.argtypes = [V]
         shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, V]
-        self._info = ("", "")
+        self._create_icon, self._destroy_icon = user32.CreateIcon, user32.DestroyIcon
+        self._icon_size = user32.GetSystemMetrics(SM_CXICON) or 32
+        self._info = ("", "", NIIF_INFO)
         self._post = user32.PostMessageW
 
         def nid(flags):
@@ -358,8 +392,10 @@ class Tray:
             if flags & NIF_TIP:
                 d.szTip = self.tooltip[:127]
             if flags & NIF_INFO:
-                d.szInfoTitle, d.szInfo = self._info
-                d.dwInfoFlags = NIIF_INFO
+                d.szInfoTitle, d.szInfo, d.dwInfoFlags = self._info
+                if self._picture:
+                    d.hBalloonIcon = self._picture
+                    d.dwInfoFlags |= NIIF_LARGE_ICON
             return d
 
         def notify(op, flags):

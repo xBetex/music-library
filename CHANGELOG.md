@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.12 - 2026-12-16
+New
+- **Edit details**: title, artist, album, year, genre and track number of one song, or of many at once (right-click >
+  *Edit details...*, or `Ctrl+E`; on the Albums and Folders pages too). They are saved in the files' tags as well, also
+  while the song plays. *Save and next song* goes through a list one by one, and *Library > Undo the last change of
+  details* puts the songs and their files back as they were. Three new smart playlist examples find the songs on disk
+  without an album, a year or a genre.
+- **Update all playlists**: *Update all...* on the Playlists page looks online for new songs in every playlist from
+  Spotify or YouTube, then lists them to add all at once or playlist by playlist. Highlight some and right-click to look at
+  only those. It is gentle: one page at a time with pauses, the whole playlist is read only when it seems to have
+  changed, and when Spotify asks for a break it gets one. It can be cancelled and goes on another time where it stopped.
+  On the command line: `update-playlist --all`.
+- A **mini player** (the *Mini* button in the player bar, or `Ctrl+M`): a small window in place of the big one, on top of
+  other windows if you like (its pin).
+- **Notifications when the song changes**, with its cover and without a sound, while another program is in use. Off until you
+  turn them on: *View > Notify me when the song changes* (Windows).
+
+Better
+- Spotify playlists of up to 100 songs are read whole without the hidden browser (it was 30).
+- A click on the progress bar or the volume goes to that point. It moved the song by one second only.
+- A maximised window is maximised again when it comes back from the tray.
+
+Fixed
+- Updating a playlist that could only be read in part listed the songs it had not seen as no longer online. Now it says how
+  much could be read, and takes nothing for gone.
+- A Spotify playlist that was deleted or made private looked like an empty one called "Unknown Playlist". Now it says so.
+
 ## 0.9.11 - 2026-12-16
 - A **Favourites** page: *♥ Favourites* beside *Folders*, or `Ctrl+5`. It is the song list with only the songs you marked,
   and it has its own search and filters, so the Songs page stays as you left it.

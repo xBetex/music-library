@@ -1865,7 +1865,7 @@ def test_alt_and_a_menu_letter_opens_that_menu_but_altgr_still_types():
 
     file_btn, player_btn = Button(), Button()
     app = SimpleNamespace(_menu_keys={"f": (file_btn, 0), "y": (player_btn, 3)}, _mnemonics_shown=False,
-                          menubar=Bar())
+                          menubar=Bar(), mini=None)
     app._show_mnemonics = lambda on: gui.App._show_mnemonics(app, on)
     key = lambda keysym, state=0: gui.App._menu_key(app, SimpleNamespace(keysym=keysym, state=state))  # noqa: E731
 
@@ -1876,6 +1876,8 @@ def test_alt_and_a_menu_letter_opens_that_menu_but_altgr_still_types():
     assert file_btn.underline == player_btn.underline == -1 and not app._mnemonics_shown
     assert key("y") == "break" and app.menubar.opened[-1] == (player_btn, True, 3)
     assert key("q") is None and key("F4") is None         # other Alt keys go on to Windows (Alt+F4 closes)
+    app.mini, opened = object(), len(app.menubar.opened)  # the menus are in the big window, hidden by the mini player
+    assert key("f") is None and len(app.menubar.opened) == opened
     assert key("f", state=0x4) is None                    # Ctrl+Alt = AltGr: types a character
     assert len(app.menubar.opened) == 2
 
@@ -2702,7 +2704,7 @@ def test_each_part_of_the_window_has_its_own_method_names():
     from musiclib import gui
 
     parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
-    assert len(parts) == 13
+    assert len(parts) == 15
     seen = {}
     for cls in parts:
         for name in vars(cls):
@@ -3214,6 +3216,9 @@ def test_album_and_year_survive_a_file_without_tags_and_an_older_library_gets_th
     lib_.close()
     lib_ = Library(db)
     assert not files.unread_details(lib_)
+    files.save_details(lib_, [(t, "x.mp3", "Late", "1990", 1, "Pop", 4.0)])  # read before, and maybe edited since
+    assert _row(lib_, t)["album"] is None
+    lib_.conn.execute("UPDATE tracks SET tags_path=NULL")
     files.save_details(lib_, [(t, "x.mp3", "Album", "1999", 3, "Rock", 5.0), (t, "other.mp3", "Wrong", "1", 1, "Pop", 1.0)])
     lib_.conn.execute("UPDATE tracks SET local_path='y.mp3'")
     assert files.unread_details(lib_) == [(t, "y.mp3")]
@@ -4208,3 +4213,498 @@ def test_the_favourites_page_has_filters_of_its_own(tmp_path, make_app):
     assert shown() == [] and app._no_favourites.winfo_manager() == "place"  # says how to add some
     app.set_view("songs")
     assert app.playlist.get() == "Samba" and not app._no_favourites.winfo_manager()
+
+
+# ---- editing what songs say about themselves ---------------------------------------------------------------------
+def test_details_are_parsed_and_shown():
+    from musiclib import details
+
+    assert details.parse("year", " 1997 ") == "1997" and details.parse("genre", "  Trip   hop ") == "Trip hop"
+    assert details.parse("track_no", "07") == 7 and details.parse("track_no", "2-5") == 1005
+    assert details.parse("album", " ") is None and details.parse("artist", "") == ""
+    for field, text in (("year", "97"), ("year", "3021"), ("track_no", "0"), ("track_no", "x"), ("title", " ")):
+        with pytest.raises(ValueError):
+            details.parse(field, text)
+    assert [details.shown("track_no", n) for n in (None, 7, 1005)] == ["", "7", "2-5"] and details.shown("year", None) == ""
+
+
+def test_editing_a_song_writes_its_file_and_undo_puts_everything_back(tmp_path):
+    from mutagen.easyid3 import EasyID3
+
+    from musiclib import details
+
+    lib_ = _lib()
+    path = _mp3(tmp_path / "a.mp3", artist="Ban", title="Song", date="1999-05-03", tracknumber="3/12", genre="Rock")
+    t = lib_.upsert_track("Ban", "Song", local_path=path)
+    before = dict(EasyID3(path))
+    # its file was not read yet: what else it says is not lost
+    done = details.edit(lib_, t, {"artist": "Band", "album": "First", "track_no": 1004})
+    r, tag = _row(lib_, t), EasyID3(path)
+    assert (r["artist"], r["album"], r["year"], r["genre"], r["track_no"]) == ("Band", "First", "1999", "Rock", 1004)
+    assert (tag["artist"], tag["album"], tag["tracknumber"], tag["discnumber"]) == (["Band"], ["First"], ["4/12"], ["2"])
+    assert tag["date"] == ["1999-05-03"] and not files.unread_details(lib_)
+    assert lib_.track_id("Ban", "Song") == lib_.track_id("Band", "Song") == t  # a playlist's old spelling is still this song
+    assert details.edit(lib_, t, {"artist": "Band", "genre": "Rock"}) is None  # nothing to change
+
+    assert details.undo(lib_, done)
+    r = _row(lib_, t)
+    assert (r["artist"], r["album"], r["track_no"], r["key"]) == ("Ban", None, 3, "ban|song")
+    assert dict(EasyID3(path)) == before and lib_.track_id("Band", "Song") is None
+
+    details.edit(lib_, t, {"genre": None, "year": "2001"})  # taking one out, and a full date gives way to the new year
+    tag = EasyID3(path)
+    assert "genre" not in tag and tag["date"] == ["2001"] and _row(lib_, t)["genre"] is None
+    lib_.close()
+
+
+def test_an_edit_that_cannot_be_made_changes_nothing(tmp_path, monkeypatch):
+    from mutagen.easyid3 import EasyID3
+
+    from musiclib import details
+
+    lib_ = _lib()
+    path = _mp3(tmp_path / "a.mp3", artist="A", title="One")
+    a = lib_.upsert_track("A", "One", local_path=path)
+    lib_.upsert_track("B", "Two")
+    with pytest.raises(ValueError, match="already has another song"):
+        details.edit(lib_, a, {"artist": "B", "title": "Two"})
+    assert EasyID3(path)["title"] == ["One"]
+
+    def locked(*_a, **_kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(lib_, "edit_track", locked)
+        with pytest.raises(sqlite3.OperationalError):
+            details.edit(lib_, a, {"title": "Three"})
+    assert EasyID3(path)["title"] == ["One"] and _row(lib_, a)["title"] == "One"  # the file says what the library says
+
+    os.remove(path)
+    with pytest.raises(Exception):
+        details.edit(lib_, a, {"genre": "Rock"})
+    assert _row(lib_, a)["genre"] is None
+    wav = tmp_path / "w.wav"  # no tags to write: only the library changes
+    _wav(wav)
+    w = lib_.upsert_track("W", "Wave", local_path=str(wav))
+    done = details.edit(lib_, w, {"genre": "Noise"})
+    assert done["file"] is None and _row(lib_, w)["genre"] == "Noise"
+    missing = lib_.track_id("B", "Two")
+    details.edit(lib_, missing, {"year": "1980"})
+    assert _row(lib_, missing)["year"] == "1980"
+    lib_.close()
+
+
+def test_the_edit_details_window(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    from mutagen.easyid3 import EasyID3
+
+    db, said = tmp_path / "l.db", []
+    lib_ = Library(db)
+    paths = [_mp3(tmp_path / f"{n}.mp3", artist="Band", title=f"Song {n}", album="Old" if n < 3 else "Other") for n in (1, 2, 3)]
+    with lib_.tx():
+        for n, p in enumerate(paths, 1):
+            lib_.upsert_track("Band", f"Song {n}", local_path=p)
+    lib_.close()
+    app = make_app(db)
+    for kind in ("showinfo", "showwarning"):
+        monkeypatch.setattr(messagebox, kind, lambda title, text, **kw: said.append(text))
+    _wait(app, 1.5)  # the files' albums are read
+
+    from musiclib.ui import edit_details
+
+    opened = []
+    real = edit_details.DetailsWindow
+    monkeypatch.setattr(edit_details, "DetailsWindow", lambda *a: opened.append(real(*a)))
+
+    # several songs: only what is ticked, which typing does
+    app.tree.selection_set([str(r["id"]) for r in app._shown])
+    app.edit_details()
+    w = opened.pop()
+    assert "title" not in w.vars and w.vars["artist"].get() == "Band" and w.vars["album"].get() == ""
+    assert "several" in w.hints["album"].get() and not w.hints["artist"].get()
+    w.vars["genre"].set("Samba")
+    w._touched("genre")
+    w.vars["year"].set("19")
+    w.ticks["year"].set(True)
+    w.save()
+    assert "four digits" in said.pop() and "genre" not in EasyID3(paths[0])
+    w.vars["year"].set("1970")
+    w.save()
+    _wait(app, 0.3)
+    assert not w.win.winfo_exists()
+    assert [(EasyID3(p)["genre"], EasyID3(p)["date"], EasyID3(p)["album"]) for p in paths] == [
+        (["Samba"], ["1970"], ["Old"])] * 2 + [(["Samba"], ["1970"], ["Other"])]
+    assert {r["genre"] for r in app._shown} == {"Samba"}
+
+    # one song, the one that is playing: it goes on, and the player bar has the new title
+    app.tree.selection_set([str(app._shown[0]["id"])])
+    app.play_selected()
+    app.edit_details()
+    w = opened.pop()
+    w.vars["title"].set("Song one")
+    w.save_and_next()
+    assert app.now_title.get() == "Song one" and app.player.state == "playing" and EasyID3(paths[0])["title"] == ["Song one"]
+    assert w.win.winfo_exists() and w.vars["title"].get() == "Song 2"  # on to the next
+    w.vars["title"].set("Song 3")
+    w.save()
+    assert "already has another song" in said.pop() and w.win.winfo_exists()  # what was typed stays
+    w.close()
+    assert EasyID3(paths[1])["title"] == ["Song 2"]
+
+    app.undo_details()
+    assert app.now_title.get() == "Song 1" and EasyID3(paths[0])["title"] == ["Song 1"] and not said
+    app.undo_details()
+    assert "No details were changed" in said.pop()
+
+    app.edit_group_details("album", [r["key"] for r in _albums(app) if r["name"] == "Old"])
+    assert len(opened.pop().rows) == 2
+
+
+def _albums(app):
+    from musiclib import browse
+
+    return browse.summaries(app.lib, "album")
+
+
+# ---- looking at all the online playlists for new songs -----------------------------------------------------------
+def _spotify(monkeypatch, playlists):
+    """A pretend Spotify: {id: its songs, as (artist, title), or what to raise}. Returns the pages asked for, in order."""
+    import base64
+
+    from musiclib import spotify_scrape as scrape
+
+    asked = []
+    item = lambda a, t: {"itemV2": {"data": {"uri": f"spotify:track:{a}{t}", "name": t, "artists": {  # noqa: E731
+        "items": [{"profile": {"name": a}}]}}}} if t else {"itemV2": {"data": {"uri": "spotify:local:x"}}}
+
+    def page(url):
+        asked.append(url.split("spotify.com/")[1])
+        pid = url.rsplit("/", 1)[1]
+        songs = playlists.get(pid)
+        if isinstance(songs, list) and songs and isinstance(songs[0], Exception):
+            raise songs.pop(0)
+        if "/embed/" in url:
+            state = {"props": {"pageProps": {"state": {"data": {"entity": {"trackList": [
+                {"uri": f"spotify:track:{a}{t}" if t else "spotify:local:x", "title": t or "x", "subtitle": a,
+                 "duration": 1000} for a, t in songs[:100]]}}}}}}
+            return f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(state)}</script>'
+        items = {} if songs is None else {f"spotify:playlist:{pid}": {
+            "name": pid, "ownerV2": {"data": {"name": "ana"}},
+            "content": {"totalCount": len(songs), "items": [item(a, t) for a, t in songs[:30]]}}}
+        state = base64.b64encode(json.dumps({"entities": {"items": items}}).encode()).decode()
+        return f'<script id="initialState" type="text/plain">{state}</script>'
+
+    def browser(url, total, cancel=None):
+        asked.append("browser " + url.rsplit("/", 1)[1])
+        return [{"artist": a, "title": t, "url": ""} for a, t in playlists[url.rsplit("/", 1)[1]] if t], True
+
+    monkeypatch.setattr(scrape, "_fetch_spotify_page", page)
+    monkeypatch.setattr(scrape, "_scrape_playlist_tracks_in_browser", browser)
+    return asked
+
+
+def _online(lib_, **lists):
+    for name, songs in lists.items():
+        lib_.add_playlist(name, [{"artist": a, "title": t} for a, t in songs if t], source="Spotify", owner="ana",
+                          url=f"https://open.spotify.com/playlist/{name}")
+
+
+def test_checking_all_playlists_asks_for_as_little_as_it_can(monkeypatch):
+    from musiclib import update_all
+
+    lib_ = _lib()
+    songs = lambda who, n: [(who, f"{who} {i}") for i in range(n)]  # noqa: E731
+    small, middle, big, gone = songs("S", 5), songs("M", 60), songs("B", 150), songs("G", 3)
+    _online(lib_, small=small, middle=middle, big=big, gone=gone, odd=songs("O", 39))
+    lib_.create_playlist("Mine", [1])
+    web = {"small": small[1:] + [("S", "new")], "middle": list(middle), "big": big + [("B", "new")],
+           "odd": songs("O", 39) + [("", "")]}  # its last entry is a file of the owner's PC, which is no song
+    asked = _spotify(monkeypatch, web)
+    look = lambda **kw: update_all.check(lib_, update_all.candidates(lib_), pause=0, **kw)  # noqa: E731
+    counted = []
+    res = look(on_count=lambda *n: counted.append(n))
+    assert asked == ["playlist/big", "browser big", "playlist/gone", "playlist/middle", "playlist/odd",
+                     "embed/playlist/odd", "playlist/small"]
+    changed = {d["name"]: d for d in res["changed"]}
+    assert set(changed) == {"big", "small"} and counted[-1] == (5, 5)
+    assert [t["title"] for t in changed["big"]["new"]] == [t["title"] for t in changed["small"]["new"]] == ["new"]
+    assert [r["title"] for r in changed["small"]["gone"]] == ["S 0"] and not changed["big"]["gone"]
+    assert res["failed"] == [("gone", "Spotify does not show this playlist: it was deleted or made private")]
+    assert "2 new songs in 2 of them. 1 could not be read." in update_all.summary(res)
+    assert lib_.stats()["tracks"] == 257  # nothing was added
+
+    # those with new songs, and the one that could not be read, are first in line next time; the others had their look
+    assert [r["name"] for r in update_all.not_recent(update_all.candidates(lib_))] == ["big", "gone", "small"]
+    assert update_all.apply(lib_, res["changed"]) == {"playlists": 2, "added": 2, "removed": 0}
+    asked.clear()
+    res = look()
+    assert asked[0] == "playlist/gone" and sorted(asked[1:]) == [f"playlist/{n}" for n in ("big", "middle", "odd", "small")]
+    assert [(d["name"], len(d["new"]), len(d["gone"])) for d in res["changed"]] == [("small", 0, 1)]
+    update_all.apply(lib_, res["changed"], remove_gone=True)
+    assert len(lib_.tracks(playlist="small")) == 5
+    web["middle"][0] = ("M", "another")  # as many songs as before, but not the same
+    assert [t["title"] for t in look()["changed"][0]["new"]] == ["another"] and asked[-1] != "browser middle"
+    lib_.close()
+
+
+def test_a_check_gives_spotify_the_break_it_asks_for(monkeypatch):
+    from musiclib import update_all
+    from musiclib.spotify_scrape import RateLimited
+
+    class Clock(threading.Event):
+        slept = []
+
+        def wait(self, timeout=None):
+            self.slept.append(timeout)
+
+    lib_, one = _lib(), [("A", "One")]
+    _online(lib_, a=one, b=one, c=one, d=one)
+    web = {n: list(one) for n in "abcd"}
+    asked, rows = _spotify(monkeypatch, web), lambda: update_all.candidates(lib_)
+    web["b"].insert(0, RateLimited(30))  # a short break: it is taken, then the same page again, then slower
+    clock = Clock()
+    res = update_all.check(lib_, rows(), cancel=clock, pause=1)
+    assert asked == ["playlist/a", "playlist/b", "playlist/b", "playlist/c", "playlist/d"] and not res["stopped"]
+    assert 1 <= clock.slept[0] <= 1.5 and clock.slept[1] == 31 and all(6 <= s <= 9 for s in clock.slept[2:])
+
+    lib_.conn.execute("UPDATE playlists SET checked_at=NULL")
+    for breaks in ([RateLimited(3600)], [RateLimited(None), RateLimited(5)]):  # a long one, or a second one, ends it
+        web["b"][:0] = breaks
+        asked.clear()
+        res = update_all.check(lib_, rows(), cancel=Clock(), pause=0)
+        assert (res["checked"], res["left"]) == (1, 3) and "Spotify asks to wait" in res["stopped"] and "playlist/c" not in asked
+        assert "3 were not looked at" in update_all.summary(res)
+        assert [r["name"] for r in update_all.not_recent(rows())] == ["b", "c", "d"]
+        lib_.conn.execute("UPDATE playlists SET checked_at=NULL")
+
+    stop = threading.Event()
+    res = update_all.check(lib_, rows(), on_count=lambda n, of: n == 2 and stop.set(), cancel=stop, pause=0)
+    assert (res["checked"], res["left"], res["stopped"]) == (2, 2, "cancelled")
+    lib_.close()
+
+
+def test_a_page_that_says_too_many_requests_is_not_asked_again_by_itself(monkeypatch):
+    import http.server
+
+    from musiclib import spotify_scrape as scrape
+
+    hits = []
+
+    class Busy(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(404 if self.path == "/gone" else 429)
+            self.send_header("Retry-After", "7200")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        log_message = lambda self, *a: None  # noqa: E731
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        here = f"http://127.0.0.1:{server.server_port}"
+        with pytest.raises(scrape.RateLimited, match="wait 120 min") as e:
+            scrape._fetch_spotify_page(here + "/x")
+        assert e.value.wait == 7200 and hits == ["/x"]
+        with pytest.raises(ValueError, match="deleted or made private"):
+            scrape._fetch_spotify_page(here + "/gone")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_songs_that_could_not_be_read_are_not_taken_for_gone(monkeypatch):
+    from musiclib import spotify_scrape as scrape
+    from musiclib import sync, update_all
+
+    lib_ = _lib()
+    songs = [("A", f"Song {i}") for i in range(150)]
+    _online(lib_, long=songs)
+    _spotify(monkeypatch, {"long": songs + [("A", "new")]})
+    monkeypatch.setattr(scrape, "_scrape_playlist_tracks_in_browser", lambda *a: ([], False))  # no playwright
+    live = sync.fetch_remote("https://open.spotify.com/playlist/long")
+    assert (len(live["tracks"]), live["total"], live["complete"]) == (30, 151, False)
+    assert sync.diff_playlist(lib_, "long", live["tracks"], live["complete"])["gone"] == []
+    res = update_all.check(lib_, update_all.candidates(lib_), pause=0)
+    assert not res["changed"] and res["failed"] == [("long", "only 30 of its 151 songs could be read")]
+    assert update_all.candidates(lib_)[0]["checked_at"] is None
+    lib_.close()
+
+
+def test_updating_playlists_from_the_command_line(tmp_path, monkeypatch, capsys):
+    from musiclib import cli, update_all
+
+    db = str(tmp_path / "l.db")
+    lib_ = Library(db)
+    _online(lib_, a=[("A", "One")], b=[("B", "Two")])
+    lib_.close()
+    asked = _spotify(monkeypatch, {"a": [("A", "One"), ("A", "New")], "b": [("B", "Two")]})
+    monkeypatch.setattr(update_all, "PAUSE", 0)
+    assert cli.main(["--db", db, "update-playlist", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "looking at 2 playlists" in out and "  + A - New" in out and "add --apply" in out
+    asked.clear()
+    assert cli.main(["--db", db, "update-playlist", "--all", "--apply"]) == 0
+    out = capsys.readouterr().out
+    assert asked == ["playlist/a"] and "1 of 2 playlists were looked at less than 12 hours ago" in out and "added 1" in out
+    assert cli.main(["--db", db, "update-playlist", "a"]) == 0
+    assert "online 2 | library 2 | new 0 | gone 0" in capsys.readouterr().out
+    assert cli.main(["--db", db, "update-playlist"]) == 1
+    assert "--all" in capsys.readouterr().out
+
+
+def test_the_window_with_what_is_new_in_the_playlists(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    from musiclib import update_all
+
+    db, asked_user = tmp_path / "l.db", []
+    lib_ = Library(db)
+    _online(lib_, a=[("A", "One")], b=[("B", "Two")], c=[("C", "Three")])
+    lib_.close()
+    _spotify(monkeypatch, {"a": [("A", "One"), ("A", "New")], "b": [("B", "Other")], "c": [("C", "Three")]})
+    monkeypatch.setattr(update_all, "PAUSE", 0)
+    for kind in ("askokcancel", "askyesnocancel", "showinfo"):
+        monkeypatch.setattr(messagebox, kind, lambda title, text, **kw: asked_user.append(text) or True)
+    app = make_app(db)
+    opened, real = [], app._update_all_window
+    app._update_all_window = lambda res: opened.append(real(res))
+    app.update_all_playlists()
+    assert "in 3 playlist(s)" in asked_user[-1] and "about 1 minute" in asked_user.pop()
+    for _ in range(100):
+        _wait(app, 0.05)
+        if opened:
+            break
+    win = opened.pop()
+    tv = next(w for f in win.winfo_children() for w in f.winfo_children() if w.winfo_class() == "Treeview")
+    assert [(tv.item(i, "text"), tv.set(i, "new"), tv.set(i, "gone")) for i in tv.get_children()] == [("a", "1", ""), ("b", "1", "1")]
+    tv.selection_set(tv.get_children(tv.get_children()[0])[0])  # a song: its playlist
+    app.update()
+    buttons = {w.cget("text"): w for f in win.winfo_children() for w in f.winfo_children() if w.winfo_class() == "TButton"}
+    assert "Add all 2 new songs" in buttons
+    buttons["Only the playlists highlighted"].invoke()
+    _wait(app, 0.5)
+    assert "Added 1 song(s) to 1 playlist(s)" in app.status.get() and not app.busy
+    assert {r["title"] for r in app.lib.tracks(playlist="a")} == {"One", "New"} and len(app.lib.tracks(playlist="b")) == 1
+
+    app.update_all_playlists()  # c and a have had their look: only b is due
+    assert "2 of the 3 playlists had nothing new" in asked_user.pop()
+    for _ in range(100):
+        _wait(app, 0.05)
+        if opened:
+            break
+    assert len(opened) == 1
+    app.update_all_playlists(["nothing of the kind"])
+    assert "None of these playlists" in asked_user.pop()
+
+
+# ---- the mini player and notifications ---------------------------------------------------------------------------
+def test_the_mini_player_takes_the_place_of_the_big_window(tmp_path, make_app):
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    with lib_.tx():
+        for n in (1, 2):
+            path = tmp_path / f"{n}.mp3"
+            _long_mp3(path)
+            lib_.upsert_track("Band", f"Song {n}", local_path=str(path))
+    lib_.close()
+    app = make_app(db)
+    app.play_all()
+    app.open_mini()
+    app.update()
+    mini = app.mini
+    assert app.state() == "withdrawn" and mini.win.state() == "normal" and mini.win.attributes("-topmost")
+    assert mini.play.cget("text") == "⏸" and app.now_title.get() == "Song 1"
+    app.open_mini()
+    assert app.mini is mini  # only one
+    app.player.next()
+    app.toggle_play()
+    app.toggle_mute()
+    app._favourite_playing()
+    assert app.now_title.get() == "Song 2"
+    for mine, its in ((mini.play, app.play_btn), (mini.mute, app.mute_btn), (mini.heart, app.heart_btn)):
+        assert mine.cget("text") == its.cget("text")
+    assert mini.play.cget("text") == "▶" and float(mini.seek.cget("to")) == float(app.seek.cget("to"))
+    app.vol_var.set(0.3)
+    assert mini.vol.get() == app.vol.get() == 0.3
+    app.update()
+    end = float(app.seek.cget("to"))
+    for bar, part in ((mini.seek, 0.75), (mini.seek, 0.25)):  # a click goes there
+        where = {"x": int(bar.winfo_width() * part), "y": bar.winfo_height() // 2}
+        bar.event_generate("<ButtonPress-1>", **where)
+        assert app._dragging
+        bar.event_generate("<ButtonRelease-1>", **where)
+        assert not app._dragging and abs(app.player.position() / end - part) < 0.1
+    mini.vol.event_generate("<ButtonPress-1>", x=mini.vol.winfo_width() - 12, y=mini.vol.winfo_height() // 2)
+    mini.vol.event_generate("<ButtonRelease-1>")
+    assert app.player.volume > 0.8
+
+    mini.pin.invoke()  # not on top any more, and it stays that way
+    assert not mini.win.attributes("-topmost") and app.lib.get_setting("mini_on_top") == "0"
+    app.toggle_theme()
+    app.hide_window()  # the tray icon shows and hides the window in use
+    assert mini.win.state() == "withdrawn" and app.state() == "withdrawn"
+    app.toggle_window()
+    assert mini.win.state() == "normal" and app.state() == "withdrawn"
+    mini.win.geometry("+300+200")
+    app.update()
+    app.close_mini()
+    assert app.state() == "normal" and app.mini is None and not mini.win.winfo_exists()
+    app.player.next()
+    app.open_mini()
+    app.update()
+    assert "+300+200" in app.mini.win.geometry() and not app.mini.win.attributes("-topmost")
+    app._save_session(final=True)
+    assert "+300+200" in app.lib.get_setting("mini_window")
+    app._close()  # with the mini player open
+
+
+def test_a_notification_says_what_plays_when_nobody_is_looking(tmp_path, make_app, monkeypatch):
+    from musiclib.ui import desktop
+
+    db, told, focus = tmp_path / "l.db", [], [""]
+    lib_ = Library(db)
+    with lib_.tx():
+        for n in (1, 2, 3):
+            path = tmp_path / f"{n}.mp3"
+            _long_mp3(path)
+            tid = lib_.upsert_track("Band", f"Song {n}", local_path=str(path))
+            lib_.conn.execute("UPDATE tracks SET album='First', year='1999', tags_path=local_path WHERE id=?", (tid,))
+    lib_.close()
+    monkeypatch.setattr(desktop, "NOTICE_AFTER", 50)
+    app = make_app(db)
+    app.tray.notify = lambda *a: told.append(a)
+    app._away = lambda: not focus[0]
+
+    app.play_all()
+    _wait(app, 0.2)
+    assert told == []  # off until asked for
+    app.song_notices.set(True)
+    app._toggle_notices()
+    assert not app.song_notices.get() and "tray icon" in app.status.get()  # (the tests have no tray icon)
+    app.tray.running = True
+    app.song_notices.set(True)
+    app._toggle_notices()
+    assert told.pop() == ("Song 1", "Band\nFirst \u00b7 1999", b"") and app.lib.get_setting("song_notices") == "1"
+    app.player.next()
+    app.player.next()  # passing through a song tells nothing of it
+    _wait(app, 0.2)
+    assert [t[0] for t in told] == ["Song 3"]
+    app.player.pause()
+    app.player.resume()
+    app.player.seek(3)
+    _wait(app, 0.2)
+    assert len(told) == 1
+    focus[0] = "."  # in musiclib's window one sees it there
+    app.player.previous()
+    app.player.previous()
+    _wait(app, 0.2)
+    assert len(told) == 1 and app.now_title.get() != "Song 3"
+
+
+def test_a_long_title_is_cut_for_a_notification():
+    from musiclib import tray
+
+    assert tray._cut("a" * 63, 63) == "a" * 63 and tray._cut("a" * 64, 63) == "a" * 62 + "\u2026"

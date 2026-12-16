@@ -93,7 +93,8 @@ def build_parser():
     s.add_argument("--overwrite", action="store_true", help="also replace tags that differ (default: only fill empty ones)")
     s.add_argument("--apply", action="store_true")
     s = sub.add_parser("update-playlist", help="compare a playlist with its live Spotify/YouTube version")
-    s.add_argument("playlist", help="playlist name in the library")
+    s.add_argument("playlist", nargs="?", help="playlist name in the library")
+    s.add_argument("--all", action="store_true", help="look at every playlist, slowly: one page at a time, with pauses")
     s.add_argument("--apply", action="store_true", help="add new tracks")
     s.add_argument("--remove-gone", action="store_true", help="with --apply: unlink tracks no longer in the playlist")
     s = sub.add_parser("links", help="print song links (Spotify first) for a playlist, for sharing")
@@ -298,24 +299,31 @@ def _run(args, lib):
             print(f"{len(todo)} file(s) would change; add --apply to write the tags")
         else:
             print(f"tagged {len(changed)} of {len(todo)} file(s)")
+    elif c == "update-playlist" and args.all:
+        return _update_all(args, lib)
     elif c == "update-playlist":
+        if not args.playlist:
+            print("give a playlist's name, or --all")
+            return 1
         row = lib.conn.execute("SELECT * FROM playlists WHERE name=?", (args.playlist,)).fetchone()
         if not row or not row["url"]:
             print("playlist not found or has no URL")
             return 1
         try:
-            name, owner, remote = sync.fetch_remote(row["url"], row["source"])
+            live = sync.fetch_remote(row["url"], row["source"])
         except ValueError as exc:
             print(exc)
             return 1
-        d = sync.diff_playlist(lib, args.playlist, remote)
+        d = sync.diff_playlist(lib, args.playlist, live["tracks"], live["complete"])
         print(f"online {d['remote_total']} | library {d['library_total']} | new {len(d['new'])} | gone {len(d['gone'])}")
         for t in d["new"]:
             print("  + " + (f"{t['artist']} - {t['title']}" if t.get("artist") else t["title"]))
         for r in d["gone"]:
             print("  - " + _fmt(r))
+        if not live["complete"]:
+            print(f"only {d['read']} of its {live['total']} songs could be read (pip install playwright, and Microsoft Edge)")
         if args.apply:
-            print(sync.apply_diff(lib, args.playlist, d, args.remove_gone, url=row["url"], owner=owner))
+            print(sync.apply_diff(lib, args.playlist, d, args.remove_gone, url=row["url"], owner=live["owner"]))
     elif c == "links":
         row = lib.conn.execute("SELECT * FROM playlists WHERE name=?", (args.playlist,)).fetchone()
         print("playlist:", row["url"] if row else "(not found)")
@@ -523,6 +531,40 @@ def _random(args, lib):
     if args.open:
         pick.open_track(picked[0])
         lib.record_play(picked[0]["id"])
+    return 0
+
+
+def _update_all(args, lib):
+    import signal
+    import threading
+
+    from . import update_all
+
+    rows = update_all.candidates(lib)
+    due = update_all.not_recent(rows) or rows  # go on where the last check stopped
+    if len(due) < len(rows):
+        print(f"{len(rows) - len(due)} of {len(rows)} playlists were looked at less than 12 hours ago: leaving them out")
+    print(f"looking at {len(due)} playlists, about {max(1, round(len(due) * update_all.SECONDS_EACH / 60))} min (Ctrl+C stops)")
+    cancel = threading.Event()
+    before = signal.signal(signal.SIGINT, lambda *_: cancel.set())  # Ctrl+C ends the check, and keeps what it found
+    try:
+        result = update_all.check(lib, due, cancel=cancel, log=print)
+    finally:
+        signal.signal(signal.SIGINT, before)
+    for d in result["changed"]:
+        print(f"{d['name']}: online {d['online']} | library {d['library_total']} | new {len(d['new'])} | gone {len(d['gone'])}")
+        for t in d["new"]:
+            print("  + " + (f"{t['artist']} - {t['title']}" if t.get("artist") else t["title"]))
+        for r in d["gone"]:
+            print("  - " + _fmt(r))
+    for name, why in result["failed"]:
+        print(f"{name}: {why}")
+    print(update_all.summary(result))
+    if args.apply:
+        done = update_all.apply(lib, result["changed"], args.remove_gone)
+        print(f"added {done['added']}, removed {done['removed']} in {done['playlists']} playlist(s)")
+    elif result["changed"]:
+        print("add --apply to put the new songs in the library")
     return 0
 
 

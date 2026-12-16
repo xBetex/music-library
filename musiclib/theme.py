@@ -78,6 +78,13 @@ def apply(root, name="dark"):
     st.configure("Tool.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"],
                  padding=(8, 4), font=("Segoe UI Symbol", 12))
     st.map("Tool.TButton", background=[("active", p["surface2"])])
+    # the mini player's: smaller; "On" is its pin while it stays on top
+    st.configure("Mini.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"], padding=(3, 1),
+                 font=("Segoe UI Symbol", 11))
+    st.map("Mini.TButton", background=[("active", p["surface2"])])
+    st.configure("MiniOn.TButton", background=p["surface"], foreground=p["accent"], bordercolor=p["surface"],
+                 padding=(3, 1), font=("Segoe UI Symbol", 11))
+    st.map("MiniOn.TButton", background=[("active", p["surface2"])])
     st.configure("Toggle.TCheckbutton", background=p["surface"], foreground=p["fg2"], padding=(6, 4),
                  indicatorbackground=p["surface2"], indicatorforeground=p["accent"], upperbordercolor=p["border"],
                  lowerbordercolor=p["border"])

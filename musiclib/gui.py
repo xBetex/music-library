@@ -18,12 +18,14 @@ from .ui.desktop import Desktop
 from .ui.side_panel import SidePanel
 from .ui.drag_drop import DragDrop
 from .ui.main_area import COLUMNS, MainArea
+from .ui.mini import Mini
 from .ui.playlists import Playlists
 from .ui.playing import Playing
 from .ui.sharing import Sharing
 from .ui.tasks import Tasks
 from .ui.library_tools import LibraryTools
 from .ui.downloads import Downloads
+from .ui.edit_details import EditDetails
 from .ui.favourites import HEART, Favourites
 from .ui.pick_box import PickBox
 from .ui.side_scroll import SideScroll
@@ -32,7 +34,7 @@ from .ui.upkeep import BACKUP_AFTER, Upkeep, start_failed
 
 
 class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, Favourites,
-          Upkeep, tk.Tk):
+          EditDetails, Mini, Upkeep, tk.Tk):
     """The desktop app's window. Its parts live in musiclib/ui/, one module per area; what stays here builds the
     window, its menus and keys, and closes it."""
 
@@ -56,6 +58,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._session_saved = {}     # what _save_session last wrote, so an unchanged value is not written again
         self._files_checking, self._files_checked_at, self._files_again = False, 0.0, False  # see _check_files_soon
         self._details_reading = False  # the files' album and year are being read (_read_details)
+        self._details_undo = []        # what the last save in the Edit details window changed (undo_details)
         self._session_due = time.monotonic() + SESSION_EVERY
         self.q = queue.Queue()
         self.busy = False
@@ -87,6 +90,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
             pass
         self.player.device = self.lib.get_setting("audio_device") or None
         self.device_var = tk.StringVar(value=self.player.device or "")
+        self._init_mini()
+        self._init_notices()
         self._build()
         self._init_presence()
         self._init_hotkeys()
@@ -243,6 +248,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         section("Playlists")
         button(("New playlist...", self.new_playlist), ("Add to playlist ▾", self._popup_add_menu))
         button(("Update playlist...", self.update_playlist), ("Smart playlists...", self.smart_manager))
+        button(("Check all playlists for new songs...", self.update_all_playlists))
         section("Files")
         button(("Download missing", self.download), ("Retry failed", self.retry_failed))
         button(("Stats dashboard", self.show_stats))
@@ -293,6 +299,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Save the shown list as a playlist...", command=self.save_shown_as_playlist)
         m.add_command(label="Save the queue as a playlist...", command=self.save_queue_as_playlist)
         m = menu("Library")
+        m.add_command(label="Edit details of the selected songs...", accelerator="Ctrl+E", command=self.edit_details)
+        m.add_command(label="Undo the last change of details", command=self.undo_details)
+        m.add_separator()
         m.add_command(label="Relink loose files to library tracks...", command=self.relink)
         m.add_command(label="Check files: second copies, low quality, damaged...", command=self.check_files)
         m.add_command(label="Find duplicates (by name)", command=self.dedupe)
@@ -309,6 +318,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Copy playlist link", command=self.copy_playlist_link)
         m.add_separator()
         m.add_command(label="Update playlist from Spotify/YouTube...", command=self.update_playlist)
+        m.add_command(label="Check all playlists for new songs...", command=self.update_all_playlists)
         m.add_command(label="Post playlist to Discord...", command=self.discord)
         m = menu("Download")
         m.add_command(label="Download missing...", command=self.download)
@@ -343,6 +353,12 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                           command=self._show_view)
         m.add_radiobutton(label="Favourites", variable=self.view, value="favourites", accelerator="Ctrl+5",
                           command=self._show_view)
+        m.add_separator()
+        m.add_command(label="Mini player", accelerator="Ctrl+M", command=self.open_mini)
+        m.add_checkbutton(label="Keep the mini player on top of other windows", variable=self.mini_on_top,
+                          command=self._toggle_mini_on_top)
+        m.add_checkbutton(label="Notify me when the song changes, outside musiclib's window", variable=self.song_notices,
+                          command=self._toggle_notices)
         m.add_separator()
         columns = self._new_menu()
         columns.postcommand = lambda: self._fill_columns_menu(columns)
@@ -379,7 +395,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         if event.state & 0x4:  # Ctrl+Alt is AltGr on many keyboards: it types a character, it is no shortcut
             return None
         hit = self._menu_keys.get(event.keysym.lower())
-        if hit is None:
+        if hit is None or self.mini:  # the menus are in the big window
             return None
         self._show_mnemonics(True)
         self.menubar.open(hit[0], keyboard=True, on_close=lambda: self._show_mnemonics(False))
@@ -392,7 +408,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.bind_all("<Control-Key-3>", lambda e: self.set_view("albums"))
         self.bind_all("<Control-Key-4>", lambda e: self.set_view("folders"))
         self.bind_all("<Control-Key-5>", lambda e: self.set_view("favourites"))
-        for key, do in (("f", self._find_key), ("d", self._favourite_key), ("p", lambda e: self._pick_key(e, self.pl_box)),
+        for key, do in (("f", self._find_key), ("d", self._favourite_key), ("e", self._details_key),
+                        ("m", self._mini_key),
+                        ("p", lambda e: self._pick_key(e, self.pl_box)),
                         ("o", lambda e: self._pick_key(e, self.owner_box))):
             self.bind_all(f"<Control-{key}>", do)
             self.bind_all(f"<Control-{key.upper()}>", do)  # with Caps Lock on
@@ -411,6 +429,23 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         box.focus_set()
         box.selection_range(0, "end")
         box.icursor("end")
+        return "break"
+
+    def _mini_key(self, event):
+        """Ctrl+M: the mini player (in which the same key comes back)."""
+        if event.widget.winfo_toplevel() is self:
+            self.open_mini()
+        return "break"
+
+    def _details_key(self, event):
+        """Ctrl+E: edit the details of the songs selected, or of the albums or folder on the page."""
+        if event.widget.winfo_toplevel() is not self:
+            return None
+        page = self.pages.get(self.view.get())
+        if page is None:
+            self.edit_details()
+        elif page is not self.pl_page and page.selected():
+            self.edit_group_details(page.kind, [r["key"] for r in page.selected()])
         return "break"
 
     def _pick_key(self, event, box):
@@ -437,10 +472,11 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.tree.tag_configure("sel", background=p["select"], foreground=p["fg"])
         self.tree.tag_configure("sel_playing", background=p["select"], foreground=p["accent"])
 
-    def _toplevel(self, title, geometry):
+    def _toplevel(self, title, geometry, resizable=(True, True)):
         win = tk.Toplevel(self)
         win.withdraw()  # shown with its title bar already in the theme's colours
         win.title(title)
+        win.resizable(*resizable)  # now: it takes the title bar's colours away again
         win.geometry(geometry)
         win.configure(bg=self.p["bg"])
         win.transient(self)
@@ -461,6 +497,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         for page in self.pages.values():
             page.restyle()
         theme.title_bar(self, self.p)
+        if self.mini:
+            self.mini.restyle()
         for w in self.winfo_children():  # open windows such as the song details (not the drag ghost: it has no bar)
             if isinstance(w, tk.Toplevel) and not w.overrideredirect():
                 theme.title_bar(w, self.p)

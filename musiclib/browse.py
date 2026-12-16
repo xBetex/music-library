@@ -312,7 +312,9 @@ class BrowsePage:
         m.add_command(label="Play", command=lambda: app.play_groups(self.kind, keys))
         m.add_command(label="Play next", command=lambda: app.play_groups(self.kind, keys, "next"))
         m.add_command(label="Add to queue", command=lambda: app.play_groups(self.kind, keys, "last"))
+        m.add_separator()
+        m.add_command(label="Edit details of its songs..." if len(keys) == 1 else "Edit details of their songs...",
+                      accelerator="Ctrl+E", command=lambda: app.edit_group_details(self.kind, keys))
         if self.kind == "folder" and len(keys) == 1:
-            m.add_separator()
             m.add_command(label=f"Show in {FILE_MANAGER}", command=lambda: app.show_file(keys[0]))
         m.post(event.x_root, event.y_root)
