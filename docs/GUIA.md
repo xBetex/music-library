@@ -103,6 +103,8 @@ Cada importação roda em segundo plano; a barra de progresso aparece embaixo. A
 
 **File → Scan folder…** e escolha a pasta onde estão seus mp3. O programa descobre qual arquivo é de qual música (pelas tags ou pelo nome `Artista - Título.mp3`). Na tabela, a coluna de arquivo local passa a mostrar o que você já tem.
 
+No final, o programa pergunta se quer **vigiar essa pasta**. Diga que sim e não precisa escanear de novo: as músicas que você colocar nela **aparecem sozinhas** em alguns segundos, também as que você colocou com o programa fechado. Arquivos que você mudar de lugar ou renomear continuam com a mesma música (reproduções e playlists), e os apagados aparecem como faltando. As pastas vigiadas ficam em **File → Music folders…**, onde dá para adicionar outras ou parar de vigiar.
+
 ### 4.3 Baixar o que falta
 
 1. Escolha uma playlist na lista da esquerda e o filtro **Missing** (faltando).

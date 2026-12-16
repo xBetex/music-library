@@ -17,6 +17,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 ## Features
 - **Import** public Spotify playlists (no login, no API key) and YouTube playlists (yt-dlp); look for new songs in all of them at once, or in one.
 - **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames (a trailing yt-dlp `[video id]` is ignored), exact first, then fuzzy; `relink` merges loose files that were added as separate tracks.
+- **Watched music folders**: songs you add to them show up by themselves, and moved or renamed files keep their plays.
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Progress you can see**: scans, downloads, fingerprinting and tagging show a progress bar with time left in the app, and can be cancelled.
 - **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried (the app lists them with their playlist and why they failed, so you choose which). A song whose file you delete or move away counts as missing again on its own, unless it is on a drive that is not connected.
@@ -122,6 +123,15 @@ Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at 
 
 ![Editing the details of a song](docs/screenshot-details.png)
 
+### Music folders
+*File > Music folders...* has the folders musiclib watches while it is open, also from the tray. Choose the one your music is in, and there is nothing to scan any more:
+- **Songs you add** show up a few seconds after they are copied. Files still being copied or downloaded wait until they are whole. What you added while musiclib was closed is found when it starts.
+- **Files you move or rename** inside these folders stay with their song: its plays, playlists and edited details are kept. **Files you delete** show as missing.
+- **Another copy of a song you have**: the song plays the new file, unless that is clearly worse. Copies that were there before are left alone (*Library > Check files* lists them).
+- **A drive that is not connected** is waited for, and its songs are not taken for deleted.
+
+On a disk inside the computer Windows says when something changed. USB disks, network folders and other systems are looked at every half minute, so that a USB disk can still be removed. *File > Scan folder...* reads a folder once, without watching it; either way only new and changed files are read. *Read every file again* is there for when you want everything read anew.
+
 ### Albums and Folders
 ![The Albums page, as a grid of covers](docs/screenshot-albums.png)
 
@@ -162,7 +172,7 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 - **Background work**: the status bar shows a progress bar with the count and the time left. Scans, downloads, fingerprinting and tag writing have a **Cancel** button (downloads already running finish first, nothing is lost).
 - **Delete file from computer...** (right-click songs, or the *Library* menu) sends the file to the Recycle Bin (the Trash on macOS and Linux), never deletes it outright. The song stays in the library and its playlists as missing, so a download can get it again.
 - *Download > Update yt-dlp* gets the newest version of what does the downloading; an old one is the usual reason downloads fail. The app offers it before a download when yours is more than 60 days old.
-- **Moved your files?** Songs whose file is gone from its old place show as missing. Run *File > Scan folder...* on your music folder to find them where they are now, before downloading anything again.
+- **Moved your files?** Songs whose file is gone from its old place show as missing. In a watched folder (*File > Music folders...*) they are found by themselves; elsewhere run *File > Scan folder...* to find them where they are now, before downloading anything again.
 
 ### Check files
 *Library > Check files* reads the files in the folders your music is in and shows three lists. Nothing happens to a file until you choose it and say yes.
@@ -246,7 +256,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 ## How it works
 - `db.py` — schema, migrations and merge logic. Importing the same song from several playlists or sources yields one track.
 - `importers.py`, `spotify_scrape.py`, `sync.py` — legacy JSON, Spotify (public page scraper), YouTube (yt-dlp), and diffing a playlist against its live version; `update_all.py` — the same for all of them, with pauses.
-- `files.py`, `tags.py`, `details.py` — folder scanning, tag reading/writing, cover art, and editing what songs say about themselves.
+- `files.py`, `watch.py`, `tags.py`, `details.py` — folder scanning, watching folders, tag reading/writing, cover art, and editing what songs say about themselves.
 - `dedupe.py`, `fingerprint.py` — fuzzy and audio-based duplicate detection; `checkup.py` — second copies, low quality and damaged files.
 - `backup.py`, `errors.py`, `updates.py` — daily copies of the library, the error log, and updating yt-dlp.
 - `download.py`, `resolver.py` — yt-dlp downloads, cookie fallback, choosing the right YouTube video.
@@ -254,7 +264,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `edit_details.py`, `favourites.py`, `mini.py` (the mini player), `music_folders.py` (the watched folders), `tooltip.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows); `player_key.py` — the keyboard key that opens the media player.
 

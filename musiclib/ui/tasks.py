@@ -102,14 +102,18 @@ class Tasks:
             self._files_gone(rest[0])
         elif kind == "details":
             self._details_read(*rest)
+        elif kind == "folder":
+            self._folder_changed(*rest)
         elif kind == "trouble":
             self._say_trouble(rest[0])
         else:
             cancelled = self._job is not None and self._job.cancel.is_set()
             self.busy = False
             self._progress_end()
+            top = self.tree.yview()[0]
             self.refresh_playlists()
             self.refresh()
+            self.tree.yview_moveto(top)  # the list stays where it was
             if kind == "done" and rest[2]:
                 rest[2](rest[1])
             else:

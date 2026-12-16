@@ -19,6 +19,7 @@ from .ui.side_panel import SidePanel
 from .ui.drag_drop import DragDrop
 from .ui.main_area import COLUMNS, MainArea
 from .ui.mini import Mini
+from .ui.music_folders import MusicFolders
 from .ui.playlists import Playlists
 from .ui.playing import Playing
 from .ui.sharing import Sharing
@@ -34,7 +35,7 @@ from .ui.upkeep import BACKUP_AFTER, Upkeep, start_failed
 
 
 class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, Favourites,
-          EditDetails, Mini, Upkeep, tk.Tk):
+          EditDetails, Mini, MusicFolders, Upkeep, tk.Tk):
     """The desktop app's window. Its parts live in musiclib/ui/, one module per area; what stays here builds the
     window, its menus and keys, and closes it."""
 
@@ -119,6 +120,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
             except tk.TclError:  # not every window manager has it
                 pass
         self.after(BACKUP_AFTER, self._daily_backup)
+        self._init_music_folders()
         self.after(100, self._pump)
         self.after(250, self._tick)
 
@@ -280,6 +282,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Import Spotify profile URL...", command=self.import_profile)
         m.add_command(label="Import old JSON...", command=self.import_json)
         m.add_separator()
+        m.add_command(label="Music folders...", command=self.music_folders_window)
         m.add_command(label="Scan folder...", command=self.scan)
         m.add_command(label="Export .m3u...", command=self.export_m3u)
         m.add_command(label="Backups...", command=self.backups_window)
@@ -538,6 +541,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
     def _close(self):
         self._closed = True
         try:
+            self._stop_watching()
             if self._unsaved_plays:
                 self._save_plays()  # last chance for listens that were waiting on a busy database
             self._save_session(final=True)

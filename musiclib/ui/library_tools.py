@@ -1,4 +1,4 @@
-"""Keeping the library in order: imports, folder scans, relinking, duplicates, fingerprints, tags, deleting songs'
+"""Keeping the library in order: imports, relinking, duplicates, fingerprints, tags, deleting songs'
 files and the stats dashboard."""
 import os
 import sqlite3
@@ -54,12 +54,6 @@ class LibraryTools:
         if paths:
             self.run_bg("Importing JSON", lambda lib, log: [importers.import_legacy_json(lib, p) for p in paths])
 
-    def scan(self):
-        folder = filedialog.askdirectory(title="Music folder to scan")
-        if folder:
-            self.run_bg("Scanning", lambda lib, job: files.scan_folder(lib, folder, on_count=job.count, cancel=job.cancel),
-                        cancellable=True)
-
     # ---- files deleted or moved away outside musiclib --------------------------------------------------------
     def _check_files_soon(self, event=None):
         """Look, on a thread of its own, for songs whose file was deleted or moved away: at start, when the window
@@ -91,9 +85,11 @@ class LibraryTools:
         except sqlite3.Error:
             return self.after(5000, lambda: self._files_gone(gone))
         if n:
+            top = self.tree.yview()[0]
             self._base = None
             self.refresh_playlists()
             self.refresh()
+            self.tree.yview_moveto(top)
             self._refresh_page()
             self.status.set(f"{n} song(s) lost their file (deleted or moved): they show as missing now, and "
                             "Download > Download missing can get them again.")
@@ -132,10 +128,11 @@ class LibraryTools:
             return self.after(3000, lambda: self._details_read(found))
         self._details_reading = False
         if any(any(details) for _, _, *details in found):
-            top = self.tree.yview()[0]
+            top, said = self.tree.yview()[0], self.status.get()
             self._base = None
             self.refresh()
-            self.tree.yview_moveto(top)  # the list stays where it was
+            self.tree.yview_moveto(top)  # the list stays where it was, and so does what the status bar says
+            self.status.set(said)
 
     # ---- second copies, low quality and damaged files ---------------------------------------------------------
     def check_files(self):

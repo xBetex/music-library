@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.14 - 2026-12-16
+New
+- **Music folders** that musiclib watches (*File > Music folders...*): songs you add to them show up by themselves a few
+  seconds after they are copied, with no scan. It also catches up when it starts, marks deleted files as missing, and songs
+  whose file was moved or renamed keep their plays, playlists and edited details. A scan by hand offers to watch its folder.
+- *Read every file again* in that window, and `scan --again` on the command line, for a scan that takes nothing as known.
+
+Better
+- **Scanning a folder again takes a moment**: only new and changed files are read (0.2 seconds instead of 8 for 3,400
+  files). The album, year and genre of files changed by another program are read again too.
+- When you add another copy of a song you have, the song plays the new file, unless that is clearly worse. A scan used to
+  take the last one by name.
+- The song list stays where it was when a background task ends, and what a scan found is said in words.
+
 ## 0.9.13 - 2026-12-16
 - The keyboard's **media player key** (the one with a note, often `Fn` and an `F` key) can open musiclib, or bring its
   window back: *Player > The keyboard's media player key opens musiclib* (Windows). Off until you tick it, and unticking

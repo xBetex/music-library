@@ -102,7 +102,7 @@ class Playlists:
         try:
             if not files.reveal(path):
                 messagebox.showinfo(f"Show in {files.FILE_MANAGER}", f"This file is not there any more:\n\n{path}\n\n"
-                                    "If it was moved, Library > Scan folder... finds it again.")
+                                    "If it was moved, File > Scan folder... finds it again.")
         except OSError as exc:
             messagebox.showerror(f"Show in {files.FILE_MANAGER}", str(exc))
 
@@ -434,7 +434,7 @@ class Playlists:
             folder = filedialog.askdirectory(title=f"Folder with the files of '{name}'", parent=win)
             if folder:
                 res = files.scan_folder(self.lib, folder, add_orphans=False)
-                self.status.set(f"Scanned {res['files']} files, matched {res['matched'] + res['fuzzy']}")
+                self.status.set(f"Scanned {res['files']} files, matched {res['known'] + res['matched'] + res['fuzzy']}")
                 self.refresh()
                 fill()
 

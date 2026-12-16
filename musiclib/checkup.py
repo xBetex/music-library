@@ -48,6 +48,16 @@ def _rank(info, linked):
     return info["lossless"], round(min(info["bitrate"], 320_000) / 32_000), linked, info["bitrate"]
 
 
+def worse(path, other):
+    """Is `path` clearly the worse of two files of a song? 256 kbps is not clearly worse than 320; 128 is."""
+    a, b = inspect(path), inspect(other)
+    if a["why"] or b["why"]:
+        return bool(a["why"]) and not b["why"]
+    if a["lossless"] or b["lossless"]:
+        return not a["lossless"]
+    return a["bitrate"] < 0.75 * min(b["bitrate"], 320_000)
+
+
 def check(lib, on_count=None, cancel=None):
     """Returns dict(checked=files read, loose=how many of those are of no song, copies, low, damaged). Each entry is a dict: row (the song, None for a
     damaged file of no song), info (inspect), and for a copy keep (the info of the file to keep: the better one)."""

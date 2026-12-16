@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from rapidfuzz import fuzz
@@ -127,39 +127,145 @@ _LOOSE = ("(t.spotify_url IS NULL AND t.youtube_url IS NULL "
           "AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.track_id=t.id))")
 
 
-def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None,
-                commit_every=COMMIT_EVERY_FILES) -> dict:
+def listing(root):
+    """{file: (size, time of its last change)} of the audio files in a folder and in the folders inside it; None when the
+    folder is not there. No file is opened, so thousands take a fraction of a second."""
+    root = str(Path(root))
+    if not os.path.isdir(root):
+        return None
+    found, folders = {}, [root]
+    while folders:
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for e in entries:
+                    if e.is_dir(follow_symlinks=False):
+                        if not getattr(e, "is_junction", bool)():  # a junction may lead back to a folder above
+                            folders.append(e.path)
+                    elif os.path.splitext(e.name)[1].lower() in AUDIO_EXT:
+                        try:
+                            st = e.stat()
+                        except OSError:
+                            continue
+                        found[e.path] = st.st_size, st.st_mtime_ns
+        except OSError:
+            continue  # no permission, or it went away just now
+    return found
+
+
+def _seen(lib):
+    return {r["path"]: (r["size"], r["changed"], r["track_id"]) for r in lib.conn.execute("SELECT * FROM seen_files")}
+
+
+def mark_seen(lib, path, track_id):
+    """musiclib itself wrote this file, the song's: the folder watch has nothing to read in it."""
+    st = os.stat(path)
+    with lib.tx():
+        lib.conn.execute("INSERT OR REPLACE INTO seen_files VALUES(?,?,?,?)",
+                         (os.path.normcase(path), st.st_size, st.st_mtime_ns, track_id))
+
+
+def news(lib, found, careful=True):
+    """What a scan has to do about a listing: ([file to read], {track id: file that is gone}). To read are new files,
+    changed ones, and copies of a song that is without its file. `careful`: not the ones that could not be read, until they
+    change (a scan asked for by hand tries again)."""
+    keys = {os.path.normcase(p): p for p in found}
+    have = local_paths(lib)
+    gone = gone_files({tid: p for tid, p in have.items() if os.path.normcase(p) not in keys})
+    with_file = {tid for tid in have if tid not in gone}
+    owners = Counter(os.path.normcase(p) for p in have.values())
+    seen = _seen(lib)
+    todo = []
+    for key, path in keys.items():
+        size, changed, tid = seen.get(key, (None, None, None))
+        if (size, changed) == found[path] and owners[key] < 2 and (tid in with_file or (careful and tid == 0)):
+            continue
+        todo.append(path)
+    return sorted(todo, key=str.lower), gone
+
+
+def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=None, commit_every=COMMIT_EVERY_FILES,
+                again=False, found=None) -> dict:
     """Link audio files under root to library tracks. Unmatched files become local-only tracks.
     on_count(done, total) reports progress; set `cancel` (an Event) to stop early (what was done is kept).
+
+    Files read by an earlier scan and not changed since are left out ("known"), unless `again`. `found`: the folder's
+    listing, from the folder watch. Files being written are left for its next turn then, and so are ones that cannot be
+    read: a copy or a download may not have finished.
 
     Two passes: first every file whose tags name a library song exactly is linked to it, then the rest are matched
     loosely to the songs still without a file. In one pass a near miss ("One More Tyme") listed before the exact file
     took the song, and the order of a folder listing differs between systems (by name on Windows, not on Linux).
 
     A file that has a song already stays with it: its tags may only roughly name that song, and a second scan used to
-    add it again as a new one. Songs added that way are merged into the one that has the file ("merged")."""
-    root = Path(root)
-    files = sorted((Path(d) / f for d, _, fs in os.walk(root) for f in fs if Path(f).suffix.lower() in AUDIO_EXT),
-                   key=lambda p: str(p).lower())
-    gone = gone_files(local_paths(lib))  # moved, perhaps: these may be found under their new names
-    pending = _Pending(r for r in lib.conn.execute("SELECT id,artist,title,duration,local_path FROM tracks")
-                       if r["local_path"] is None or r["id"] in gone)
+    add it again as a new one. Songs added that way are merged into the one that has the file ("merged"). A file that was
+    moved or renamed is told by its size and time, and stays with its song whatever its tags say ("moved").
+    A song that has a file keeps it when the folder is read for the first time. A file that is added later takes its place
+    ("replaced"), unless it is clearly worse."""
+    from .checkup import worse
+
+    watched, there = found is not None, True
+    if not watched:
+        found, there = listing(root) or {}, os.path.isdir(root)
+    todo, gone = news(lib, found, careful=watched)  # gone: moved, perhaps, and found under their new names
+    if again:
+        todo = sorted(found, key=str.lower)
+    seen = _seen(lib)
+    rows = lib.conn.execute("SELECT id,artist,title,duration,local_path FROM tracks").fetchall()
+    without = {r["id"] for r in rows if r["local_path"] is None or r["id"] in gone}
+    pending = _Pending(r for r in rows if todo and r["id"] in without)
+    plays = {r["id"]: r["local_path"] for r in rows if r["id"] not in without}
     owners = defaultdict(list)  # file -> the songs that have it
     for r in lib.conn.execute(f"SELECT id,local_path,{_LOOSE} loose FROM tracks t WHERE local_path IS NOT NULL ORDER BY id"):
         owners[os.path.normcase(r["local_path"])].append((r["id"], r["loose"]))
-    summary = {"files": len(files), "matched": 0, "fuzzy": 0, "orphans": 0, "merged": 0}
+    listed = {os.path.normcase(p) for p in found}
+    left = defaultdict(list)  # (size, time) -> the songs whose file was like that and is not where it was
+    for key, (size, changed, tid) in seen.items():
+        if tid in without and size and (key not in listed) and not os.path.exists(key):
+            left[size, changed].append(tid)
+    summary = {"files": len(found), "known": len(found) - len(todo), "matched": 0, "fuzzy": 0, "orphans": 0, "merged": 0,
+               "moved": 0, "copies": 0, "replaced": 0, "new": 0}
+    top = os.path.normcase(os.path.join(str(Path(root)), ""))
+    first_time = not any(key.startswith(top) for key in seen)
+    fresh = set()  # songs that got their first file in this scan
     lib.conn.commit()
     batch = {"unsaved": 0, "since": time.monotonic()}
 
-    def link(path, dur, track_id):
-        lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
-                         (str(path), dur, track_id))
-        pending.remove(track_id)  # no other file can take it any more
+    def link(path, dur, track_id, kind):
+        key, stamp = os.path.normcase(path), found[path]
+        mine = plays.get(track_id)
+        another = mine and os.path.normcase(mine) != key
+        if another and not (worse(mine, path) if track_id in fresh else  # two new files: the better one
+                            key not in seen and not first_time and not worse(path, mine)):
+            summary["copies"] += 1
+        else:
+            if another and track_id not in fresh:
+                summary["replaced"] += 1
+            if key in seen and seen[key][:2] != stamp:  # changed: what it says of its album may have too
+                lib.conn.execute("UPDATE tracks SET tags_path=NULL WHERE id=? AND tags_path=local_path", (track_id,))
+            lib.conn.execute("UPDATE tracks SET local_path=?, duration=COALESCE(?,duration) WHERE id=?",
+                             (path, dur, track_id))
+            plays[track_id] = path
+            if kind != "moved":
+                summary[kind] += 1
+            if kind == "moved" or track_id in gone:
+                summary["moved"] += 1
+            elif track_id in without:
+                summary["new"] += 1
+                fresh.add(track_id)
+            without.discard(track_id)
+            gone.pop(track_id, None)
+            pending.remove(track_id)  # no other file can take it any more
+        remember(path, track_id)
+
+    def remember(path, track_id):
+        lib.conn.execute("INSERT OR REPLACE INTO seen_files VALUES(?,?,?,?)",
+                         (os.path.normcase(path), *found[path], track_id))
+        done_one()
 
     def owner_of(path, named):
         """The song a file belongs to: the one its tags name (`named`) or else the one that has it already. A loose
         song (only a file: no link, in no playlist) that has the same file as another is merged into that one."""
-        have = owners.get(os.path.normcase(str(path)), [])
+        have = owners.get(os.path.normcase(path), [])
         real = [tid for tid, is_loose in have if not is_loose]
         if named is not None and named not in [tid for tid, is_loose in have if is_loose]:
             keep = named
@@ -170,6 +276,13 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
                 lib.merge_tracks(keep, tid)
                 summary["merged"] += 1
         return keep
+
+    def song_of(path):
+        """The song that is without its file and had this very one: here before, or in another place or by another name."""
+        size, changed, tid = seen.get(os.path.normcase(path), (None, None, None))
+        ids = [tid] if (size, changed) == found[path] else left.get(found[path], [])
+        ids = [t for t in ids if t in without]
+        return ids[0] if len(ids) == 1 else None
 
     def done_one():
         batch["unsaved"] += 1
@@ -182,48 +295,71 @@ def scan_folder(lib, root, fuzzy=90, add_orphans=True, on_count=None, cancel=Non
             summary["cancelled"] = True
         return summary.get("cancelled", False)
 
+    def as_listed(path):
+        """A file being written is not: Windows lists the size and time it had before."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            return False
+        return (st.st_size, st.st_mtime_ns) == found[path]
+
     try:
         loose = []  # (path, artist, title, duration) of files with no exact match, for the second pass
-        for n, p in enumerate(files, 1):  # reading the tags is the slow part: the progress counts this pass
+        for n, p in enumerate(todo, 1):  # reading the tags is the slow part: the progress counts this pass
             if stopped():
                 break
             if on_count:
-                on_count(n - 1, len(files))
-            artist, title, dur = read_tags(p)
+                on_count(n - 1, len(todo))
+            tid = song_of(p)
+            if tid is not None:
+                link(p, None, tid, "moved")
+                continue
+            if watched and not as_listed(p):
+                continue
+            artist, title, dur = read_tags(Path(p))
+            if watched and not dur:  # it cannot be read (yet): not again until it changes
+                remember(p, 0)
+                continue
             if not title:
                 continue
             tid = owner_of(p, lib.track_id_for_key(track_key(artist, title)))
             if tid is None:
                 loose.append((p, artist, title, dur))
                 continue
-            link(p, dur, tid)
-            summary["matched"] += 1
-            done_one()
+            link(p, dur, tid, "matched")
         read_all = not summary.get("cancelled")
         for p, artist, title, dur in loose:  # no disk reads here: a cancel while reading still saves these
             if read_all and stopped():
                 break
             tid = lib.track_id_for_key(track_key(artist, title))  # added just now from an earlier file
             if tid is not None:
-                link(p, dur, tid)
-                summary["matched"] += 1
-                done_one()
+                link(p, dur, tid, "matched")
                 continue
             best, _ = pending.best(artist, title, dur, fuzzy)
             if best is not None:
-                link(p, dur, best["id"])
-                summary["fuzzy"] += 1
+                link(p, dur, best["id"], "fuzzy")
             elif add_orphans:
-                lib.upsert_track(artist, title, local_path=str(p), duration=dur)
+                tid = lib.upsert_track(artist, title, local_path=p, duration=dur)
+                plays[tid] = p
+                fresh.add(tid)
                 summary["orphans"] += 1
-            else:
-                continue
-            done_one()
+                summary["new"] += 1
+                remember(p, tid)
+        if there and not summary.get("cancelled"):  # its drive may just not be connected
+            _forget_seen(lib, top, listed, plays)
         lib.conn.commit()
     except BaseException:
         lib.conn.rollback()  # only the batch in progress; earlier batches are kept, like a cancel
         raise
     return summary
+
+
+def _forget_seen(lib, top, listed, plays):
+    """Files of this folder that are no longer there need no remembering, unless their song is without a file: it may be found
+    again somewhere else."""
+    lib.conn.executemany("DELETE FROM seen_files WHERE path=?", [
+        (key,) for key, (_, _, tid) in _seen(lib).items()
+        if key.startswith(top) and key not in listed and (tid in plays or tid == 0) and not os.path.exists(key)])
 
 
 def find_relinks(lib, fuzzy=90):

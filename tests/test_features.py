@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import shutil
 import sqlite3
 import struct
 import sys
@@ -2705,7 +2706,7 @@ def test_each_part_of_the_window_has_its_own_method_names():
     from musiclib import gui
 
     parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
-    assert len(parts) == 15
+    assert len(parts) == 16
     seen = {}
     for cls in parts:
         for name in vars(cls):
@@ -3486,7 +3487,9 @@ def test_a_second_scan_adds_nothing_and_merges_what_an_earlier_one_added_twice(t
     path = _mp3(music / "a.mp3", artist="Misfits", title="Die Die My Darlin")
     assert files.scan_folder(lib_, music)["fuzzy"] == 1
     again = files.scan_folder(lib_, music)
-    assert (again["matched"], again["orphans"], again["merged"]) == (1, 0, 0)
+    assert (again["known"], again["orphans"], again["merged"]) == (1, 0, 0)  # nothing to read in it any more
+    again = files.scan_folder(lib_, music, again=True)  # unless asked for
+    assert (again["known"], again["matched"], again["orphans"], again["merged"]) == (0, 1, 0, 0)
 
     extra = lib_.upsert_track("Misfits", "Die Die My Darlin", local_path=path)  # what a second scan used to add
     lib_.record_play(extra)
@@ -3503,6 +3506,203 @@ def test_a_second_scan_adds_nothing_and_merges_what_an_earlier_one_added_twice(t
     lib_.create_playlist("P", [mine])
     files.scan_folder(lib_, music)
     assert _row(lib_, mine) is not None and _row(lib_, real) is not None
+
+
+def test_a_scan_reads_only_new_and_changed_files(tmp_path, monkeypatch):
+    lib_, music = _lib(), tmp_path / "music"
+    for n in (1, 2, 3):
+        _mp3(music / "in" / f"{n}.mp3", artist="Band", title=f"Song {n}", album="Old")
+    read = []
+    tags_of = files.read_tags
+    monkeypatch.setattr(files, "read_tags", lambda p: read.append(p.name) or tags_of(p))
+    scan = lambda **kw: files.scan_folder(lib_, music, **kw)  # noqa: E731
+    song = lambda n: lib_.conn.execute("SELECT * FROM tracks WHERE title=?", (f"Song {n}",)).fetchone()  # noqa: E731
+    first = scan()
+    assert (first["new"], first["known"], len(read)) == (3, 0, 3)
+    files.save_details(lib_, [(t, p, *files.read_details(p)) for t, p in files.unread_details(lib_)])
+    read.clear()
+    assert scan()["known"] == 3 and not read
+
+    _mp3(music / "4.mp3", artist="Band", title="Song 4")
+    _mp3(music / "in" / "2.mp3", artist="Band", title="Song 2", album="New", genre="Rock")  # tagged by another program
+    res = scan()
+    assert sorted(read) == ["2.mp3", "4.mp3"] and (res["new"], res["known"]) == (1, 2)
+    assert (song(2)["id"], song(2)["local_path"]) in files.unread_details(lib_)  # its album is read again too
+    read.clear()
+
+    tid = song(1)["id"]  # moved and renamed, and its name was edited: told by its size and time, without reading it
+    lib_.edit_track(tid, {"title": "Another name"})
+    os.makedirs(music / "other")
+    os.rename(music / "in" / "1.mp3", music / "other" / "x.mp3")
+    res = scan()
+    assert (res["moved"], res["new"], res["orphans"], read) == (1, 0, 0, [])
+    assert _row(lib_, tid)["local_path"] == str(music / "other" / "x.mp3")
+
+    os.remove(music / "other" / "x.mp3")
+    shutil.copy(music / "4.mp3", music / "4 again.mp3")
+    res = scan()
+    assert (res["replaced"], res["copies"]) == (1, 0) and scan()["known"] == 4  # as good: the song plays the new one
+    assert song(4)["local_path"] == str(music / "4 again.mp3")
+    os.remove(music / "4 again.mp3")  # ...and the other one again when that goes
+    read.clear()
+    assert scan()["moved"] == 1 and song(4)["local_path"] == str(music / "4.mp3") and not read
+    _mp3(music / "4 bad.mp3", kbps=64, artist="Band", title="Song 4")
+    assert scan()["copies"] == 1 and song(4)["local_path"] == str(music / "4.mp3")  # never a worse one
+    read.clear()
+    assert scan(again=True)["known"] == 0 and len(read) == 4
+    assert song(4)["local_path"] == str(music / "4.mp3")
+    assert files.scan_folder(lib_, tmp_path / "not there")["files"] == 0
+
+
+def test_editing_details_gives_the_folder_watch_nothing_to_read(tmp_path):
+    from musiclib import details
+
+    lib_, music = _lib(), tmp_path / "music"
+    _mp3(music / "1.mp3", artist="Band", title="Song")
+    files.scan_folder(lib_, music)
+    tid = lib_.conn.execute("SELECT id FROM tracks").fetchone()[0]
+    done = details.edit(lib_, tid, {"title": "Other", "album": "Disc"})
+    assert files.news(lib_, files.listing(music)) == ([], {})
+    details.undo(lib_, done)
+    assert files.news(lib_, files.listing(music)) == ([], {})
+    tags.write_tags(music / "1.mp3", "Band", "Not by musiclib's window", overwrite=True)
+    os.utime(music / "1.mp3", (time.time() + 5,) * 2)  # some file systems tell times only roughly
+    assert files.news(lib_, files.listing(music))[0] == [str(music / "1.mp3")]
+
+
+def test_the_first_scan_of_a_folder_leaves_songs_the_file_they_have(tmp_path):
+    lib_, music = _lib(), tmp_path / "music"
+    mine = _mp3(music / "Album" / "1.mp3", kbps=192, artist="Band", title="Mine")
+    _mp3(music / "Z" / "1.mp3", kbps=320, artist="Band", title="Mine")
+    tid = lib_.upsert_track("Band", "Mine", local_path=mine)
+    _mp3(music / "Album" / "2.mp3", kbps=96, artist="Band", title="New")
+    good = _mp3(music / "Z" / "2.mp3", kbps=320, artist="Band", title="New")
+    res = files.scan_folder(lib_, music)
+    assert (res["new"], res["copies"], res["replaced"]) == (1, 1, 0)
+    assert _row(lib_, tid)["local_path"] == mine  # chosen before, whatever else there is
+    assert lib_.conn.execute("SELECT local_path FROM tracks WHERE title='New'").fetchone()[0] == good
+
+
+def test_a_watched_folder_leaves_files_that_are_not_finished(tmp_path):
+    lib_, music = _lib(), tmp_path / "music"
+    good, part = _mp3(music / "a.mp3", artist="Band", title="Whole"), music / "b.mp3"
+    part.write_bytes(b"\0" * 5000)  # room made for a download
+    found = files.listing(music)
+    assert files.news(lib_, found) == ([good, str(part)], {})
+    res = files.scan_folder(lib_, music, found=found)
+    assert res["new"] == 1 and [r["title"] for r in lib_.conn.execute("SELECT title FROM tracks")] == ["Whole"]
+    assert files.news(lib_, files.listing(music)) == ([], {})  # not tried again until it changes
+    _mp3(part, artist="Band", title="Came later")
+    assert files.scan_folder(lib_, music, found=found)["new"] == 0  # no longer as listed: still being written
+    assert files.scan_folder(lib_, music, found=files.listing(music))["new"] == 1
+    os.remove(good)
+    todo, gone = files.news(lib_, files.listing(music))
+    assert todo == [] and list(gone.values()) == [good]
+
+
+def _until(true, seconds=5.0, app=None):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "it did not happen"
+        if app is not None:
+            app.update()
+        time.sleep(0.02)
+
+
+def test_songs_added_to_a_watched_folder_show_up_by_themselves(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    from musiclib import watch
+    from musiclib.ui import music_folders
+
+    monkeypatch.setattr(watch, "SETTLE", 0.2)
+    monkeypatch.setattr(watch, "POLL", 0.2)
+    monkeypatch.setattr(watch, "BREATH", 0.05)
+    monkeypatch.setattr(music_folders, "START_AFTER", 1)
+    asked, answers = [], [False, True]
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or answers.pop(0))
+    monkeypatch.setattr(messagebox, "showinfo", lambda title, text, **kw: asked.append(text))
+    music = tmp_path / "music"
+    for n in (1, 2):
+        _mp3(music / f"{n}.mp3", artist="Band", title=f"Song {n}")
+    app = make_app(tmp_path / "l.db")
+    titles = lambda: sorted(r["title"] for r in app._shown)  # noqa: E731
+
+    app.scan(str(music))  # a scan by hand offers to watch the folder, until the answer is no
+    _until(lambda: asked, app=app)
+    assert "2 new songs" in asked[0] and "Watch this folder" in asked[0] and not app.music_folders()
+    app.scan(str(music))
+    _until(lambda: len(asked) == 2, app=app)
+    assert "Nothing new" in asked[1] and "Watch" not in asked[1]
+    app.lib.set_setting("folders_not_watched", None)
+    app.scan(str(music))
+    _until(lambda: app.music_folders() == [str(music)], app=app)
+    asked.clear()
+
+    app.busy = True  # another task is writing: the new songs wait for it
+    _mp3(music / "new album" / "3.mp3", artist="Band", title="Song 3")
+    _until(lambda: app._folder_news, app=app)
+    assert titles() == ["Song 1", "Song 2"]
+    app.busy = False
+    _until(lambda: "Song 3" in titles(), app=app)
+    _until(lambda: "1 new song" in app.status.get(), app=app)
+    os.remove(music / "1.mp3")
+    _until(lambda: app.lib.conn.execute("SELECT local_path FROM tracks WHERE title='Song 1'").fetchone()[0] is None, app=app)
+
+    app.music_folders_window()
+    tree = app._folders_window["tree"]
+    _until(lambda: tree.item(str(music), "values")[1:3] == ("2", "watching"), app=app)
+    assert "1 new song" in tree.item(str(music), "values")[3]
+    app.watch_folder(music / "new album")  # inside it: watched already
+    assert app.music_folders() == [str(music)]
+    app.watch_folder(tmp_path)  # takes the place of the one inside it
+    assert app.music_folders() == [str(tmp_path)] == list(app._watches)
+    answers.append(True)
+    app._folders_window["remove"]()
+    assert not app.music_folders() and not app._watches and not tree.get_children()
+    app._folders_window["win"].destroy()
+    assert app._folders_window is None and not app.errors.count
+
+
+def test_a_folder_watch_tells_what_changed(tmp_path, monkeypatch):
+    import queue
+
+    from musiclib import watch
+
+    monkeypatch.setattr(watch, "SETTLE", 0.3)
+    monkeypatch.setattr(watch, "POLL", 0.2)
+    monkeypatch.setattr(watch, "BREATH", 0.05)
+    music = tmp_path / "music"
+    one = _mp3(music / "in" / "1.mp3")
+    for tells in (watch.open_notice, lambda folder: None):  # Windows' notices (where there are any), then looking
+        monkeypatch.setattr(watch, "open_notice", tells)
+        told, wrong = queue.Queue(), []
+        w = watch.FolderWatch(music, lambda folder, found: told.put(set(found)), wrong.append).start()
+        try:
+            assert told.get(timeout=5) == {one}
+            (music / "notes.txt").write_text("no music")
+            two = _mp3(music / "new" / "2.mp3")
+            assert told.get(timeout=5) == {one, two}  # once, when it is whole
+            os.remove(two)
+            assert told.get(timeout=5) == {one}
+            w.look_now()
+            assert told.get(timeout=5) == {one} and told.empty() and not wrong
+        finally:
+            w.stop()
+        w._thread.join(3)
+        assert not w._thread.is_alive()
+
+    w = watch.FolderWatch(music, lambda folder, found: told.put(set(found)), wrong.append).start()
+    try:  # a disk that is unplugged and comes back with more on it
+        assert told.get(timeout=5) == {one} and w.connected
+        os.rename(music, tmp_path / "away")
+        _until(lambda: w.connected is False)
+        two = _mp3(tmp_path / "away" / "new" / "2.mp3")
+        assert told.empty()  # nothing is said of files that cannot be seen
+        os.rename(tmp_path / "away", music)
+        assert told.get(timeout=5) == {one, str(music / "new" / "2.mp3")}
+    finally:
+        w.stop()
 
 
 def test_an_error_does_not_stop_the_app_and_goes_to_the_log(tmp_path, make_app, monkeypatch):

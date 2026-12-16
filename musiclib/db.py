@@ -97,6 +97,13 @@ CREATE TABLE IF NOT EXISTS track_aliases(
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_alias_track ON track_aliases(track_id);
+-- files a scan has read, as they were then: while one stays the same it need not be read again (files.scan_folder)
+CREATE TABLE IF NOT EXISTS seen_files(
+    path TEXT PRIMARY KEY,      -- os.path.normcase of it
+    size INTEGER NOT NULL,
+    changed INTEGER NOT NULL,   -- st_mtime_ns
+    track_id INTEGER NOT NULL   -- its song, which may play another copy; 0: it could not be read
+);
 """
 
 # Columns added after the first release; existing databases get them via ALTER TABLE.
@@ -460,6 +467,7 @@ class Library:
         # the dropped spelling (and any it had absorbed) now means the kept track
         self.conn.execute("UPDATE track_aliases SET track_id=? WHERE track_id=?", (keep_id, drop_id))
         self.conn.execute("INSERT OR REPLACE INTO track_aliases(key,track_id) VALUES(?,?)", (d["key"], keep_id))
+        self.conn.execute("UPDATE seen_files SET track_id=? WHERE track_id=?", (keep_id, drop_id))
         self.conn.execute("DELETE FROM tracks WHERE id=?", (drop_id,))  # cascades its links
         for col in ("spotify_url", "youtube_url", "local_path", "duration", "fingerprint", "album", "year", "track_no",
                     "genre"):

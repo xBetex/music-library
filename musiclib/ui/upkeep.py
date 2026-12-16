@@ -151,6 +151,8 @@ class Upkeep:
         self.refresh_playlists()
         self.refresh()
         self._refresh_history()
+        self._watch_folders()  # the ones chosen then, and what was added to them since
+        self._look_at_folders()
         self.status.set(f"The library is back as it was: {backup.name_of(path)}")
         return True
 

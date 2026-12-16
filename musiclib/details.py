@@ -84,6 +84,8 @@ def edit(lib, track_id, changes):
         if was:
             tags.change(path, lambda now: was)
         raise
+    if was:
+        files.mark_seen(lib, path, track_id)
     return {"id": track_id, "path": path, "file": was, "library": before}
 
 
@@ -95,6 +97,7 @@ def undo(lib, done):
     lib.check_edit(done["id"], done["library"])
     if done["file"] and row["local_path"] == done["path"]:
         tags.change(done["path"], lambda now: done["file"])
+        files.mark_seen(lib, done["path"], done["id"])
     lib.edit_track(done["id"], done["library"], remember=False)
     return True
 
