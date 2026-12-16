@@ -11,6 +11,8 @@ from .. import player as audio
 from .common import SESSION_EVERY, COVER, _fmt, _mmss
 from .favourites import HOLLOW
 
+SOUND, MUTED = "\U0001F50A", "\U0001F507"  # speakers
+
 
 class Playing:
     """Methods of gui.App for this part of the window; they run on the App and share its state."""
@@ -61,12 +63,26 @@ class Playing:
         self.repeat_text = tk.StringVar(value="Repeat: off")
         ttk.Button(extra, textvariable=self.repeat_text, style="Side.TButton", width=11,
                    command=self._cycle_repeat).pack(side="left", padx=4)
-        ttk.Label(extra, text="Vol", style="CardDim.TLabel").pack(side="left", padx=(8, 2))
-        self.vol = ttk.Scale(extra, from_=0, to=1, orient="horizontal", length=90,
-                             command=lambda v: self.player.set_volume(float(v)))
+        self.mute_btn = ttk.Button(extra, text=SOUND, style="Tool.TButton", width=3, command=self.toggle_mute)
+        self.mute_btn.pack(side="left", padx=(8, 2))
+        self.vol = ttk.Scale(extra, from_=0, to=1, orient="horizontal", length=90, command=self._volume_moved)
         self.vol.set(self.player.volume)
         self.vol.pack(side="left")
         self.vol.bind("<ButtonRelease-1>", lambda e: self.lib.set_setting("volume", f"{self.player.volume:.2f}"))
+
+    def toggle_mute(self):
+        self._set_muted(not self.player.muted)
+        self.status.set("Muted" if self.player.muted else "Sound on")
+
+    def _set_muted(self, on):
+        self.player.set_muted(on)
+        self.mute_btn.configure(text=MUTED if on else SOUND)
+        self._taskbar_follow()
+
+    def _volume_moved(self, value):
+        self.player.set_volume(float(value))
+        if self.player.muted:
+            self._set_muted(False)  # whoever moves the volume wants to hear it
 
     def _fill_device_menu(self):
         """Rebuilt each time it opens, so a device plugged in meanwhile shows up."""
@@ -118,6 +134,7 @@ class Playing:
     def _player_changed(self, row, state):
         self._tray_tooltip(row, state)
         self._media_keys_follow(state)
+        self._taskbar_follow()
         self._show_heart()
         if row is None:
             self.now_title.set("Nothing playing")

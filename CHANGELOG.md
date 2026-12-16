@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.10 - 2026-12-16
+- Rest the mouse on musiclib's taskbar button and the preview of the window has buttons for previous, play/pause, next
+  and mute (Windows). They work while the window is minimised too.
+- Mute: the speaker beside the volume, in the player bar. The volume is kept, and moving it brings the sound back.
+
 ## 0.9.9 - 2026-12-15
 Fixed
 - Scanning a folder again added a second song for every file that had been matched by a rough name match. A file that

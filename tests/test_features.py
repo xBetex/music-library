@@ -2451,16 +2451,17 @@ class _NoTray:
 
 @pytest.fixture
 def make_app(monkeypatch):
-    """Start the real desktop app on a library: make_app(db_path). No tray icon, global hotkeys or Discord; sound goes
-    to SDL's silent driver; the screen is 1920x1080. Every app made is closed at the end."""
+    """Start the real desktop app on a library: make_app(db_path). No tray icon, taskbar buttons, global hotkeys or
+    Discord; sound goes to SDL's silent driver; the screen is 1920x1080. Every app made is closed at the end."""
     import tkinter as tk
 
-    from musiclib import gui, tray, updates
+    from musiclib import gui, taskbar, tray, updates
     from musiclib.ui import placement
 
     monkeypatch.setattr(updates, "update", lambda: pytest.fail("a test asked pip to update yt-dlp"))
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     monkeypatch.setattr(tray, "Tray", _NoTray)
+    monkeypatch.setattr(taskbar, "supported", lambda: False)
     # one 1920x1080 screen, whatever this machine has (CI's virtual display is 640x480)
     monkeypatch.setattr(placement, "work_area_at", lambda root, x, y: (0, 0, 1920, 1040))
     apps = []
@@ -3977,3 +3978,101 @@ def test_every_import_inside_the_package_leads_somewhere():
                 module = importlib.import_module(name)
                 for a in node.names:
                     assert hasattr(module, a.name) or importlib.import_module(f"{name}.{a.name}"), (p.name, a.name)
+
+
+def test_mute_keeps_the_volume_and_the_taskbar_buttons_follow_the_player(tmp_path, make_app):
+    import pygame
+
+    from musiclib.ui.playing import MUTED, SOUND
+
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    for n in (1, 2):
+        _long_mp3(tmp_path / f"{n}.mp3", 30)
+        lib_.upsert_track("A", f"Song {n}", local_path=str(tmp_path / f"{n}.mp3"), duration=30)
+    lib_.conn.commit()
+    lib_.close()
+    app = make_app(db)
+
+    def shown():
+        return [name for name, tip in app.taskbar._faces]
+
+    def click(action):  # as the taskbar's message arrives
+        app.q.put(("tray", action))
+        _wait(app, .25)
+
+    assert shown() == ["previous", "play", "next", "sound"]
+    app._start_queue(list(app._shown), 0)
+    app.player.set_volume(.5)
+    assert shown()[1] == "pause"
+    click("play_pause")
+    assert app.player.paused and shown()[1] == "play"
+    click("play_pause")
+    click("next")
+    assert app.player.current["title"] == "Song 2" and shown()[1] == "pause"
+    click("mute")
+    assert app.player.muted and shown()[3] == "muted" and str(app.mute_btn.cget("text")) == MUTED
+    assert pygame.mixer.music.get_volume() == 0 and app.player.volume == .5
+    click("previous")
+    assert app.player.current["title"] == "Song 1" and pygame.mixer.music.get_volume() == 0  # the next songs too
+    app.mute_btn.invoke()
+    assert not app.player.muted and shown()[3] == "sound" and str(app.mute_btn.cget("text")) == SOUND
+    assert pygame.mixer.music.get_volume() == pytest.approx(.5, abs=.01)
+    app.toggle_mute()
+    app._volume_moved(.7)  # dragging the slider brings the sound back
+    assert not app.player.muted and app.player.volume == .7 and shown()[3] == "sound"
+    app.player.stop()
+    assert shown()[1] == "play"
+
+
+def test_the_taskbar_icons_are_all_different_and_drawn_at_any_size():
+    from musiclib import taskbar
+
+    for size in (16, 20, 32):
+        icons = {name: taskbar.draw(name, size) for name in taskbar.SHAPES}
+        assert len(set(icons.values())) == 6 and {len(i) for i in icons.values()} == {size * size * 4}
+        for name, pixels in icons.items():
+            assert max(pixels[3::4]) == 255 and pixels[3] == 0, name  # solid somewhere, clear in the corner
+    assert taskbar.draw("play", 16)[:3] == b"\xff" * 3 and taskbar.draw("play", 16, light=True)[:3] == b"\x20" * 3
+    for playing in (False, True):
+        for muted in (False, True):
+            faces = taskbar.faces(playing, muted)
+            assert len(faces) == len(taskbar.ACTIONS) and all(name in taskbar.SHAPES for name, tip in faces)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the taskbar buttons are Windows only")
+def test_clicks_on_the_taskbar_buttons_reach_the_app(tk_root, monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+
+    from musiclib import taskbar
+
+    jobs, clicks = [], []
+    monkeypatch.setattr(taskbar.Buttons, "_run", lambda self: jobs.extend(iter(self._jobs.get, None)))
+    user32 = ctypes.WinDLL("user32")
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    buttons = taskbar.Buttons(tk_root, clicks.append)
+    assert buttons.start() and buttons.start()  # a second start changes nothing
+    hwnd = int(tk_root.wm_frame(), 16)
+
+    def post(msg, wparam=0):
+        user32.PostMessageW(hwnd, msg, wparam, 0)
+        _wait(tk_root, .1)
+
+    for i in range(len(taskbar.ACTIONS)):
+        post(taskbar.WM_COMMAND, taskbar.THBN_CLICKED << 16 | taskbar.FIRST_ID + i)
+    assert clicks == list(taskbar.ACTIONS)
+    post(taskbar.WM_COMMAND, taskbar.THBN_CLICKED << 16 | 7)  # not one of ours
+    post(taskbar.WM_COMMAND, taskbar.FIRST_ID)                # a menu's
+    assert len(clicks) == 4
+    post(buttons._created)  # the window is back from the tray: its new taskbar button has none of ours
+    assert (taskbar.ADD_BUTTONS, hwnd) in jobs
+    del jobs[:]
+    buttons.show(True, False)
+    buttons.show(True, False)  # nothing new to show
+    _wait(tk_root, .1)
+    assert jobs == [(taskbar.UPDATE_BUTTONS, hwnd)]
+    buttons.stop()
+    post(taskbar.WM_COMMAND, taskbar.THBN_CLICKED << 16 | taskbar.FIRST_ID)
+    assert len(clicks) == 4 and not buttons._windows
+    assert tk_root.winfo_exists()

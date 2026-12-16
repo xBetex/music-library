@@ -20,7 +20,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Progress you can see**: scans, downloads, fingerprinting and tagging show a progress bar with time left in the app, and can be cancelled.
 - **Download** what you are missing as tagged mp3 with cover art (yt-dlp + ffmpeg); the YouTube match is scored by title, length and channel instead of taking the first hit; failures are logged and can be retried (the app lists them with their playlist and why they failed, so you choose which). A song whose file you delete or move away counts as missing again on its own, unless it is on a drive that is not connected.
-- **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume, shuffle, repeat, cover art, play counts, a **play history** (every listen is logged, newest first), and a choice of audio output device. It carries on where you left off after a restart.
+- **Built-in player** (mp3, ogg, flac, wav): queue, seek, volume and mute, shuffle, repeat, cover art, play counts, a **play history** (every listen is logged, newest first), and a choice of audio output device. It carries on where you left off after a restart.
 - **Global hotkeys** (Windows): `Ctrl+Alt` + arrows play/pause, skip and pick a random song while another window has focus.
 - **Queue and your own playlists**: right-click songs to *Play next* / *Add to queue* across playlists, build playlists by hand, keep them in any order, drag and drop songs between the list, the queue and your playlists, and preview the cover of the selected song.
 - **Albums and Folders pages**: browse the library by album (in track order) or by the folder the files are in, and play
@@ -137,6 +137,7 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 - **Cover**: the side panel previews the selected song's; click it to enlarge.
 - *Player > Audio output* picks the speakers or headphones.
 - **Tray**: the close button hides the window and the music keeps playing. Click the tray icon to bring it back, or right-click it for play/pause, next, previous, random pick and Quit. *View > Close button hides the window to the tray* turns this off.
+- **Taskbar buttons** (Windows): rest the mouse on musiclib's taskbar button and the preview of the window has previous, play/pause, next and mute under it, also while the window is minimised. With the window in the tray there is no taskbar button; use the tray icon's menu.
 - **It carries on where you left off**: the window's size and place, the playlist and filters, Shuffle and Repeat, and the queue, with the song that was playing cued where it stopped (press Play). This is saved every half minute too, so a power cut loses little.
 
 ### Downloading and deleting files
@@ -233,7 +234,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
 - `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `favourites.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
-- `tray.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, and global hotkeys (Windows).
+- `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows).
 
 ## Notes and limits
 - Dedupe is conservative but not perfect (e.g. *Purple Pills*/*Purple Hills*); always review before `--apply`.

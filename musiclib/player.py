@@ -59,6 +59,7 @@ class Player:
         self.repeat = "off"      # off | all | one
         self.paused = False
         self.volume = 0.8
+        self.muted = False       # silent, with the volume kept for later
         self.duration = None
         self._offset = 0.0       # where the current playback segment started (seconds)
         self._counted = False
@@ -338,7 +339,7 @@ class Player:
         try:
             m = self._mixer()
             m.music.load(path)
-            m.music.set_volume(self.volume)
+            m.music.set_volume(self._loudness())
             m.music.play(start=start)
         except Exception as exc:  # corrupt file / no audio device
             self.on_unplayable(row, str(exc))
@@ -470,7 +471,14 @@ class Player:
     def set_volume(self, v):
         self.volume = min(1.0, max(0.0, float(v)))
         if self._ready:
-            self._mixer().music.set_volume(self.volume)
+            self._mixer().music.set_volume(self._loudness())
+
+    def set_muted(self, on):
+        self.muted = bool(on)
+        self.set_volume(self.volume)
+
+    def _loudness(self):
+        return 0.0 if self.muted else self.volume
 
     def position(self):
         """Seconds into the current track."""

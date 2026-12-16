@@ -103,6 +103,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.after(1500, self._check_files_soon)
         theme.title_bar(self, self.p)
         tray.enable_pinning(self, self.db_path)  # before the taskbar button exists, which reads it
+        self._init_taskbar()
         self.deiconify()
         if self._window_zoomed:
             try:
@@ -481,6 +482,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
             self.hotkeys.stop()
             self.media_keys.stop()
             self.tray.stop()
+            self.taskbar.stop()
             self.player.close()
             self.presence.stop()
         finally:

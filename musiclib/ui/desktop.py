@@ -1,8 +1,9 @@
-"""The window and the desktop around it: its icon, where it opens, the tray icon and the global hotkeys."""
+"""The window and the desktop around it: its icon, where it opens, the tray icon, the buttons in its taskbar preview and the
+global hotkeys."""
 import os
 import tkinter as tk
 
-from .. import hotkeys, tray
+from .. import hotkeys, taskbar, tray
 from .common import _fmt
 
 
@@ -60,6 +61,8 @@ class Desktop:
             self.show_window()
         elif action == "quit":
             self._close()
+        elif action == "mute":
+            self.toggle_mute()
         else:
             self._hotkey(action)
 
@@ -70,6 +73,15 @@ class Desktop:
         if row is not None:
             text = ("" if state == "playing" else "(paused) ") + _fmt(row)
         self.tray.set_tooltip(text[:120])
+
+    def _init_taskbar(self):
+        self.taskbar = taskbar.Buttons(self, lambda action: self.q.put(("tray", action)))
+        self._taskbar_follow()
+        self.taskbar.start()
+
+    def _taskbar_follow(self):
+        if getattr(self, "taskbar", None):
+            self.taskbar.show(self.player.current is not None and not self.player.paused, self.player.muted)
 
     def _init_hotkeys(self):
         self.hotkeys = hotkeys.GlobalHotkeys(lambda action: self.q.put(("hotkey", action)))
