@@ -41,24 +41,38 @@ class MainArea:
 
     def _show_view(self, save=True, fill=True):
         """Fill the main area with the Songs page or one of the others, each with its own bar of filters. `fill`: read the
-        songs again (not needed right after a refresh)."""
+        songs again (not needed right after a refresh). The Favourites page is the song list with other filters."""
+        swapped = self._swap_filters(self.view.get() == "favourites")
         for w in (self._songs_bar, self._songs_view, *(w for p in self.pages.values() for w in (p.bar, p.frame))):
             w.pack_forget()
         page = self.pages.get(self.view.get())
         if page:
             page.bar.pack(side="left", fill="x", expand=True)
             page.frame.pack(fill="both", expand=True)
-            page.refresh()
+            self.refresh() if swapped else page.refresh()
             page.focus()
         else:
             self._songs_bar.pack(side="left", fill="x", expand=True)
             self._songs_view.pack(fill="both", expand=True)
-            if fill:
+            if fill or swapped:
                 self.refresh()
             self.show_detail()
             self.tree.focus_set()
         if save:
             self.lib.set_setting("view", self.view.get())
+
+    def _to_songs(self):
+        """Go to the Songs page, if another is on screen, for what is about to be chosen there (an old search, not seen
+        since, would hide it)."""
+        if self.view.get() != "songs":
+            self.view.set("songs")
+            self._swap_filters(False)
+            self.search.set("")
+            self._show_view(fill=False)
+
+    def _filter_chosen(self, then):
+        then()
+        self.tree.focus_set()  # Space plays and the arrows move through the songs again
 
     def _refresh_page(self):
         """Read the page on screen again, if it is not the song list."""
@@ -69,6 +83,7 @@ class MainArea:
     # ---- one album or folder in the song list ----
     def open_group(self, kind, key):
         """Show an album or a folder (with the folders inside it) in the song list: all of it, in its own order."""
+        self._to_songs()
         self.search.set("")
         self.show.set("all")
         self.owner.set("(all)")
@@ -190,9 +205,24 @@ class MainArea:
     def _update_playlist_values(self):
         names = sorted((n for n, (o, _) in self.pl_info.items() if self._owner_match(o)), key=str.lower)
         smarts = [SMART + r["name"] for r in self.lib.smart_playlists()]
-        self.pl_box["values"] = ["(all)"] + names + smarts
+        self.pl_box["values"] = ["(all)"] + smarts + names  # the few smart ones first, not under hundreds of others
         if self.playlist.get() not in self.pl_box["values"]:
             self.playlist.set("(all)")
+
+    def _playlist_entry(self, name):
+        """What the Playlist list says of an entry: (name, whose it is, songs)."""
+        if name == "(all)":
+            return "All playlists", "", ""
+        if name.startswith(SMART):
+            return name, "smart playlist", ""
+        owner, songs = self.pl_info[name]
+        return name, owner, songs
+
+    def _owner_entry(self, owner):
+        if owner == "(all)":
+            return "All owners", "", ""
+        n = sum((o or "(unknown)") == owner for o, _ in self.pl_info.values())
+        return owner, f"{n} playlist{'s' if n != 1 else ''}", ""
 
     def _owner_match(self, owner):
         v = self.owner.get()
@@ -224,6 +254,8 @@ class MainArea:
             rows = self.lib.tracks(playlist=self._playlist_arg(), local=local)
         if self.owner.get() != "(all)":
             rows = [r for r in rows if any(self._owner_match(o) for _, o in self.membership.get(r["id"], []))]
+        if self._on_favourites:
+            rows = [r for r in rows if r["id"] in self._favourites]
         return rows
 
     def _search_filter(self, rows):
@@ -403,7 +435,8 @@ class MainArea:
 
     def _show_changed(self):
         """All / Local / Missing was clicked: remembered for the next start."""
-        self.lib.set_setting("show", self.show.get())
+        if not self._on_favourites:
+            self.lib.set_setting("show", self.show.get())
         self.refresh()
 
     def _sort_by(self, col):
@@ -448,7 +481,7 @@ class MainArea:
         if cur != getattr(self, "_sort_for", None):  # a playlist, an album or a folder opens in its own order, the
             self._sort_for = cur                     # rest by artist
             self._sort = ("order", False) if self._playlist_arg() or self._group else ("artist", False)
-        key = (cur, self.owner.get(), self.show.get())
+        key = (cur, self.owner.get(), self.show.get(), self._on_favourites)
         if not (typed and self._base is not None and self._base[0] == key):
             pl = self._playlist_arg()
             self._rank = {tid: n for n, tid in enumerate(self.lib.playlist_order(pl), 1)} if pl else {}
@@ -456,15 +489,16 @@ class MainArea:
                 songs = browse.songs_of(self.lib, *self._group)
                 self._rank = {r["id"]: n for n, r in enumerate(songs, 1)}
             self._show_group_bar(songs if self._group is not None else [])
+            self._favourites = self.lib.favourites()
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
-            self._favourites = self.lib.favourites()
             self._read_details_soon()
             if self._warm_after is None:
                 self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
         if self._base[2] != self._sort:
             self._base = (*self._base[:2], self._sort, self._sorted(self._base[1]))
         self._show_sort()
+        self._favourites_hint()
         rows = self._search_filter(self._base[3])
         self._searched = self.search.get()
         self._shown = rows

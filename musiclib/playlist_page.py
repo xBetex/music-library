@@ -149,7 +149,7 @@ class PlaylistsPage:
             ttk.Radiobutton(bar, text=text, value=val, variable=self.kind, command=self.redraw).pack(side="left", padx=3)
         ttk.Button(bar, text="New playlist...", style="Side.TButton", command=self.new_playlist).pack(
             side="left", padx=(14, 0))
-        self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=30)
+        self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=24)
         self.filter_entry.pack(side="right")
         ttk.Label(bar, text="Filter", style="Dim.TLabel").pack(side="right", padx=(0, 6))
         self.filter.trace_add("write", lambda *a: self.redraw())

@@ -101,14 +101,14 @@ musiclib playlist-rename "Road trip" "Road trip 2026"
 ```
 
 ## Desktop app
-Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at the top left (or `Ctrl+1` to `Ctrl+4`) goes between four pages: **Songs**, **Playlists**, **Albums** and **Folders**. The app opens on the page you used last.
+Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at the top left (or `Ctrl+1` to `Ctrl+5`) goes between five pages: **Songs**, **Playlists**, **Albums**, **Folders** and **♥ Favourites**. The app opens on the page you used last.
 
 ### The song list
-- **Filter** by playlist (or ★ smart playlist), owner and *All / Local / Missing*.
+- **Filter** by playlist (or ★ smart playlist), owner and *All / Local / Missing*. The *Playlist* and *Owner* boxes (`Ctrl+P`, `Ctrl+O`) open a list to type in: it finds playlists by name or by owner, and shows how many songs each has. The × in a box clears it.
 - **Search** by artist, title, album, playlist or owner: every word you type, in any order, accents and case ignored (*legiao tempo* finds *Legião Urbana - Tempo Perdido*).
 - **Columns**: click a heading to sort (an arrow shows which column and which way), drag it to move the column, and right-click it to choose the columns (album, year, duration, date added, file path...). *Reset columns* in that menu brings back the usual ones. Album, year and track number come from the files' tags, read in the background.
 - **Play**: double-click a song. One with no local file opens its Spotify/YouTube link instead.
-- **Favourites**: `Ctrl+D`, the right-click menu or the heart in the player bar marks songs with a ♥. The smart playlist *Favourites*, made with the first one, lists them.
+- **Favourites**: `Ctrl+D`, the right-click menu or the heart in the player bar marks songs with a ♥. The **♥ Favourites** page (`Ctrl+5`) lists them, with a search and filters of its own; the smart playlist *Favourites*, made with the first one, is there for exporting or sharing them.
 - **Right-click** songs for *Play next*, *Add to queue*, *Add to playlist*, *Add to favourites*, *Download song*, *Show in Explorer* (opens the folder with the file selected), and *Album* / *Folder*, which show, play or queue the album or folder the song is in.
 - **Big libraries**: the list shows every song but draws only the rows on screen, so 40,000 songs scroll as quickly as 40. The scrollbar keeps a handle you can grab, goes where you click it, and says where you are while you drag it.
 
@@ -170,11 +170,12 @@ Each page is a sortable table with a filter box. Double-click a row (or press `E
 | `Ctrl+Alt+Down` | random pick (from the current filter, weighted towards what you have not heard lately) |
 | `Space`, `Ctrl+Right`, `Ctrl+Left` | play/pause, next, previous while the window has focus |
 | `Ctrl+F` | the search box, or the filter of the page on screen |
+| `Ctrl+P` / `Ctrl+O` | choose the playlist / the owner the song list shows: type part of the name, `Enter` picks |
 | `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
 | Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
 | `Up` / `Down`, `Page Up` / `Page Down`, `Home` / `End` | move through the song list (with `Shift` to select from where you started); `Ctrl+A` selects every song shown, `Ctrl`+click adds or takes away one and `Shift`+click selects a range |
 | `Alt+Up` / `Alt+Down` | move the selected songs one place in a playlist you made |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | the Songs / Playlists / Albums / Folders page; `Enter` opens the highlighted playlist, album or folder; on the Playlists page `F2` renames one of yours and `Del` deletes the highlighted playlist |
+| `Ctrl+1` to `Ctrl+5` | the Songs / Playlists / Albums / Folders / Favourites page; `Enter` opens the highlighted playlist, album or folder; on the Playlists page `F2` renames one of yours and `Del` deletes the highlighted playlist |
 | `Alt` + a menu's letter | open that menu: `Alt+F` File, `Alt+P` Playlists, `Alt+L` Library, `Alt+O` Online, `Alt+D` Download, `Alt+Y` Player, `Alt+V` View, `Alt+H` Help (the letters show underlined while `Alt` is held). In an open menu the arrows move (`Right` opens a submenu or the next menu, `Left` goes back), `Enter` chooses, `Esc` closes and a letter jumps to the entry starting with it |
 
 On Windows the four `Ctrl+Alt` combinations are **global**: they work while another program has focus, so you can control the player from a game or a browser. If another program already uses one of them, the app says which in the status bar and the others still work. *Player > Global hotkeys* switches them off (they then only work while the window has focus). On other systems the keys work only while the window has focus.
@@ -232,7 +233,7 @@ Like the foobar2000 Discord plugins, the app can show **Listening to musiclib / 
 - `stats.py`, `history.py`, `share.py`, `export.py` — dashboard, play-history lines and top lists, Discord, `.m3u`.
 - `normalize.py` — the artist + title key that makes one track of many spellings, and `Artist - Title` file names.
 - `art.py`, `presence.py` — cover lookup online and the Discord "now playing" status.
-- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `favourites.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
+- `cli.py`, `gui.py` — front ends. The app's window is put together in `gui.py` from its parts in `ui/`, one module per area: `main_area.py` (song list, filters, search), `song_table.py` (the song list itself: a table that draws only the rows on screen), `side_scroll.py` (the scrollbar beside each list), `pick_box.py` (the Playlist and Owner filters), `cover_grid.py` (the album covers), `side_panel.py` (cover, Queue, History, Playlists tabs), `playing.py` (player bar, playback, carrying on after a restart), `playlists.py`, `drag_drop.py`, `downloads.py`, `library_tools.py`, `check_files.py` (the Check files window), `favourites.py`, `upkeep.py` (errors, backups, yt-dlp), `sharing.py`, `tasks.py` (background work), `desktop.py` and `placement.py` (tray, hotkeys, where the window opens); `playlist_page.py` is the Playlists page and `browse.py` the Albums and Folders ones.
 - `theme.py`, `menus.py` — the app's colours, and its menu bar and menus drawn in them.
 - `tray.py`, `taskbar.py`, `hotkeys.py` — tray icon, one window per library, taskbar pinning, the buttons in the taskbar preview, and global hotkeys (Windows).
 

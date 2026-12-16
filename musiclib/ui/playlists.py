@@ -330,6 +330,8 @@ class Playlists:
         def dl_missing():
             apply()
             win.destroy()
+            if self._on_favourites:
+                self._to_songs()
             self.playlist.set(name)
             self.download()
 
@@ -428,6 +430,7 @@ class Playlists:
         def show():
             n = name_v.get().strip()
             if n and self.lib.smart_query(n):
+                self._to_songs()
                 self._update_playlist_values()
                 self.playlist.set(SMART + n)
                 self.refresh()

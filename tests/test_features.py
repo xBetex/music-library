@@ -3040,6 +3040,11 @@ def test_the_song_list_shows_every_song_of_a_big_library(tmp_path, make_app, mon
     assert len(app._shown) == 5000 and len(app.tree.get_children()) == 5000
     assert app.status.get().startswith("5000 shown | 5000 tracks")
     assert len(ttk.Treeview.get_children(app.tree)) < 60  # the Treeview itself holds only what is on screen
+    middle = str(app._shown[2500]["id"])
+    app.tree.see(middle)                                  # asked before the table knows how many rows fit
+    assert _wait_until(app, lambda: app.tree._row_h)
+    box = app.tree.bbox(middle)
+    assert box and box[1] + box[3] <= app.tree.winfo_height()  # all of the row, not cut off under the edge
 
     reads = []
     real_tracks = app.lib.tracks
@@ -3693,7 +3698,7 @@ def test_favourites_in_the_app(tmp_path, make_app):
     assert app.heart_btn.instate(["disabled"])
     app.tree.selection_set(str(a))
     app._favourite_key(SimpleNamespace(widget=app.tree))
-    assert title(a) == "♥ One" and title(b) == "Two" and "'Favourites' has them all" in app.status.get()
+    assert title(a) == "♥ One" and title(b) == "Two" and "the Favourites page has them all" in app.status.get()
     app.playlist.set("★ Favourites")
     app.refresh()
     assert [r["id"] for r in app._shown] == [a]
@@ -4076,3 +4081,130 @@ def test_clicks_on_the_taskbar_buttons_reach_the_app(tk_root, monkeypatch):
     post(taskbar.WM_COMMAND, taskbar.THBN_CLICKED << 16 | taskbar.FIRST_ID)
     assert len(clicks) == 4 and not buttons._windows
     assert tk_root.winfo_exists()
+
+
+def test_find_in_the_filter_lists_ranks_names_before_owners():
+    from musiclib.ui.pick_box import find
+
+    items = [("(all)", "All playlists", "", ""), ("s", "★ Rock 90s", "smart playlist", ""), ("a", "Classic Rock", "Ana", 3),
+             ("b", "Forró", "Rockefeller", 2), ("c", "Rock", "Bia", 9), ("d", "Samba", "Ana", 4)]
+    assert find(items, "  ") == items
+    assert [i[0] for i in find(items, "ROCK")] == ["s", "c", "a", "b"]  # starts with it, has it, its owner has it
+    assert [i[0] for i in find(items, "forro")] == ["b"]
+    assert [i[0] for i in find(items, "ana rock")] == ["a"] and find(items, "zzz") == []
+
+
+def _filters_library(db):
+    lib_ = Library(db)
+    for name, owner, songs in (("Rock", "Ana", ("One", "Two")), ("Road trip", "Bia", ("Two", "Three")),
+                               ("Samba", "Bia", ("Four",))):
+        lib_.add_playlist(name, [{"artist": "A", "title": t, "url": f"https://open.spotify.com/track/{t}"} for t in songs],
+                          url=f"https://open.spotify.com/playlist/{name}", source="spotify", owner=owner)
+    lib_.conn.commit()
+    ids = {r["title"]: r["id"] for r in lib_.tracks()}
+    lib_.set_favourite([ids["Two"], ids["Four"]], True)
+    lib_.save_smart("Hearts", "favourite")
+    lib_.close()
+
+
+def test_the_playlist_and_owner_filters_open_a_list_to_type_in(tmp_path, make_app, monkeypatch):
+    from types import SimpleNamespace
+
+    from musiclib.ui import pick_box
+
+    monkeypatch.setattr(pick_box.PickList, "_focus_check", lambda self: None)  # test windows do not get the keyboard
+    db = tmp_path / "l.db"
+    _filters_library(db)
+    app = make_app(db)
+
+    def listed():
+        return [app.pl_box.open_list.tree.item(i, "values") for i in app.pl_box.open_list.tree.get_children()]
+
+    app.pl_box.show()
+    lst = app.pl_box.open_list
+    assert [v[0] for v in listed()] == ["All playlists", "★ Hearts", "Road trip", "Rock", "Samba"]
+    assert listed()[2] == ("Road trip", "Bia", "2") and lst.tree.selection() == ("(all)",)
+    lst.text.set("bia")  # found by whose it is
+    assert [v[0] for v in listed()] == ["Road trip", "Samba"] and lst.found.get() == "2 of 4"
+    lst.move(1)
+    lst.pick()
+    assert app.pl_box.open_list is None and app.playlist.get() == "Samba" and [r["title"] for r in app._shown] == ["Four"]
+    assert app.pl_box.cget("style") == "On.TCombobox" and app.pl_box._clear.winfo_manager() == "place"
+    app.update()
+    app.pl_box._clear.event_generate("<Button-1>")  # the x
+    assert app.playlist.get() == "(all)" and len(app._shown) == 4 and not app.pl_box._clear.winfo_manager()
+
+    app.pl_box._key(SimpleNamespace(char="r", state=0))  # typing on the closed box
+    lst = app.pl_box.open_list
+    assert lst.text.get() == "r" and [v[0] for v in listed()] == ["Road trip", "Rock", "★ Hearts"]
+    lst.text.set("nothing like it")
+    assert listed() == [] and lst.found.get() == "none found"
+    lst.pick()  # nothing to pick: it stays open
+    assert app.pl_box.open_list is lst
+    order, destroy = [], lst.win.destroy
+    lst._before = SimpleNamespace(winfo_exists=lambda: True, winfo_viewable=lambda: True,
+                                  focus_set=lambda: order.append("keyboard back"))
+    lst.win.destroy = lambda: (order.append("list gone"), destroy())
+    lst.close()
+    assert order == ["keyboard back", "list gone"]  # the other way round Tk drops every key typed afterwards
+    app.set_view("albums")
+    app.update()
+    app._pick_key(SimpleNamespace(widget=app), app.pl_box)  # Ctrl+P on another page
+    assert app.view.get() == "songs"
+    lst, got = app.pl_box.open_list, []
+    lst._before = app.pages["albums"].tree  # out of sight now: it cannot take the keyboard
+    monkeypatch.setattr(app.pl_box, "focus_set", lambda: got.append("box"))
+    lst.close()
+    assert got == ["box"]
+    assert app.playlist.get() == "(all)"
+
+    app.owner_box.show("bi")
+    assert app.owner_box.open_list.tree.item("Bia", "values")[:2] == ("Bia", "2 playlists")
+    app.owner_box.open_list.pick()
+    assert app.owner.get() == "Bia" and sorted(r["title"] for r in app._shown) == ["Four", "Three", "Two"]
+    assert list(app.pl_box["values"]) == ["(all)", "★ Hearts", "Road trip", "Samba"]  # only that owner's
+    app.owner_box.event_generate("<MouseWheel>", delta=-120)  # does not change the choice
+    assert app.owner.get() == "Bia"
+
+
+def test_the_favourites_page_has_filters_of_its_own(tmp_path, make_app):
+    db = tmp_path / "l.db"
+    _filters_library(db)
+    app = make_app(db)
+
+    def shown():
+        return sorted(r["title"] for r in app._shown)
+
+    app.playlist.set("Rock")
+    app.search.set("one")
+    app.refresh()
+    assert shown() == ["One"]
+    app.set_view("favourites")
+    assert shown() == ["Four", "Two"] and app.playlist.get() == "(all)" and app.search.get() == ""  # all of them
+    app.owner.set("Ana")
+    app._owner_changed()
+    assert shown() == ["Two"]
+    app._save_session()
+    assert app.lib.get_setting("playlist") == "Rock" and app.lib.get_setting("owner") == "(all)"  # the Songs page's
+    assert not app._reorder_state()[0]
+    app.set_view("songs")
+    assert app.playlist.get() == "Rock" and app.search.get() == "one" and shown() == ["One"]
+    app.set_view("favourites")
+    assert app.owner.get() == "Ana" and shown() == ["Two"]
+    app.set_view("albums")  # the song list behind another page is the Songs one
+    assert app.playlist.get() == "Rock" and shown() == ["One"]
+    app.set_view("favourites")
+    app._open_playlist("Samba")  # from the side tab: a playlist opens on the Songs page, whole
+    assert app.view.get() == "songs" and shown() == ["Four"] and app.owner.get() == "(all)"
+    app._close()
+
+    app = make_app(db)
+    assert app.playlist.get() == "Samba"
+    app.set_view("favourites")
+    app._close()
+    app = make_app(db)  # it opens on the page used last
+    assert app.view.get() == "favourites" and shown() == ["Four", "Two"] and not app._no_favourites.winfo_manager()
+    app.toggle_favourite(list(app._shown))
+    assert shown() == [] and app._no_favourites.winfo_manager() == "place"  # says how to add some
+    app.set_view("songs")
+    assert app.playlist.get() == "Samba" and not app._no_favourites.winfo_manager()

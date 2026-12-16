@@ -239,6 +239,7 @@ class SidePanel:
         m.post(event.x_root, event.y_root)
 
     def _show_song(self, r):
+        self._to_songs()
         self.search.set(r["title"])
         self.show.set("all")
         self.playlist.set("(all)")
@@ -311,6 +312,7 @@ class SidePanel:
     def _pl_tab_open(self):
         name = self._pl_tab_selected()
         if name:
+            self._to_songs()
             self._open_playlist(name)
 
     def _pl_menu(self, event):
@@ -353,6 +355,8 @@ class SidePanel:
         fn()
 
     def _open_playlist(self, name):
+        if self._on_favourites:
+            self._to_songs()
         self.owner.set("(all)")
         self._update_playlist_values()
         self.playlist.set(name)

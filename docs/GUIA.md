@@ -130,7 +130,8 @@ Se os downloads começarem a falhar, use **Download → Update yt-dlp…**: o Yo
 
 - A lista mostra **todas** as músicas, por maior que seja a biblioteca (ela desenha só as linhas que aparecem na tela, então 40 mil músicas rolam, ordenam e buscam tão rápido quanto 40). Na lista: **↑ / ↓**, **Page Up / Page Down**, **Home / End** andam (com **Shift**, selecionam do ponto onde você estava); **Ctrl + A** seleciona todas; **Ctrl + clique** marca ou desmarca uma, **Shift + clique** marca um trecho.
 - A **busca** (campo *Search*) ignora acentos, maiúsculas e a ordem das palavras: *legiao tempo* acha *Legião Urbana - Tempo Perdido*. Ela procura no artista, no título, no álbum, nas playlists e nos donos, e roda quando você para de digitar (ou ao apertar **Enter**). **Ctrl + F** leva direto a ela.
-- **Favoritas**: **Ctrl + D**, o botão direito (*Add to favourites*) ou o coração ao lado dos botões do player marcam a música com ♥. Na primeira, o programa cria a playlist inteligente **★ Favourites**, com todas elas.
+- **Filtrar por playlist ou dono**: as caixas **Playlist** e **Owner** (**Ctrl + P** e **Ctrl + O**) abrem uma lista em que você digita parte do nome. A de playlists também acha pelo dono e mostra quantas músicas cada uma tem. O **×** limpa o filtro.
+- **Favoritas**: **Ctrl + D**, o botão direito (*Add to favourites*) ou o coração ao lado dos botões do player marcam a música com ♥. Na primeira, o programa cria a playlist inteligente **★ Favourites**, com todas elas. A página **♥ Favourites** (**Ctrl + 5**) mostra só as favoritas, com busca e filtros próprios.
 - **Duplo clique** numa música toca ela. Músicas sem arquivo local abrem o link no Spotify/YouTube.
 - **Espaço** pausa/toca. **Ctrl + →** próxima, **Ctrl + ←** anterior.
 - Menu **Player → Audio output** troca a saída de áudio (caixas, fone).

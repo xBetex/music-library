@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.11 - 2026-12-16
+- A **Favourites** page: *♥ Favourites* beside *Folders*, or `Ctrl+5`. It is the song list with only the songs you marked,
+  and it has its own search and filters, so the Songs page stays as you left it.
+- The **Playlist** and **Owner** filters open a list you can type in: words in any order, accents and case ignored, found
+  by the playlist's name or its owner. It shows whose each playlist is and how many songs it has, with the smart
+  playlists first. `Ctrl+P` and `Ctrl+O` open them, a × clears them, and the mouse wheel no longer changes them by
+  accident.
+- The filters have their own row above the song list, so the names chosen can be read in a small window too.
+- Double-clicking a playlist in the side tab, or *Show in the song list* in the History tab, goes to the Songs page when
+  another page is on screen.
+- Fixed: the last row of the song list could stay hidden under the edge until the window was resized.
+
 ## 0.9.10 - 2026-12-16
 - Rest the mouse on musiclib's taskbar button and the preview of the window has buttons for previous, play/pause, next
   and mute (Windows). They work while the window is minimised too.

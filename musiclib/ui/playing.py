@@ -244,9 +244,10 @@ class Playing:
         self._session_due = time.monotonic() + SESSION_EVERY
         if self.busy and not final:
             return
+        playlist, owner = self._songs_filters()
         values = {"window": self._window_geometry, "window_zoomed": "1" if self._window_zoomed else "0",
                   "shuffle": "1" if self.player.shuffle else "0", "repeat": self.player.repeat,
-                  "playlist": self.playlist.get(), "owner": self.owner.get(),
+                  "playlist": playlist, "owner": owner,
                   "session": json.dumps(self.player.snapshot(), separators=(",", ":"))}
         changed = {k: v for k, v in values.items() if self._session_saved.get(k) != v}
         if not changed:
@@ -313,6 +314,7 @@ class Playing:
         if not f:
             return messagebox.showinfo("Surprise me", "No playlists yet.")
         name, days, n = f
+        self._to_songs()
         self.owner.set("(all)")
         self.search.set("")
         self.show.set("all")

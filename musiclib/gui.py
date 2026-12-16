@@ -24,7 +24,8 @@ from .ui.sharing import Sharing
 from .ui.tasks import Tasks
 from .ui.library_tools import LibraryTools
 from .ui.downloads import Downloads
-from .ui.favourites import Favourites
+from .ui.favourites import HEART, Favourites
+from .ui.pick_box import PickBox
 from .ui.side_scroll import SideScroll
 from .ui.song_table import SongTable
 from .ui.upkeep import BACKUP_AFTER, Upkeep, start_failed
@@ -62,6 +63,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.p = theme.apply(self, self.theme_name)
         self._shown = []             # the songs the list has, all of them, in its order
         self._favourites = set()     # the ids of the songs with a heart
+        self._on_favourites = False  # the song list shows the Favourites page, not the Songs page
+        self._other_filters = None   # the filters of the one of those two pages that is not showing (_swap_filters)
         self._playing_iid = None
         self._dragging = False
         self._sort = ("artist", False)
@@ -143,30 +146,17 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.view = tk.StringVar(value=self.lib.get_setting("view") or "songs")
         switch = ttk.Frame(row)
         switch.pack(side="left", padx=(0, 14))
-        for text, val in (("Songs", "songs"), ("Playlists", "playlists"), ("Albums", "albums"), ("Folders", "folders")):
+        for text, val in (("Songs", "songs"), ("Playlists", "playlists"), ("Albums", "albums"), ("Folders", "folders"),
+                          (f"{HEART} Favourites", "favourites")):
             ttk.Radiobutton(switch, text=text, value=val, variable=self.view, style="Seg.TRadiobutton",
                             takefocus=False, command=self._show_view).pack(side="left")
         self._songs_bar = top = ttk.Frame(row)
         self.search = tk.StringVar()
-        self.search_entry = ttk.Entry(top, textvariable=self.search, width=20)
+        self.search_entry = ttk.Entry(top, textvariable=self.search, width=30)
         self.search_entry.pack(side="right")
         self.search_entry.bind("<KeyRelease>", self._search_soon)
         self.search_entry.bind("<Return>", lambda ev: self._search_now())
         ttk.Label(top, text="Search", style="Dim.TLabel").pack(side="right", padx=(12, 6))
-        ttk.Label(top, text="Playlist", style="Dim.TLabel").pack(side="left")
-        self.playlist = tk.StringVar(value="(all)")
-        self.pl_box = ttk.Combobox(top, textvariable=self.playlist, state="readonly", width=8)
-        self.pl_box.pack(side="left", padx=(4, 10), fill="x", expand=True)
-        self.pl_box.bind("<<ComboboxSelected>>", lambda e: self.refresh())
-        ttk.Label(top, text="Owner", style="Dim.TLabel").pack(side="left")
-        self.owner = tk.StringVar(value="(all)")
-        self.owner_box = ttk.Combobox(top, textvariable=self.owner, state="readonly", width=8)
-        self.owner_box.pack(side="left", padx=(4, 10), fill="x", expand=True)
-        self.owner_box.bind("<<ComboboxSelected>>", lambda e: self._owner_changed())
-        show = self.lib.get_setting("show")
-        self.show = tk.StringVar(value=show if show in ("local", "missing") else "all")
-        for text, val in (("All", "all"), ("Local", "local"), ("Missing", "missing")):
-            ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self._show_changed).pack(side="left", padx=3)
 
         body = ttk.Frame(self)
         body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 6))
@@ -175,6 +165,23 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         main = ttk.Frame(body)
         main.pack(side="left", fill="both", expand=True)
         self._songs_view = center = ttk.Frame(main)
+        # the filters have a row of their own, above the list, where the names chosen can be read in a small window too
+        top = ttk.Frame(center, padding=(0, 0, 0, 6))
+        top.pack(side="top", fill="x")
+        ttk.Label(top, text="Playlist", style="Dim.TLabel").pack(side="left")
+        self.playlist = tk.StringVar(value="(all)")
+        self.pl_box = PickBox(top, self, self._playlist_entry, textvariable=self.playlist, width=8)
+        self.pl_box.pack(side="left", padx=(4, 10), fill="x", expand=True)
+        self.pl_box.bind("<<ComboboxSelected>>", lambda e: self._filter_chosen(self.refresh))
+        ttk.Label(top, text="Owner", style="Dim.TLabel").pack(side="left")
+        self.owner = tk.StringVar(value="(all)")
+        self.owner_box = PickBox(top, self, self._owner_entry, textvariable=self.owner, width=8)
+        self.owner_box.pack(side="left", padx=(4, 10), fill="x", expand=True)
+        self.owner_box.bind("<<ComboboxSelected>>", lambda e: self._filter_chosen(self._owner_changed))
+        show = self.lib.get_setting("show")
+        self.show = tk.StringVar(value=show if show in ("local", "missing") else "all")
+        for text, val in (("All", "all"), ("Local", "local"), ("Missing", "missing")):
+            ttk.Radiobutton(top, text=text, value=val, variable=self.show, command=self._show_changed).pack(side="left", padx=3)
         self._build_preview(side)
         self.nb = notebook = ttk.Notebook(side)
         notebook.pack(side="top", fill="both", expand=True, pady=(8, 0))
@@ -212,7 +219,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.pl_page = playlist_page.PlaylistsPage(self, row, main)
         self.pages = {"playlists": self.pl_page, "albums": browse.BrowsePage(self, "album", row, main),
                       "folders": browse.BrowsePage(self, "folder", row, main)}
-        if self.view.get() not in self.pages:
+        if self.view.get() not in (*self.pages, "favourites"):
             self.view.set("songs")
 
         def section(text):
@@ -334,6 +341,8 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                           command=self._show_view)
         m.add_radiobutton(label="Folders", variable=self.view, value="folders", accelerator="Ctrl+4",
                           command=self._show_view)
+        m.add_radiobutton(label="Favourites", variable=self.view, value="favourites", accelerator="Ctrl+5",
+                          command=self._show_view)
         m.add_separator()
         columns = self._new_menu()
         columns.postcommand = lambda: self._fill_columns_menu(columns)
@@ -382,7 +391,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.bind_all("<Control-Key-2>", lambda e: self.set_view("playlists"))
         self.bind_all("<Control-Key-3>", lambda e: self.set_view("albums"))
         self.bind_all("<Control-Key-4>", lambda e: self.set_view("folders"))
-        for key, do in (("f", self._find_key), ("d", self._favourite_key)):
+        self.bind_all("<Control-Key-5>", lambda e: self.set_view("favourites"))
+        for key, do in (("f", self._find_key), ("d", self._favourite_key), ("p", lambda e: self._pick_key(e, self.pl_box)),
+                        ("o", lambda e: self._pick_key(e, self.owner_box))):
             self.bind_all(f"<Control-{key}>", do)
             self.bind_all(f"<Control-{key.upper()}>", do)  # with Caps Lock on
         self.bind_all("<Control-Right>", lambda e: self.player.next())
@@ -400,6 +411,16 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         box.focus_set()
         box.selection_range(0, "end")
         box.icursor("end")
+        return "break"
+
+    def _pick_key(self, event, box):
+        """Ctrl+P, Ctrl+O: open the Playlist or the Owner list of the song list, ready to type in."""
+        if event.widget.winfo_toplevel() is not self:
+            return None
+        if self.view.get() in self.pages:
+            self.set_view("songs")
+            self.update_idletasks()  # on screen before the list opens over it
+        box.show()
         return "break"
 
     def _space(self, event):

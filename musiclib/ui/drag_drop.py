@@ -36,7 +36,7 @@ class DragDrop:
             return False, "Only playlists you made can be reordered"
         if self._sort != ("order", False):
             return False, "Sort by # to reorder"
-        if (self.show.get() != "all" or self.search.get().strip() or self.owner.get() != "(all)"
+        if (self._on_favourites or self.show.get() != "all" or self.search.get().strip() or self.owner.get() != "(all)"
                 or len(self.tree.get_children()) != len(self._rank)):
             return False, "Clear the filters to reorder"
         return True, ""

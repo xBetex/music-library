@@ -58,7 +58,7 @@ def apply(root, name="dark"):
     st.layout("Seg.TRadiobutton", [("Radiobutton.border", {"sticky": "nswe", "children": [
         ("Radiobutton.padding", {"sticky": "nswe", "children": [("Radiobutton.label", {"sticky": "nswe"})]})]})])
     seg = dict(bordercolor=p["surface2"], lightcolor=p["surface2"], darkcolor=p["surface2"])
-    st.configure("Seg.TRadiobutton", background=p["surface2"], foreground=p["fg2"], padding=(14, 4), relief="flat",
+    st.configure("Seg.TRadiobutton", background=p["surface2"], foreground=p["fg2"], padding=(11, 4), relief="flat",
                  borderwidth=0, anchor="center", **seg)
     on = [("selected", p["accent"]), ("active", p["border"])]
     st.map("Seg.TRadiobutton", background=on, bordercolor=on, lightcolor=on, darkcolor=on,
@@ -97,6 +97,9 @@ def apply(root, name="dark"):
                  arrowcolor=p["fg"], padding=3)
     st.map("TCombobox", fieldbackground=[("readonly", p["field"])], foreground=[("readonly", p["fg"])],
            selectbackground=[("readonly", p["field"])], selectforeground=[("readonly", p["fg"])])
+    # a filter box (ui/pick_box.py) that is narrowing the list
+    st.configure("On.TCombobox", bordercolor=p["accent"], lightcolor=p["field"], darkcolor=p["field"])
+    st.map("On.TCombobox", foreground=[("readonly", p["accent"])], selectforeground=[("readonly", p["accent"])])
     st.configure("TLabelframe", background=p["bg"], bordercolor=p["border"])
     st.configure("TLabelframe.Label", background=p["bg"], foreground=p["fg2"])
     st.configure("TSeparator", background=p["border"])

@@ -30,6 +30,7 @@ class SongTable(ttk.Treeview):
         self._top = 0           # the list's row in the first slot
         self._fit = 20          # whole rows the window shows: measured once the table is on screen
         self._row_h = self._head_h = None
+        self._see_again = None  # the row see() was asked for before that
         self._tries = 0         # looks for the row height while Tk has not laid the table out yet
         self._slots = []        # the Treeview's own items: "slot0", "slot1"...
         self._on_scroll = None
@@ -129,8 +130,9 @@ class SongTable(ttk.Treeview):
         self._layout_soon = None
         if self._slots:
             box = NATIVE.bbox(self, self._slots[0])
-            if box and ("headings" not in str(self["show"])
-                        or NATIVE.identify_region(self, box[0] + 2, box[1] - 1) == "heading"):
+            # laid out: the headings end right where the first row starts
+            if box and ("headings" not in str(self["show"]) or [
+                    NATIVE.identify_region(self, box[0] + 2, box[1] + dy) == "heading" for dy in (-1, 1)] == [True, False]):
                 self._head_h, self._row_h = box[1], box[3]
             elif self._row_h is None and self.winfo_viewable() and self._tries < 40:  # not laid out yet: soon
                 self._tries += 1
@@ -141,6 +143,9 @@ class SongTable(ttk.Treeview):
             if fit != self._fit:
                 self._fit = fit
                 self._render()
+            if self._see_again is not None:
+                item, self._see_again = self._see_again, None
+                self.see(item)
 
     # ---- the Treeview calls the app makes, on the whole list --------------------------------------------------------
     def get_children(self, item=None):
@@ -207,6 +212,8 @@ class SongTable(ttk.Treeview):
         i = self._pos.get(item)
         if i is None:
             return
+        if self._row_h is None:
+            self._see_again = item
         if i < self._top:
             self._top = i
         elif i >= self._top + self._fit:
