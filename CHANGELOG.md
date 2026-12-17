@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.20 - 2026-12-17
+New
+- **A divider between the list and the panel on the right**: drag it to share the width as you like, on every page. A double
+  click gives the panel its usual width back. It is remembered.
+- **The song list scrolls sideways**: drag the edge of a column and make it as wide as you need. When the columns no longer fit,
+  a scrollbar shows under the list (or use `Shift` and the mouse wheel). The widths are remembered; *Fit the columns to the
+  window* in the headings' right-click menu brings them all back into view. The Playlists, Albums and Folders tables have
+  the scrollbar too, where their last columns could not be reached in a narrow window.
+
+Fixed
+- Columns made narrow by a small window get their own proportions back when there is room again.
+
 ## 0.9.19 - 2026-12-16
 New
 - **Smart terms in the search box**, alone or with words: `local unplayed:90d`, `blue year:1990..1999`, `artist:legiao plays:0`.

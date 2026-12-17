@@ -121,7 +121,9 @@ class SidePanel:
             ttk.Button(row, text=text, style="Side.TButton", width=w, command=cmd).pack(side="left", fill="x",
                                                                                          expand=True, padx=1)
         self.queue_then = tk.StringVar()
-        ttk.Label(parent, textvariable=self.queue_then, style="Dim.TLabel", wraplength=PREVIEW + 60).pack(side="bottom", fill="x")
+        then = ttk.Label(parent, textvariable=self.queue_then, style="Dim.TLabel", wraplength=PREVIEW + 60)
+        then.pack(side="bottom", fill="x")
+        then.bind("<Configure>", lambda e: then.configure(wraplength=e.width - 2))
         self.queue_title = tk.StringVar()
         ttk.Label(parent, textvariable=self.queue_title, style="Section.TLabel").pack(side="top", anchor="w")
         wrap = ttk.Frame(parent)

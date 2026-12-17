@@ -15,6 +15,7 @@ from .db import Library, beside, default_path
 from .ui import placement
 from .ui.common import COVER, FAILED_LOG, PREVIEW, SESSION_EVERY
 from .ui.desktop import Desktop
+from .ui.divider import Divider
 from .ui.side_panel import SidePanel
 from .ui.drag_drop import DragDrop
 from .ui.main_area import COLUMNS, MainArea
@@ -30,7 +31,7 @@ from .ui.downloads import Downloads
 from .ui.edit_details import EditDetails
 from .ui.favourites import HEART, Favourites
 from .ui.pick_box import PickBox
-from .ui.side_scroll import SideScroll
+from .ui.side_scroll import SideScroll, scroll_sideways
 from .ui.song_table import SongTable
 from .ui.text_fit import FitLabel
 from .ui.tooltip import tooltip
@@ -171,8 +172,11 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
 
         body = ttk.Frame(self)
         body.pack(side="top", fill="both", expand=True, padx=10, pady=(4, 6))
-        side = ttk.Frame(body, padding=(10, 0, 0, 0))
+        side = ttk.Frame(body)
         side.pack(side="right", fill="y")
+        self._divider = Divider(body, side, lambda: self.p, self._side_dragged, self._side_width())
+        self._divider.pack(side="right", fill="y")
+        tooltip(self._divider, "Drag to share the width; double-click for the usual one", self)
         main = ttk.Frame(body)
         main.pack(side="left", fill="both", expand=True)
         self._songs_view = center = ttk.Frame(main)
@@ -228,6 +232,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
             choice.trace_add("write", self._end_group)
         sb.pack(side="right", fill="y")  # before the table, whose columns may ask for more room than there is
         self.tree.pack(side="left", fill="both", expand=True)
+        self._songs_across = scroll_sideways(self.tree, lambda: self.p)
         self.tree.bind("<Double-1>", lambda e: self.play_selected())
         self.tree.bind("<Return>", lambda e: self.play_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())

@@ -14,7 +14,7 @@ from .files import FILE_MANAGER
 from .normalize import fold, has_words, search_words
 from .playlist_page import fmt_last, fmt_length
 from .ui import cover_grid
-from .ui.side_scroll import SideScroll, place_text
+from .ui.side_scroll import SideScroll, place_text, scroll_sideways
 
 VARIOUS = "Various artists"
 # (column, heading, width, anchor); the names share the room left over
@@ -130,6 +130,7 @@ class BrowsePage:
         self._scroll = sb = SideScroll(frame, tree.yview, lambda: app.p, self._scrolled_to)
         tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
+        self._across = scroll_sideways(tree, lambda: app.p)
         self.grid = None
         self.look = tk.StringVar(value="table")  # or "covers"
         if kind == "album" and cover_grid.available():
@@ -185,7 +186,7 @@ class BrowsePage:
     def _show_look(self):
         """Put the table or the grid in the page, at the selected album."""
         covers = self.look.get() == "covers"
-        for w in (self.tree, self.grid, self._sorting) if self.grid else ():
+        for w in (self.tree, self._across, self.grid, self._sorting) if self.grid else ():
             w.pack_forget()
         shown = self.grid if covers else self.tree
         self._scroll.command = shown.yview
@@ -198,6 +199,7 @@ class BrowsePage:
         self._fill_covers()
         shown.update_idletasks()
         self._scroll.set(*shown.yview())
+        self._across.follow(*self.tree.xview())
         chosen = self.tree.selection()
         if chosen:
             shown.see(chosen[0])

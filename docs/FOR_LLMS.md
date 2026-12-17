@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.9.19 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.9.20 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -160,7 +160,7 @@ Most of the logic is in modules that know nothing about Tkinter and take a `Libr
 ### The window (`gui.App`)
 `App` inherits from 17 mixins in `musiclib/ui/` and from `tk.Tk`. They share state through `self`, so a method or attribute name must be unique over all of them. Main ones: `main_area` (song list, filters, search), `side_panel`, `playing` (player bar, session), `playlists`, `downloads`, `library_tools`, `lyrics_window`, `music_folders`, `edit_details`, `mini`, `desktop` (tray, taskbar, hotkeys), `tasks`, `upkeep`.
 
-`ui/song_table.py` is a Treeview that holds only the rows on screen; the app talks to it through `set_rows`, `selection`, `see` and so on. Never fill a plain Treeview with the whole library. It cuts long texts to their column as it draws them (`ui/text_fit.py`); `set()` gives them whole.
+`ui/song_table.py` is a Treeview that holds only the rows on screen; the app talks to it through `set_rows`, `selection`, `see` and so on. Never fill a plain Treeview with the whole library. It cuts long texts to their column as it draws them (`ui/text_fit.py`); `set()` gives them whole. The widths of its columns are shared out by `_fit_columns` (`ui/main_area.py`) from `_own_widths`; columns made wider by hand than the list (`_wide`) stay so and it scrolls sideways (`scroll_sideways` in `ui/side_scroll.py`). `ui/divider.py` is the line between the main area and the side panel.
 
 The search box reads smart terms with `smart.split_search`, which forgives what `compile_query` refuses: unfinished terms, apostrophes, and titles that look like terms. The search must stay quick with 40,000 songs, so `smart.Context` remembers normalized texts and is kept until the songs are read again.
 

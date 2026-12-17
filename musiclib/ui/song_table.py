@@ -61,11 +61,12 @@ class SongTable(ttk.Treeview):
         bind("<Control-Key-a>", lambda e: self._select_all())
         bind("<Control-Key-A>", lambda e: self._select_all())
         bind("<MouseWheel>", self._wheel)
-        bind("<Shift-MouseWheel>", lambda e: None)  # sideways: the Treeview's own
+        for seq in ("<Shift-MouseWheel>", "<Shift-Button-4>", "<Shift-Button-5>"):
+            bind(seq, lambda e: None)  # sideways: not a matter of rows
         bind("<Button-4>", lambda e: self._scroll(-self.WHEEL_ROWS))
         bind("<Button-5>", lambda e: self._scroll(self.WHEEL_ROWS))
         self.bind_class(tag, "<ButtonRelease-1>", lambda e: self._layout_later())  # a column may have been resized
-        bind("<Configure>", lambda e: self._layout_later())
+        bind("<Configure>", lambda e: self._layout_now())
         bind("<Map>", lambda e: self._layout_later())
 
     # ---- the rows -------------------------------------------------------------------------------------------------
@@ -156,6 +157,12 @@ class SongTable(ttk.Treeview):
         if self._layout_soon is None:
             self._layout_soon = self.after_idle(self._layout)
 
+    def _layout_now(self):
+        """At once, before Tk draws the new size: later, every step of a resize would draw the list twice."""
+        if self._layout_soon is not None:
+            self.after_cancel(self._layout_soon)
+        self._layout()
+
     def _layout(self):
         """As many slots as the window has room for: on resizing, and once the height of a row is known. Measured on
         the first row, once Tk has laid the table out: before that it puts the first row at the very top, with no
@@ -165,7 +172,7 @@ class SongTable(ttk.Treeview):
             box = NATIVE.bbox(self, self._slots[0])
             # laid out: the headings end right where the first row starts
             if box and ("headings" not in str(self["show"]) or [
-                    NATIVE.identify_region(self, box[0] + 2, box[1] + dy) == "heading" for dy in (-1, 1)] == [True, False]):
+                    NATIVE.identify_region(self, max(0, box[0]) + 2, box[1] + dy) == "heading" for dy in (-1, 1)] == [True, False]):
                 self._head_h, self._row_h = box[1], box[3]
             elif self._row_h is None and self.winfo_viewable() and self._tries < 40:  # not laid out yet: soon
                 self._tries += 1

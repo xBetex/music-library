@@ -1,4 +1,4 @@
-"""The scrollbar at the side of the app's lists: made for lists of any length.
+"""The scrollbar at the side of the app's lists, and under the song list: made for lists of any length.
 
 The theme's own scrollbar shrinks its handle with the list until, at thousands of rows, there is hardly anything to
 grab, and a click beside it moves one page. This one keeps a handle big enough to grab, goes straight to where it is
@@ -6,6 +6,7 @@ clicked, and can say in a bubble which row a drag has reached."""
 import tkinter as tk
 
 WIDTH, GAP, MIN_HANDLE = 16, 3, 44  # pixels
+STEP_ACROSS = 24  # pixels: a table's own step sideways is a single one
 
 
 def handle(height, first, last):
@@ -29,10 +30,13 @@ def fraction(height, top, first, last):
 
 class SideScroll(tk.Canvas):
     """Used like ttk.Scrollbar: `command` is the list's yview and the list's yscrollcommand is set().
-    `palette()` gives the theme's colours; `describe()`, if given, the text of the bubble shown while dragging."""
+    `palette()` gives the theme's colours; `describe()`, if given, the text of the bubble shown while dragging.
+    `across`: it lies under the list and moves it sideways (`command` is its xview)."""
 
-    def __init__(self, master, command, palette, describe=None):
-        super().__init__(master, width=WIDTH, height=1, highlightthickness=0, borderwidth=0, takefocus=0)
+    def __init__(self, master, command, palette, describe=None, across=False):
+        super().__init__(master, width=1 if across else WIDTH, height=WIDTH if across else 1, highlightthickness=0,
+                         borderwidth=0, takefocus=0)
+        self._across = across
         self.command, self._palette, self._describe = command, palette, describe
         self._view = (0.0, 1.0)
         self._grab = None    # where in the handle the mouse holds it, while dragging
@@ -60,6 +64,9 @@ class SideScroll(tk.Canvas):
     def get(self):
         return self._view
 
+    def _size(self):
+        return self.winfo_width() if self._across else self.winfo_height()
+
     def _draw(self):
         p = self._palette()
         self.configure(bg=p["bg"])
@@ -67,10 +74,13 @@ class SideScroll(tk.Canvas):
         first, last = self._view
         if last - first >= 1:
             return  # everything is on screen
-        top, length = handle(self.winfo_height(), first, last)
+        top, length = handle(self._size(), first, last)
         color = p["accent"] if self._grab is not None else p["fg2"] if self._hot else _between(p["fg2"], p["bg"])
         r = (WIDTH - 2 * GAP) / 2  # a line with round ends
-        self.create_line(WIDTH / 2, top + r, WIDTH / 2, top + length - r, width=2 * r, capstyle="round", fill=color)
+        ends = (WIDTH / 2, top + r, WIDTH / 2, top + length - r)
+        if self._across:
+            ends = (ends[1], ends[0], ends[3], ends[2])
+        self.create_line(*ends, width=2 * r, capstyle="round", fill=color)
 
     def _hover(self, hot):
         self._hot = hot
@@ -79,9 +89,10 @@ class SideScroll(tk.Canvas):
     def _press(self, e):
         if self._view[1] - self._view[0] >= 1:
             return
-        top, length = handle(self.winfo_height(), *self._view)
-        if top <= e.y <= top + length:
-            self._grab = e.y - top
+        top, length = handle(self._size(), *self._view)
+        at = e.x if self._across else e.y
+        if top <= at <= top + length:
+            self._grab = at - top
             self._draw()
             self._show_bubble()
         else:  # beside the handle: it comes to the mouse, and can be dragged on from there
@@ -91,13 +102,13 @@ class SideScroll(tk.Canvas):
     def _drag(self, e):
         if self._grab is None:
             return
-        self._to = e.y - self._grab
+        self._to = (e.x if self._across else e.y) - self._grab
         if self._soon is None:  # a list slower than the mouse skips places instead of lagging behind
             self._soon = self.after_idle(self._move)
 
     def _move(self):
         self._soon = None
-        self.command("moveto", fraction(self.winfo_height(), self._to, *self._view))
+        self.command("moveto", fraction(self._size(), self._to, *self._view))
         self._draw()
         if self._grab is not None:
             self._show_bubble()
@@ -131,6 +142,35 @@ class SideScroll(tk.Canvas):
                 bubble.destroy()
             except tk.TclError:  # the window is closing
                 pass
+
+
+def scroll_sideways(tree, palette):
+    """A scrollbar under a table, there only while the table is and its columns are wider than it. Shift and the mouse
+    wheel move it too. Returns it, with `follow(first, last)` for when the table is packed again."""
+    def move(how, by, *unit):
+        if how == "scroll":
+            by = int(by) * STEP_ACROSS
+        tree.xview(how, by, *unit)
+
+    def step(by):
+        move("scroll", by, "units")
+        return "break"
+
+    def moved(first, last):
+        if tree.winfo_manager() and float(last) - float(first) < 1:
+            if not bar.winfo_manager():
+                bar.pack(side="bottom", fill="x", before=tree)
+        elif bar.winfo_manager():
+            bar.pack_forget()
+        bar.set(first, last)
+
+    bar = SideScroll(tree.master, move, palette, across=True)
+    bar.follow = moved
+    tree.configure(xscrollcommand=moved)
+    tree.bind("<Shift-MouseWheel>", lambda e: step(-3 if e.delta > 0 else 3))
+    tree.bind("<Shift-Button-4>", lambda e: step(-3))
+    tree.bind("<Shift-Button-5>", lambda e: step(3))
+    return bar
 
 
 def place_text(view, count, name):

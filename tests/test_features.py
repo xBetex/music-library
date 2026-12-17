@@ -3555,6 +3555,94 @@ def test_the_side_scrollbar_keeps_a_handle_to_grab_and_goes_where_it_is_clicked(
     assert not bar.find_all()  # everything is on screen: no handle
 
 
+def _drag_divider(app, by):
+    """Drag the divider `by` pixels to the right and let go."""
+    d = app._divider
+    x = d.winfo_rootx() + 6
+    d.event_generate("<ButtonPress-1>", x=6, y=50, rootx=x, rooty=200)
+    d.event_generate("<B1-Motion>", x=6 + by, y=50, rootx=x + by, rooty=200)
+    d.event_generate("<ButtonRelease-1>", x=6 + by, y=50, rootx=x + by, rooty=200)
+    app.update()
+
+
+def test_the_divider_shares_the_width_between_the_list_and_the_side_panel(tmp_path, make_app):
+    from musiclib.ui import divider
+
+    db = tmp_path / "t.db"
+    Library(db).close()
+    app = make_app(db)
+    app.geometry("1010x660+0+0")
+    app.update()
+    side = lambda: app._divider._side.winfo_width()  # noqa: E731
+    own, body = side(), app._divider.master
+    _drag_divider(app, 0)
+    assert side() == own and not app.lib.get_setting("side_width")  # a click is not a drag
+    _drag_divider(app, -40)
+    assert side() == own + 40 and app._divider._line is None
+    _drag_divider(app, 2000)  # neither side disappears
+    assert side() == divider.LEAST_SIDE
+    _drag_divider(app, -2000)
+    assert side() == body.winfo_width() - divider.WIDTH - divider.LEAST_MAIN
+    _drag_divider(app, 50)
+    chosen = side()
+    app._close()
+
+    app = make_app(db)  # as it was left
+    app.geometry("1010x660+0+0")
+    assert _wait_until(app, lambda: side() == chosen)
+    for _ in range(2):
+        app._divider.event_generate("<ButtonPress-1>", x=5, y=50)
+        app._divider.event_generate("<ButtonRelease-1>", x=5, y=50)
+    assert _wait_until(app, lambda: side() == own) and app.lib.get_setting("side_width") == ""
+
+
+def test_columns_made_wider_than_the_list_stay_so_and_scroll_sideways(tmp_path, make_app):
+    db = tmp_path / "t.db"
+    with contextlib.closing(Library(db)) as l:
+        l.upsert_track("Band", "Song")
+        l.conn.commit()
+    app = make_app(db)
+    app.geometry("1010x660+0+0")
+    _wait(app, 0.2)
+    title = lambda: app.tree.column("title", "width")  # noqa: E731
+    bar, before = app._songs_across, title()
+    assert not bar.winfo_ismapped()
+    edge = int(app._column_edges()[3]) - 1  # the title's right one
+    assert app.tree.identify_region(edge, 8) == "separator"
+    app.tree.event_generate("<ButtonPress-1>", x=edge, y=8)
+    app.tree.event_generate("<B1-Motion>", x=edge + 200, y=8)
+    app.tree.event_generate("<ButtonRelease-1>", x=edge + 200, y=8)
+    assert _wait_until(app, bar.winfo_ismapped)
+    wide = title()
+    assert wide > before + 150 and app.tree.xview()[0] == 0
+    app.tree.event_generate("<Shift-MouseWheel>", delta=-120, x=20, y=60)
+    app.update()
+    moved = app.tree.xview()[0]
+    assert moved > 0 and app.tree.yview() == (0.0, 1.0)
+    bar.event_generate("<ButtonPress-1>", x=bar.winfo_width() - 3, y=8)
+    bar.event_generate("<ButtonRelease-1>", x=bar.winfo_width() - 3, y=8)
+    app.update()
+    assert app.tree.xview()[0] > moved and app.tree.xview()[1] == 1.0
+    _drag_divider(app, -30)  # another width of the list does not take it back
+    assert title() == wide
+    app._close()
+
+    app = make_app(db)
+    app.geometry("1010x660+0+0")
+    assert _wait_until(app, lambda: app._songs_across.winfo_ismapped() and title() == wide)
+    app._unwiden_columns()
+    assert _wait_until(app, lambda: not app._songs_across.winfo_ismapped()) and title() < wide
+    assert sum(app._widths_shown()) <= app.tree.winfo_width()
+    fitted = app._widths_shown()
+    _drag_divider(app, -60)  # less room and then the same again: the columns are as they were
+    _drag_divider(app, 60)
+    assert app._widths_shown() == fitted
+    app._close()
+    with contextlib.closing(Library(db)) as l:
+        l.set_setting("column_widths", '{"widths": 3')  # damaged: the usual ones
+    assert make_app(db)._own_widths["title"] == 250
+
+
 def test_show_in_explorer_selects_the_songs_file(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(files.subprocess, "Popen", ran.append)

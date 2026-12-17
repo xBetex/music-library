@@ -13,7 +13,7 @@ from tkinter import ttk
 
 from . import smart
 from .normalize import fold, has_words, search_words
-from .ui.side_scroll import SideScroll, place_text
+from .ui.side_scroll import SideScroll, place_text, scroll_sideways
 from .ui.tooltip import tooltip
 
 # (column, heading, width, anchor)
@@ -170,6 +170,7 @@ class PlaylistsPage:
         tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         tree.pack(side="left", fill="both", expand=True)
+        scroll_sideways(tree, lambda: app.p)
         tree.bind("<Double-1>", self._double)
         tree.bind("<Return>", lambda e: self.open_selected())
         tree.bind("<Button-3>", self._menu)

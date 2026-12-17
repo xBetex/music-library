@@ -371,11 +371,21 @@ class MainArea:
             saved = []
         if len(saved) == len(set(saved)) == len(COLUMNS):  # else another version's columns: the usual order
             self._column_order = saved
+        self._resizing = None      # the columns' width when the mouse took the edge of one
         self._heading_drag = None  # [column, x of the press, where it would go or None] (_heading_press)
         for name, text, width, anchor, *_ in COLUMNS:
             self.tree.heading(name, anchor=anchor, command=lambda c=name: self._sort_by(c))
             self.tree.column(name, width=width, minwidth=20, anchor=anchor, stretch=False)
         self._fitted = None
+        # the widths as they come or as set by hand, which _fit_columns starts from; `_wide`: by hand they were made wider
+        # than the list, which then scrolls sideways
+        self._own_widths, self._wide = {name: width for name, _, width, *_ in COLUMNS}, False
+        try:
+            saved = json.loads(self.lib.get_setting("column_widths") or "{}")
+            self._own_widths.update({n: max(20, int(w)) for n, w in saved["widths"].items() if n in self._own_widths})
+            self._wide = bool(saved["wide"])
+        except (ValueError, TypeError, KeyError, AttributeError):  # none saved, or damaged
+            pass
         self._apply_columns()
         self.tree.bind("<Configure>", self._fit_columns, add="+")
 
@@ -389,14 +399,20 @@ class MainArea:
         self._fit_columns()
 
     def _fit_columns(self, _event=None):
-        """Share the window's width among the text columns, in proportion to what each has (so widths set by hand
-        keep their proportions), leaving the narrow ones alone. Only when the width or the columns changed."""
+        """Share the window's width among the text columns, in proportion to their own widths, leaving the narrow ones
+        alone. Only when the width or the columns changed. Columns made wider by hand than there is room for keep their
+        widths, for as long as there is no room for them."""
         room = self.tree.winfo_width()
         if room < 200 or room == self._fitted:  # not on screen yet, or nothing changed
             return
         self._fitted = room
         shown = set(self.tree["displaycolumns"])
-        width = {n: self.tree.column(n, "width") for n in shown}
+        width = {n: self._own_widths[n] for n in shown}
+        for n, w in width.items():
+            if self.tree.column(n, "width") != w:
+                self.tree.column(n, width=w)
+        if self._wide and sum(width.values()) > room:
+            return
         sharing = [n for n, _, _, _, shares, _ in COLUMNS if shares and n in shown]
         left = room - 4 - sum(w for n, w in width.items() if n not in sharing)
         least = max(20, min(MIN_SHARED, left // max(1, len(sharing))))  # less in a window too narrow for that
@@ -418,17 +434,48 @@ class MainArea:
                 m.add_checkbutton(label=texts[name], variable=self._column_on[name], command=self._columns_changed)
         m.add_separator()
         m.add_command(label="(drag a heading to move its column)", state="disabled")
+        m.add_command(label="Fit the columns to the window", command=self._unwiden_columns,
+                      state="normal" if self._wide else "disabled")
         m.add_command(label="Reset columns", command=self._reset_columns)
 
     def _reset_columns(self):
         """The columns, their order and their widths as they come."""
         self._column_order = [name for name, *_ in COLUMNS]
         for name, _, width, _, _, on in COLUMNS:
-            self.tree.column(name, width=width)
+            self._own_widths[name] = width
             if name != "title":
                 self._column_on[name].set(on)
-        self.lib.set_setting("column_order", "")
+        self._wide = False
+        self.lib.set_settings({"column_order": "", "column_widths": ""})
         self._columns_changed()
+
+    def _unwiden_columns(self):
+        self._wide, self._fitted = False, None
+        self._fit_columns()
+        self._save_widths()
+
+    def _widths_by_hand(self):
+        """A column's edge was dragged. Where the columns are now wider than the list they stay so, and it scrolls."""
+        for c in self.tree["displaycolumns"]:
+            self._own_widths[str(c)] = self.tree.column(c, "width")
+        self._wide = sum(self._widths_shown()) > self.tree.winfo_width()
+        self._save_widths()
+
+    def _widths_shown(self):
+        return [self.tree.column(c, "width") for c in self.tree["displaycolumns"]]
+
+    def _save_widths(self):
+        self.lib.set_setting("column_widths", json.dumps({"wide": self._wide, "widths": self._own_widths}))
+
+    # ---- the width of the side panel ----
+    def _side_width(self):
+        try:
+            return int(self.lib.get_setting("side_width") or "")
+        except ValueError:  # its own
+            return None
+
+    def _side_dragged(self, width):
+        self.lib.set_setting("side_width", "" if width is None else str(width))
 
     # ---- dragging a heading to move its column ----
     def _init_heading_drag(self):
@@ -438,8 +485,11 @@ class MainArea:
         self.tree.bind("<ButtonRelease-1>", self._heading_release, add="+")
 
     def _heading_press(self, e):
-        self._heading_drag = None
-        if self.tree.identify_region(e.x, e.y) == "heading":  # between two headings ("separator") it resizes
+        self._heading_drag = self._resizing = None
+        region = self.tree.identify_region(e.x, e.y)
+        if region == "separator":  # between two headings: the Treeview resizes the column
+            self._resizing = self._widths_shown()
+        elif region == "heading":
             shown = [str(c) for c in self.tree["displaycolumns"]]
             n = int(self.tree.identify_column(e.x)[1:]) - 1
             if 0 <= n < len(shown):
@@ -462,6 +512,9 @@ class MainArea:
         return "break"
 
     def _heading_release(self, _e):
+        was, self._resizing = self._resizing, None
+        if was is not None and self._widths_shown() != was:
+            self._widths_by_hand()
         drag, self._heading_drag = self._heading_drag, None
         if drag is not None and drag[2] is not None:
             self._column_line.place_forget()
