@@ -297,7 +297,8 @@ class Lyrics:
 
 
 class LyricsView(ttk.Frame):
-    """The lyrics of the song playing. With times, the line sung stands out in the middle and a click on one goes there.
+    """The lyrics of the song playing. With times, the line sung stands out in the middle and a click on one goes there,
+    unless Auto-scroll is off for the song (`still`), which is for times that do not fit it.
     In its own window, and `small` in the side panel's Lyrics tab.
 
     It has no clock of its own: the app's looks after it (_lyrics_tick), and only while it can be seen."""
@@ -305,6 +306,7 @@ class LyricsView(ttk.Frame):
     def __init__(self, app, parent, small=False):
         super().__init__(parent)
         self.app, self.row, self.lines, self.now, self.shift = app, None, [], -1, 0.0
+        self.still = False
         self.stale = True  # another song, or other lyrics: shown once it can be seen
         self._shown, self._hands_off, self._moving, self.font = None, 0.0, None, 10 if small else 13
         self.title, self.note, self.timing_text = tk.StringVar(), tk.StringVar(), tk.StringVar()
@@ -313,13 +315,16 @@ class LyricsView(ttk.Frame):
         top.pack(fill="x")
         if not small:  # the player bar says it
             ttk.Label(top, textvariable=self.title, font=theme.FONT_BOLD, wraplength=440).pack(anchor="w")
-        self.small, note = small, ttk.Label(top, textvariable=self.note, style="Dim.TLabel", wraplength=230 if small else 440)
-        note.pack(anchor="w")
+        self.small, second = small, ttk.Frame(top)
+        second.pack(fill="x")
+        ttk.Label(second, textvariable=self.note, style="Dim.TLabel", wraplength=230 if small else 330).pack(side="left")
         if small:  # no empty line above the text: there is little room
             self.note.trace_add("write", lambda *a: top.pack(fill="x", before=bar) if self.note.get() else top.pack_forget())
         self.bar = bar = ttk.Frame(self, padding=(edge, 6, edge, 0 if small else 10))
         bar.pack(side="bottom", fill="x")
         self.find_btn = ttk.Button(bar, text="Find..." if small else "Find others...", style="Side.TButton", command=self.find)
+        if small:
+            self.find_btn.configure(width=7)  # there is little room
         self.find_btn.pack(side="left")
         self.timing = ttk.Frame(bar)
         for text, by, tip in (("−", -STEP, "The lines come too late: show them sooner"),
@@ -333,7 +338,12 @@ class LyricsView(ttk.Frame):
             b = ttk.Button(bar, text="⤢", width=3, style="Side.TButton", command=app.toggle_lyrics)
             b.pack(side="right")
             tooltip(b, "The lyrics in a window of their own (Ctrl+L)", app)
-        online = ttk.Checkbutton(bar, text="Online" if small else "Look online", variable=app.lyrics_online, command=self._online)
+        self.auto = tk.BooleanVar(value=True)  # what its button shows: not `still`
+        self.auto_btn = ttk.Checkbutton(bar if small else second, text="Auto-scroll", variable=self.auto, takefocus=False,
+                                        style="Seg.TCheckbutton", command=self._auto_changed)
+        tooltip(self.auto_btn, "Follow the song. Off: this song's lyrics stay still, for when their times do not fit it", app)
+        self.online = online = ttk.Checkbutton(bar, text="Online" if small else "Look online", variable=app.lyrics_online,
+                                               command=self._online)
         online.pack(side="right", padx=4 if small else 8)
         tooltip(online, "Look at lrclib.net when a song has no lyrics, or none with times", app)
         body = ttk.Frame(self)
@@ -368,7 +378,7 @@ class LyricsView(ttk.Frame):
             except sqlite3.Error:  # the library is busy: it is read again the next time
                 pass
             if have is None and text:
-                have = dict(text=text, timed=bool(lyrics.parse(text)), source=lyrics.FILE, shift=0.0)
+                have = dict(text=text, timed=bool(lyrics.parse(text)), source=lyrics.FILE, shift=0.0, still=0)
         looking = look and app._lyrics_look(row)
         text, source = (have["text"], have["source"]) if have else (None, "")
         lines = lyrics.parse(text) if text and have["timed"] else []
@@ -390,25 +400,58 @@ class LyricsView(ttk.Frame):
         if looking:
             note = (note + ". " if note else "") + "Looking at lrclib.net..."
         self.shift = have["shift"] if have else 0.0
-        return self._put(_fmt(row), note, text, lines)
+        return self._put(_fmt(row), note, text, lines, bool(have and have["still"]))
 
-    def _put(self, title, note, text, lines):
+    def _put(self, title, note, text, lines, still=False):
         self.title.set(title)
         self.note.set(note)
         if (title, text) != self._shown:
             self._shown, self.lines, self.now, self._hands_off = (title, text), lines, -1, 0.0
             t = self.text
-            t.configure(state="normal", cursor="hand2" if lines else "arrow")
+            t.configure(state="normal")
             t.delete("1.0", "end")
             body = "\n" * PAD + "\n".join(words for _, words in lines) + "\n" * PAD if lines else text
             t.insert("end", body, "line")
             t.configure(state="disabled")
             t.yview_moveto(0)
-        if lines:
-            self.timing.pack(side="left", padx=(6, 0))
-        else:
-            self.timing.pack_forget()
+            if lines and still:
+                t.yview(f"{PAD + 1}.0")  # past the empty lines
+        self._set_still(still)
         self.timing_text.set(f"{self.shift:+.1f} s" if self.shift else "")
+
+    def _set_still(self, still):
+        """Leave the lines where they are, with none of them standing out, or have them follow the song."""
+        self.still = still
+        self.auto.set(not still)
+        self.text.configure(cursor="hand2" if self.lines and not still else "arrow")
+        self.timing.pack_forget()
+        self.auto_btn.pack_forget()
+        if self.lines:
+            self.auto_btn.pack(side="right", padx=4 if self.small else 0)  # first: in a narrow panel it keeps its place
+            if not still:
+                self.timing.pack(side="left", padx=(6, 0))
+        if self.small:  # the buttons just fit, and lyrics with times are not looked for online
+            self.online.pack_forget() if self.lines else self.online.pack(side="right", padx=4)
+        if still:
+            self.now = -1
+            self.text.tag_remove("now", "1.0", "end")
+            self.text.tag_remove("sung", "1.0", "end")
+            if self._moving is not None:
+                self.after_cancel(self._moving)
+                self._moving = None
+
+    def _auto_changed(self):
+        still = not self.auto.get()
+        try:
+            lyrics.keep_still(self.app.lib, self.row["id"], still)
+        except sqlite3.Error:
+            self.auto.set(not self.still)
+            return self.note.set("The library is busy: try that again in a moment")
+        for view in self.app._lyrics_views():
+            view.stale = view is not self
+        self._hands_off = 0.0  # on again: to the line sung, at once
+        self._set_still(still)
+        return self.app._lyrics_tick()
 
     def restyle(self):
         p, t = self.app.p, self.text
@@ -421,6 +464,8 @@ class LyricsView(ttk.Frame):
     # ---- following the song ----
     def follow(self, seconds):
         """Show the line sung at this time. Returns the seconds until the next one, or None."""
+        if self.still:
+            return None
         at = seconds - self.shift + AHEAD
         n = now = lyrics.line_at(self.lines, at)
         while now > 0 and not self.lines[now][1]:
@@ -443,7 +488,7 @@ class LyricsView(ttk.Frame):
         if self._moving is not None:
             self.after_cancel(self._moving)
             self._moving = None
-        if time.monotonic() < self._hands_off:
+        if self.still or time.monotonic() < self._hands_off:
             return
         self._hands_off = 0.0
         high = self._pixels("end")
@@ -469,7 +514,7 @@ class LyricsView(ttk.Frame):
         self.text.yview(*args)
 
     def _clicked(self, event):
-        if not self.lines or self.text.tag_ranges("sel"):  # marked, to copy
+        if not self.lines or self.still or self.text.tag_ranges("sel"):  # marked, to copy
             return
         n = int(self.text.index(f"@{event.x},{event.y}").split(".")[0]) - 1 - PAD
         if 0 <= n < len(self.lines) and self.lines[n][1]:

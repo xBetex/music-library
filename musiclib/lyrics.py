@@ -136,8 +136,8 @@ def save_read(lib, found):
 
 # ---- in the library --------------------------------------------------------------------------------------------------
 def get(lib, track_id):
-    """The song's row: text, timed, source, shift (seconds its times are moved), looked_at (online), path. None if there
-    is nothing about it yet."""
+    """The song's row: text, timed, source, shift (seconds its times are moved), still (they do not follow the song),
+    looked_at (online), path. None if there is nothing about it yet."""
     return lib.conn.execute("SELECT * FROM lyrics WHERE track_id=?", (track_id,)).fetchone()
 
 
@@ -146,7 +146,7 @@ def save(lib, track_id, text, source, looked=False):
     with lib.tx():
         lib.conn.execute(
             "INSERT INTO lyrics(track_id, text, timed, source, words, looked_at) VALUES(?,?,?,?,?,?) ON CONFLICT(track_id) DO "
-            "UPDATE SET text=excluded.text, timed=excluded.timed, source=excluded.source, words=excluded.words, shift=0, "
+            "UPDATE SET text=excluded.text, timed=excluded.timed, source=excluded.source, words=excluded.words, shift=0, still=0, "
             "looked_at=COALESCE(excluded.looked_at, looked_at)",
             (track_id, text or None, bool(parse(text)), source, words_of(text) if text else None, time.time() if looked else None))
 
@@ -161,6 +161,12 @@ def not_found(lib, track_id):
 def shift(lib, track_id, seconds):
     with lib.tx():
         lib.conn.execute("UPDATE lyrics SET shift=? WHERE track_id=?", (seconds, track_id))
+
+
+def keep_still(lib, track_id, still):
+    """Whether the lyrics of this song stay where they are instead of following it."""
+    with lib.tx():
+        lib.conn.execute("UPDATE lyrics SET still=? WHERE track_id=?", (int(still), track_id))
 
 
 def with_words(lib, phrase):

@@ -5724,6 +5724,52 @@ def test_the_lyrics_window_follows_the_song_and_a_click_jumps(make_app, tmp_path
         app.destroy()
 
 
+def test_lyrics_stay_still_for_a_song_with_auto_scroll_off(make_app, tmp_path, monkeypatch):
+    import types
+
+    from musiclib import lyrics
+    from musiclib.ui import lyrics_window
+
+    db = str(tmp_path / "t.db")
+    with contextlib.closing(Library(db)) as l:
+        a, b = l.upsert_track("Band", "Purple Tune", duration=200), l.upsert_track("Band", "Other Tune", duration=200)
+        for tid in (a, b):
+            lyrics.save(l, tid, LRC, lyrics.LRCLIB)
+        l.conn.execute("ALTER TABLE lyrics DROP COLUMN still")  # a library from before there was one
+        l.conn.commit()
+    app = make_app(db)
+    playing, sought = [_row(app.lib, a)], []
+    monkeypatch.setattr(type(app.player), "current", property(lambda self: playing[0]))
+    monkeypatch.setattr(app.player, "position", lambda: 5.2)
+    monkeypatch.setattr(app.player, "seek", sought.append)
+    app.nb.select(app.nb.index("end") - 1)
+    app.open_lyrics()
+    w, tab = app.lyrics.view, app.lyrics_tab
+    marked = lambda view: bool(view.text.tag_ranges("now"))  # noqa: E731
+    assert _wait_until(app, lambda: marked(w) and marked(tab)) and w.auto.get()
+    w.auto_btn.invoke()
+    assert lyrics.get(app.lib, a)["still"] == 1
+    assert _wait_until(app, lambda: not marked(w) and tab.still and not marked(tab)) and not tab.auto.get()
+    w.text.yview_moveto(0)
+    _wait(app, 0.4)
+    assert w.text.yview()[0] == 0 and not w.timing.winfo_ismapped() and w.follow(5.2) is None  # it stays there
+    x, y, _, height = w.text.bbox(f"{1 + lyrics_window.PAD}.2")
+    w._clicked(types.SimpleNamespace(x=x + 1, y=y + height // 2))
+    assert not sought  # its times are wrong
+
+    playing[0] = _row(app.lib, b)  # only that song
+    app._lyrics_follow()
+    assert marked(w) and w.auto.get()
+    playing[0] = _row(app.lib, a)
+    app._lyrics_follow()
+    assert w.still and not marked(w)
+    tab.auto_btn.invoke()
+    assert _wait_until(app, lambda: marked(w) and marked(tab)) and lyrics.get(app.lib, a)["still"] == 0
+    lyrics.keep_still(app.lib, a, True)
+    lyrics.save(app.lib, a, LRC, lyrics.YOURS)  # other lyrics: their times may fit
+    assert lyrics.get(app.lib, a)["still"] == 0
+
+
 def test_other_lyrics_are_chosen_corrected_or_typed_in(make_app, tmp_path, monkeypatch):
     from musiclib import lyrics
 

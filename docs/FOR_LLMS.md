@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.9.20 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.9.21 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -111,7 +111,7 @@ Example: `local favourite unplayed:90d -genre:rock`. There is no OR.
 | `settings` | text `key, value`: theme, volume, window, filters, the queue (`session`, JSON), folders, switches |
 | `track_aliases` | `key, track_id`: spellings that were merged or edited away, pointing at the track that stayed |
 | `seen_files` | `path, size, changed, track_id` of files a scan has read, so unchanged ones are not read again |
-| `lyrics` | per `track_id`: `text` (LRC if it has times), `timed, source, words` (searchable form), `shift, path, looked_at` |
+| `lyrics` | per `track_id`: `text` (LRC if it has times), `timed, source, words` (searchable form), `shift, still` (1: do not follow the song), `path, looked_at` |
 
 Facts that are easy to get wrong:
 - Times are Unix seconds. `year` is text. `track_no` of the second disc starts at 1001.

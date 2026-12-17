@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS lyrics(
     source TEXT NOT NULL DEFAULT '',   -- see lyrics.py
     words TEXT,                        -- what a search looks in (lyrics.words_of)
     shift REAL NOT NULL DEFAULT 0,     -- seconds the lines come later than their times say
+    still INTEGER NOT NULL DEFAULT 0,  -- 1: they do not follow the song (their times do not fit it)
     path TEXT,                         -- the file that was read for lyrics
     looked_at REAL                     -- when it was looked for online
 );
@@ -177,6 +178,8 @@ class Library:
         for col, decl in (("checked_at", "REAL"), ("online_total", "INTEGER")):
             if col not in have:
                 self.conn.execute(f"ALTER TABLE playlists ADD COLUMN {col} {decl}")
+        if "still" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(lyrics)")}:
+            self.conn.execute("ALTER TABLE lyrics ADD COLUMN still INTEGER NOT NULL DEFAULT 0")
         # files whose tags were read by a version that took less from them are read again. A mark of its own, not "is the
         # genre column new?": an older version may go on reading them after this one has added the column
         if self.get_setting("details_read") != DETAILS_READ:

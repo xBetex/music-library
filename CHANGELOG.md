@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.21 - 2026-12-17
+New
+- **Auto-scroll, on or off for each song's lyrics**: a button in the Lyrics tab and the lyrics window. Switched off, for songs whose
+  times do not fit, the lyrics stay where you leave them and no line stands out. It is remembered for that song, and the
+  others go on following the music.
+
 ## 0.9.20 - 2026-12-17
 New
 - **A divider between the list and the panel on the right**: drag it to share the width as you like, on every page. A double
