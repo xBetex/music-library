@@ -234,7 +234,7 @@ On Windows the four `Ctrl+Alt` combinations are **global**: they work while anot
 
 The keyboard's own media keys go to one program at a time in Windows. musiclib takes them when it starts playing and gives them back when it stops; *Player > The keyboard's media keys* leaves them to other programs.
 
-Many keyboards also have a key that opens the media player: a note or a disc, often on an `F` key together with `Fn`. Tick *Player > The keyboard's media player key opens musiclib* and it starts musiclib, or brings its window back from the tray. Windows remembers this for your user, so it works while musiclib is closed too; untick it and the key opens what it did before (do that before you delete musiclib). Double-clicking music files is another matter: they go on opening in your usual player.
+Many keyboards also have a key that opens the media player: a note or a disc, often on an `F` key together with `Fn`. Tick *Player > The keyboard's media player key opens musiclib* and it starts musiclib, or brings its window back from the tray. If another program has the key, musiclib names it and asks first. Windows remembers this for your user, so it works while musiclib is closed too; untick it and the key opens what it did before (do that before you delete musiclib). Double-clicking music files is another matter: they go on opening in your usual player.
 
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.

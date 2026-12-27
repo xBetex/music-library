@@ -4485,6 +4485,7 @@ def test_the_media_player_key_opens_musiclib_and_is_given_back(tmp_path, make_ap
     import winreg
 
     from musiclib import player_key, tray
+    from musiclib.ui import desktop
 
     user, key = winreg.HKEY_CURRENT_USER, rf"Software\musiclib-test-{os.getpid()}"  # not the real one
     monkeypatch.setattr(player_key, "KEY", key)
@@ -4516,6 +4517,28 @@ def test_the_media_player_key_opens_musiclib_and_is_given_back(tmp_path, make_ap
         assert player_key.is_on(db)
         player_key.turn_off(db)
         assert read() == r"C:\foobar\foobar2000.exe" and not player_key._read(player_key.BEFORE)
+
+        # it says whose key it takes, and only takes it with a yes
+        asked, answer = [], [False, True]
+        monkeypatch.setattr(desktop.messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or answer.pop(0))
+        app.player_key_on.set(True)
+        app._toggle_player_key()
+        assert "opens foobar2000 now" in asked[0] and r"C:\foobar\foobar2000.exe" in asked[0]
+        assert not app.player_key_on.get() and "still opens foobar2000" in app.status.get()
+        assert read() == r"C:\foobar\foobar2000.exe" and not player_key._read(player_key.BEFORE)
+        app.player_key_on.set(True)
+        app._toggle_player_key()
+        assert player_key.is_on(db) and player_key._read(player_key.BEFORE) == r"C:\foobar\foobar2000.exe"
+        assert player_key.other_program() is None and len(asked) == 2
+        app.player_key_on.set(False)
+        app._toggle_player_key()  # giving it back needs no question
+        assert read() == r"C:\foobar\foobar2000.exe" and len(asked) == 2
+        for command, name in ((r'"C:\Program Files\My Player\play.exe" /open', "play"), ("wmplayer.exe", "wmplayer"),
+                              (r"C:\Program Files\My Player\play.exe /open", "play"), ("start spotify:", "start")):
+            put(command)
+            assert player_key.other_program() == (name, command)
+        put("")
+        assert player_key.other_program() is None
 
         def refuse(*a):
             raise PermissionError("no")

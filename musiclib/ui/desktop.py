@@ -2,6 +2,7 @@
 global hotkeys."""
 import os
 import tkinter as tk
+from tkinter import messagebox
 
 from .. import hotkeys, player_key, taskbar, tray
 from .common import _fmt
@@ -166,6 +167,12 @@ class Desktop:
 
     def _toggle_player_key(self):
         on = self.player_key_on.get()
+        other = player_key.other_program() if on else None
+        if other and not messagebox.askyesno(
+                "Media player key", f"The keyboard's media player key opens {other[0]} now:\n{other[1]}\n\n"
+                f"Have it open musiclib instead? Untick this in the Player menu and it opens {other[0]} again.", parent=self):
+            self.player_key_on.set(False)
+            return self.status.set(f"The keyboard's media player key still opens {other[0]}")
         try:
             (player_key.turn_on if on else player_key.turn_off)(self.db_path)
         except OSError as exc:

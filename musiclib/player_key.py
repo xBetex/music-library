@@ -5,7 +5,9 @@ Windows itself answers that key. It runs what `ShellExecute` in this registry ke
 whole computer next; with neither, the player that opens audio CDs. So musiclib does not have to be running: the key
 starts it, or brings its window up. Windows only; only the user's own setting is ever changed.
 """
+import ntpath
 import os
+import re
 
 from . import tray
 
@@ -17,11 +19,12 @@ def supported():
     return os.name == "nt"
 
 
-def _read(name):
+def _read(name, everyone=False):
+    """A value of the user's own setting, or of the one for the whole computer (`everyone`); "" if there is none."""
     import winreg
 
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY) as key:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE if everyone else winreg.HKEY_CURRENT_USER, KEY) as key:
             return str(winreg.QueryValueEx(key, name)[0])
     except OSError:
         return ""
@@ -44,6 +47,15 @@ def is_on(db_path):
         except OSError:
             return False
     return True
+
+
+def other_program():
+    """(name, command) of the other program the key was set to open; None if there is none."""
+    command = (_read(VALUE) or _read(VALUE, everyone=True)).strip()
+    if not command or tray.LAUNCHER.name in command:
+        return None
+    path = next(filter(None, re.match(r'"([^"]+)|(.+?\.exe)\b|(\S+)', command, re.I).groups()), command)
+    return ntpath.splitext(ntpath.basename(path))[0] or command, command
 
 
 def turn_on(db_path):

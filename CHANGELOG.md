@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.22 - 2026-12-26
+Better
+- **The keyboard's media player key**: when another program has it, musiclib names that program and asks before taking the key.
+
 ## 0.9.21 - 2026-12-17
 New
 - **Auto-scroll, on or off for each song's lyrics**: a button in the Lyrics tab and the lyrics window. Switched off, for songs whose
