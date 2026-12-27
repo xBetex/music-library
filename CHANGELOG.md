@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.23 - 2026-12-27
+Better
+- **A faster start**: the window no longer waits for the sound, the code for imports or the emoji in playlist names to load. The
+  last song and queue come a moment after it.
+- **Covers are read in the background**, so a slow disk, or one that has gone to sleep, no longer holds up the window.
+- **Songs, playlists, albums and folders are read again only when the library has changed**: going from page to page, and the
+  first search after a song was played, are quicker in a big library.
+
 ## 0.9.22 - 2026-12-26
 Better
 - **The keyboard's media player key**: when another program has it, musiclib names that program and asks before taking the key.

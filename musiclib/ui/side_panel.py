@@ -1,5 +1,7 @@
 """The right-hand side: the selected song's cover, and the Queue, History and Playlists tabs."""
 import io
+import queue
+import threading
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -13,6 +15,7 @@ from .text_fit import FitLabel
 from .tooltip import tooltip
 
 LISTS_SHOWN = 25  # playlists named in the bubble under the cover
+COVER_LOOK, COVER_PATIENCE = 15, 200  # ms: how often to look for a cover being read; how long the last one stays meanwhile
 
 
 class SidePanel:
@@ -21,6 +24,11 @@ class SidePanel:
     def _build_preview(self, side):
         p = self.p
         self._cover_cache = {}
+        # covers are read on a thread: a disk that has gone to sleep takes seconds to answer
+        self._covers_wanted = {}     # place ("preview", "bar", "mini") -> the file whose cover it is to show
+        self._covers_read = queue.SimpleQueue()  # (file, picture or None)
+        self._covers_lock, self._covers_todo, self._covers_busy = threading.Lock(), {}, False
+        self._covers_look = None     # the next look at _covers_read
         box = tk.Frame(side, bg=p["surface"], highlightthickness=1, highlightbackground=p["border"])
         box.pack(side="top", fill="x")
         self._preview_blank = tk.PhotoImage(width=PREVIEW, height=PREVIEW)
@@ -42,10 +50,68 @@ class SidePanel:
 
     def _cover_bytes(self, path):
         if path not in self._cover_cache:
-            if len(self._cover_cache) > 64:
-                self._cover_cache.clear()
-            self._cover_cache[path] = tags.read_cover(path)
+            self._keep_cover(path, tags.read_cover(path))
         return self._cover_cache[path]
+
+    def _cover_waits(self, place, path):
+        """Is the cover of this file, for this place in the window, still to be read? It is asked for then, and the place
+        is filled again when it comes (_covers_came). Of several asked for one place only the last is read."""
+        if not path or path in self._cover_cache:
+            self._covers_wanted.pop(place, None)
+            return False
+        if self._covers_wanted.get(place) != path:
+            self._covers_wanted[place] = path
+            self.after(COVER_PATIENCE, lambda: self._cover_late(place, path))
+            with self._covers_lock:
+                self._covers_todo[place] = path
+                start, self._covers_busy = not self._covers_busy, True
+            if start:
+                threading.Thread(target=self._read_covers, daemon=True, name="covers").start()
+            if self._covers_look is None:
+                self._covers_look = self.after(COVER_LOOK, self._covers_came)
+        return True
+
+    def _read_covers(self):
+        """On the thread: read what is asked for until nothing is."""
+        while True:
+            with self._covers_lock:
+                if not self._covers_todo:
+                    self._covers_busy = False
+                    return
+                _, path = self._covers_todo.popitem()
+                self._covers_todo = {k: p for k, p in self._covers_todo.items() if p != path}  # one reading for all
+            self._covers_read.put((path, tags.read_cover(path)))
+
+    def _covers_came(self):
+        self._covers_look = None
+        while not self._covers_read.empty():
+            path, data = self._covers_read.get()
+            self._keep_cover(path, data)
+            for place in [k for k, p in self._covers_wanted.items() if p == path]:
+                del self._covers_wanted[place]
+                if place == "preview":
+                    self._show_preview(path)
+                elif place == "bar":
+                    self._set_cover(path)
+                else:
+                    self._mini_follow()
+        if self._covers_wanted:
+            self._covers_look = self.after(COVER_LOOK, self._covers_came)
+
+    def _cover_late(self, place, path):
+        """The cover is taking long: rather none than the one of another song."""
+        if self._covers_wanted.get(place) == path and not self._closed:
+            if place == "preview":
+                self._preview_img = self._preview_blank
+                self.preview.configure(image=self._preview_blank, text="")
+            elif place == "bar":
+                self._cover_img = self._placeholder
+                self.cover.configure(image=self._placeholder)
+
+    def _keep_cover(self, path, data):
+        if len(self._cover_cache) > 64:
+            self._cover_cache.clear()
+        self._cover_cache[path] = data
 
     def _cover_image(self, path, size):
         """(PhotoImage or None, why not). The picture is the cover embedded in the local file."""
@@ -59,7 +125,9 @@ class SidePanel:
         except ImportError:
             return None, "Install Pillow (pip install pillow) to see covers"
         try:
-            return ImageTk.PhotoImage(ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGB"), (size, size))), ""
+            picture = Image.open(io.BytesIO(data))
+            picture.draft("RGB", (size, size))  # a big JPEG is read at a half or a quarter of its size: twice as fast
+            return ImageTk.PhotoImage(ImageOps.fit(picture.convert("RGB"), (size, size))), ""
         except Exception:
             return None, "The cover in this file could not be read"
 
@@ -68,18 +136,21 @@ class SidePanel:
         sel = self._selected_rows() if len(self.tree.selection()) == 1 else []
         row = sel[0] if sel else self.player.current
         self._preview_row = row
-        if row is None:
-            img, why = None, "Select a song to preview its cover"
-        else:
-            img, why = self._cover_image(row["local_path"], PREVIEW)
-        self._preview_img = img or self._preview_blank
-        self.preview.configure(image=self._preview_img, text="" if img else why)
+        if not self._cover_waits("preview", row["local_path"] if row else None):
+            self._show_preview(row["local_path"] if row else None)
         self.preview_title.set(row["title"] if row else "")
         self.preview_artist.set((row["artist"] or "Unknown artist") if row else "")
         self.preview_facts.set(self._song_facts(row["id"]) if row else "")
         names = [n for n, _ in self.membership.get(row["id"], ())] if row else []
         self.preview_lists.set("" if not row else "In no playlist" if not names else
                                f"In {len(names)} playlist{'s' if len(names) != 1 else ''}: {', '.join(names)}")
+
+    def _show_preview(self, path):
+        img, why = self._cover_image(path, PREVIEW)
+        if self._preview_row is None:
+            why = "Select a song to preview its cover"
+        self._preview_img = img or self._preview_blank
+        self.preview.configure(image=self._preview_img, text="" if img else why)
 
     def _song_facts(self, tid):
         """Length, plays and genre of a song, as the library has them now."""
@@ -307,6 +378,8 @@ class SidePanel:
         self.pl_list.pack(side="left", fill="both", expand=True)
         self.pl_list.bind("<Double-1>", lambda e: self._pl_tab_open())
         self.pl_list.bind("<Button-3>", self._pl_menu)
+        self.pl_list.bind("<Map>", lambda e: self._pl_unfilled and self._fill_pl_list())  # the tab was opened
+        self._pl_unfilled = True
         self._pl_names = []
         self._pl_manual = set()
 
@@ -319,6 +392,13 @@ class SidePanel:
         others = sorted((n for n in self.pl_info if n not in self._pl_manual), key=str.lower)
         self._pl_names = [n for n in list(mine) + others if has_words(self._pl_fold.get(n, fold(n)), words)]
         self.pl_list.delete(0, "end")
+        # the emoji in playlist names make Windows load fonts, half a second of them: not before the tab is looked at
+        self._pl_unfilled = True
+        if self.pl_list.winfo_ismapped():
+            self._fill_pl_list()
+
+    def _fill_pl_list(self):
+        self._pl_unfilled = False
         for i, n in enumerate(self._pl_names):
             owner, count = self.pl_info.get(n, ("", 0))
             mine_ = n in self._pl_manual

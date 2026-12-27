@@ -588,14 +588,20 @@ class MainArea:
         """Fill the song list, all of it: the table draws only the rows on screen (song_table.py), so its length
         costs nothing. `typed`: only the search or the sort changed since the last time, so the rows read then are
         searched and sorted again instead of being read anew (a key in Search or a click on a column heading stays
-        quick in a big library)."""
+        quick in a big library). They are too when the library has not changed since."""
         selected = self.tree.selection()
         cur = (self.playlist.get(), self._group)
         if cur != getattr(self, "_sort_for", None):  # a playlist, an album or a folder opens in its own order, the
             self._sort_for = cur                     # rest by artist
             self._sort = ("order", False) if self._playlist_arg() or self._group else ("artist", False)
         key = (cur, self.owner.get(), self.show.get(), self._on_favourites)
-        if not (typed and self._base is not None and self._base[0] == key):
+        version = self._library_version()  # before reading: what changes meanwhile is read the next time
+        same = self._base is not None and self._base[0] == key and (typed or self._base_version == version)
+        if not typed:
+            self._read_details_soon()
+            self._read_lyrics_soon()
+        if not same:
+            self._base_version = version
             pl = self._playlist_arg()
             self._rank = {tid: n for n, tid in enumerate(self.lib.playlist_order(pl), 1)} if pl else {}
             if self._group is not None:
@@ -606,8 +612,6 @@ class MainArea:
             self._search_ctx = self._base_missing = None
             self._base = (key, self._base_rows(), None, None)
             self._stats = self.lib.stats()
-            self._read_details_soon()
-            self._read_lyrics_soon()
             if self._warm_after is None:
                 self._warm_after = self.after(WARM_EVERY_MS, self._warm_search)
         if self._base[2] != self._sort:
@@ -639,6 +643,27 @@ class MainArea:
         self.status.set((f"{self._search_wrong} | " if self._search_wrong else "") + f"{len(rows)} shown | {s['tracks']} tracks, {s['playlists']} playlists, "
                         f"{s['local']} local, {s['missing']} missing")
         self._refresh_page()  # its counts follow plays, downloads and edits too
+
+    def _library_version(self):
+        """The same as long as nothing in the library changed (Library.version) and the day is the same: smart playlists
+        may choose by how long ago something was."""
+        return self.lib.version(), time.strftime("%Y-%m-%d")
+
+    def _listened(self, ids, before):
+        """These songs were just listened to: put their new counts in the rows read before, instead of reading every song
+        again for them. `before`: the library's version until then."""
+        now = self._library_version()
+        if self._base is None or self._smart_name() or before != self._base_version or now[0][0] != before[0][0]:
+            self._base = None  # a smart playlist may choose by plays, or more has changed: all is read the next time
+            return
+        rows = {tid: self.lib.conn.execute("SELECT * FROM tracks WHERE id=?", (tid,)).fetchone() for tid in set(ids)}
+        for shown in (self._base[1], self._base[3]):
+            for i, r in enumerate(shown):
+                if r["id"] in rows:
+                    shown[i] = rows[r["id"]]
+        if self._sort[0] == "plays":
+            self._base = (*self._base[:2], None, self._base[3])  # sorted again the next time
+        self._base_version = now
 
     def _scrolled_to(self):
         """What the song list's scrollbar says while dragged: the first song on screen, by the column the list is

@@ -61,6 +61,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
             self.lib.get_setting("window"), lambda x, y: placement.work_area_at(self, x, y)) or "1280x780"
         self._window_zoomed = self.lib.get_setting("window_zoomed") == "1"
         self.geometry(self._window_geometry)
+        self._restoring = False      # last session's queue is still to come (_restore_session_soon)
         self._session_saved = {}     # what _save_session last wrote, so an unchanged value is not written again
         self._files_checking, self._files_checked_at, self._files_again = False, 0.0, False  # see _check_files_soon
         self._details_reading = False  # the files' album and year are being read (_read_details)
@@ -80,6 +81,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._cover_img = None
         self._unsaved_plays = []     # (track id, time) of listens the database was too busy to take yet
         self._base = None            # ((playlist, owner, show), rows read, sort, those rows sorted): searched
+        self._base_version = None    # the library's (_library_version) when those rows were read
         self._stats = None           # the library's counts for the status line, read with those rows
         self._group = None           # ("album" or "folder", key) the song list is narrowed to (open_group)
         self._hay = {}               # track id -> (artist, title, album, folded text the search looks in)
@@ -110,7 +112,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.refresh_playlists()
         self.refresh()
         self._show_view(save=False, fill=False)  # the page used last time
-        self._restore_session()
+        self._restore_session_soon()
         self._update_preview()
         self.protocol("WM_DELETE_WINDOW", self._on_window_close)
         self.bind("<Configure>", self._window_changed, add="+")

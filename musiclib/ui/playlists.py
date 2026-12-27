@@ -133,6 +133,8 @@ class Playlists:
         """Bring the Playlists tab forward with `name` highlighted, ready to receive songs."""
         self.pl_filter.set("")
         self._refresh_pl_list()
+        if self._pl_unfilled:
+            self._fill_pl_list()
         if name in self._pl_names:
             self.pl_list.selection_clear(0, "end")
             self.pl_list.selection_set(self._pl_names.index(name))

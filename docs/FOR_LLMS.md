@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.9.22 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.9.23 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -166,6 +166,8 @@ The search box reads smart terms with `smart.split_search`, which forgives what 
 
 ### Threads
 - Tkinter is touched only by the main thread. Other threads put messages on `self.q`, which `_pump` empties every 100 ms.
+- `refresh()` reads the songs again only when `Library.version()` has changed (any write but this connection's to the settings) or `_base` was set to None; the other pages do the same.
+- pygame is loaded on a thread after the window shows, and then the last queue comes back (`_restore_session_soon`). Covers are read on a thread too (`_cover_waits` in `ui/side_panel.py`).
 - `self.run_bg(label, fn, on_done, cancellable)` runs `fn(lib, job)` on a thread **with a database connection of its own**. One such task runs at a time. `job(text)` sets the status line, `job.count(done, total)` the progress bar, `job.cancel` is an Event.
 - `_tick` runs every 250 ms: the player, the position, the lyrics. The player goes on to the next song only when `tick()` is called.
 - The folder watch, hotkeys, tray icon, Discord status and reading of covers and lyrics have threads of their own.

@@ -6,6 +6,7 @@ unsupported so the caller can hand them to the system player.
 """
 import os
 import random
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,6 +15,11 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 SUPPORTED = {".mp3", ".ogg", ".flac", ".wav", ".opus"}
 COUNT_AFTER = 30.0  # seconds (or half the track, if shorter) before a listen counts as a play
+
+
+def loaded():
+    """Is pygame in memory already? Loading it takes a moment (available)."""
+    return "pygame" in sys.modules
 
 
 def available():

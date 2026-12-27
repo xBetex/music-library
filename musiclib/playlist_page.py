@@ -142,6 +142,7 @@ class PlaylistsPage:
         self.filter = tk.StringVar()
         self._sort = ("name", False)
         self.rows = {}  # iid -> summary, of what the table shows
+        self._version = None  # the library's when _all was read
         self._all = []  # every summary, as last read: typing, sorting and Show redraw from it without a re-read
 
         self.bar = bar = ttk.Frame(bar_parent)
@@ -200,8 +201,10 @@ class PlaylistsPage:
         self.redraw()
 
     def refresh(self, keep=None):
-        """Read the library again and redraw. `keep`: the key to select (else the selection stays)."""
-        self._all = summaries(self.app.lib)
+        """Read the library again, if it has changed, and redraw. `keep`: the key to select (else the selection stays)."""
+        version = self.app._library_version()
+        if version != self._version:
+            self._all, self._version = summaries(self.app.lib), version
         self.redraw(keep)
 
     def redraw(self, keep=None):

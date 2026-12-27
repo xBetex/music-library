@@ -2080,7 +2080,8 @@ def test_app_keeps_a_play_the_busy_database_refused_and_saves_it_later(tmp_path)
     refreshed, page = [], []
     fake = SimpleNamespace(lib=app_lib, _unsaved_plays=[(tid, 1000.0)], _plays_retry_at=0.0,
                            tree=SimpleNamespace(exists=lambda iid: False), _refresh_history=lambda: refreshed.append(1),
-                           _refresh_page=lambda: page.append(app_lib.history_count()))
+                           _refresh_page=lambda: page.append(app_lib.history_count()),
+                           _library_version=app_lib.version, _listened=lambda ids, before: None)
     gui.App._save_plays(fake)
     assert fake._unsaved_plays == [(tid, 1000.0)] and fake._plays_retry_at > time.monotonic()
     assert app_lib.history_count() == 0 and page == []
@@ -2792,7 +2793,7 @@ def test_playlists_page_table(tk_root, tmp_path):
     app = SimpleNamespace(lib=lib, p=theme.apply(tk_root, "dark"), status=tk.StringVar(tk_root),
                           detail=tk.StringVar(tk_root), rename_playlist=rename, delete_playlist=delete,
                           open_playlist_page_item=lambda r: done.append(("open", r["name"])),
-                          new_playlist=lambda: lib.create_playlist("Fresh") and "Fresh")
+                          new_playlist=lambda: lib.create_playlist("Fresh") and "Fresh", _library_version=lib.version)
     bar, body = tk.Frame(tk_root), tk.Frame(tk_root)
     bar.pack()
     body.pack()
@@ -2860,7 +2861,7 @@ def test_playlists_page_reads_the_library_once_per_refresh_not_per_key(tk_root, 
     assert rows["Unheard"]["songs"] == 4 and rows["Broken"]["songs"] is None
 
     app = SimpleNamespace(lib=lib, p=theme.apply(tk_root, "dark"), status=tk.StringVar(tk_root),
-                          detail=tk.StringVar(tk_root))
+                          detail=tk.StringVar(tk_root), _library_version=lib.version)
     page = pp.PlaylistsPage(app, tk.Frame(tk_root), tk.Frame(tk_root))
     page.refresh()
     reads.clear()
@@ -3897,6 +3898,153 @@ def test_browsing_by_album_and_folder_in_the_app(tmp_path, make_app, monkeypatch
     assert queued == [(["Alvorada", "Second", "First"], "last")] and not errors
     app._close()
     assert make_app(db).view.get() == "folders"  # the page is kept
+
+
+def test_the_app_starts_without_what_it_may_not_need():
+    import subprocess
+
+    code = "import sys, musiclib.gui; print([m for m in ('requests', 'pygame', 'yt_dlp') if m in sys.modules])"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "[]"
+
+
+def test_the_queue_comes_back_once_the_sound_is_loaded(tmp_path, make_app, monkeypatch):
+    from musiclib import player
+
+    db = tmp_path / "l.db"
+    lib_ = Library(db)
+    ids = [lib_.upsert_track("A", t, local_path=str(_mp3(tmp_path / f"{t}.mp3")), duration=30) for t in ("One", "Two")]
+    lib_.set_settings({"shuffle": "1", "session": json.dumps({"queue": ids, "order": [0, 1], "index": 1, "pos": 4.0})})
+    lib_.close()
+    loaded, real = threading.Event(), player.available
+    monkeypatch.setattr(player, "available", lambda: loaded.wait(10) and real())
+    monkeypatch.setattr(player, "loaded", loaded.is_set)  # as in a program just started
+    saved = lambda: json.loads(app.lib.get_setting("session"))["queue"]  # noqa: E731
+    app = make_app(db)
+    app.update()
+    assert app.player.current is None and app.shuffle_var.get()  # the window is there, the song not yet
+    app._save_session(final=True)
+    assert saved() == ids  # closed now, nothing is lost
+    loaded.set()
+    assert _wait_until(app, lambda: app.player.current is not None)
+    assert app.player.current["title"] == "Two" and app.player.paused and app.now_title.get() == "Two"
+    app._restoring = True
+    app.player.set_queue(app._shown[:1], 0)  # you were quicker
+    app._sound_loaded()
+    assert app.player.current["title"] == "One" and len(app.player.queue) == 1
+    app._save_session()
+    assert saved() == ids[:1]
+
+
+def test_the_playlists_tab_is_filled_when_it_is_opened(tmp_path, make_app):
+    db = tmp_path / "l.db"
+    with contextlib.closing(Library(db)) as l:
+        for n in ("Aa", "Bb"):
+            l.create_playlist(n)
+    app = make_app(db)
+    app.update()
+    assert app._pl_names == ["Aa", "Bb"] and app.pl_list.size() == 0
+    app.nb.select(1)
+    assert _wait_until(app, lambda: app.pl_list.size() == 2)
+    app.nb.select(0)
+    app.update()
+    app.lib.create_playlist("Cc")
+    app.refresh_playlists()
+    assert app.pl_list.size() == 0  # no old rows that would stand for other playlists
+    app._show_in_playlists_tab("Cc")
+    assert app.pl_list.size() == 3 and app._pl_tab_selected() == "Cc"
+    app.update()
+    assert app.pl_list.size() == 3 and app._pl_tab_selected() == "Cc"
+
+
+def test_a_slow_disk_does_not_hold_the_window_for_a_cover(tmp_path, make_app, monkeypatch):
+    image = pytest.importorskip("PIL.Image")
+    db = tmp_path / "l.db"
+    with contextlib.closing(Library(db)) as l:
+        ids = [l.upsert_track("A", t, local_path=str(tmp_path / f"{t}.mp3")) for t in ("One", "Two", "Three")]
+        l.conn.commit()
+    for t in ("One", "Two", "Three"):
+        (tmp_path / f"{t}.mp3").write_bytes(b"x")
+    buf = io.BytesIO()
+    image.new("RGB", (900, 900), (200, 30, 30)).save(buf, "JPEG")
+    disk, read = threading.Event(), []
+
+    def cover(path):
+        read.append(os.path.basename(path))
+        disk.wait(10)
+        return None if "Three" in path else buf.getvalue()
+
+    monkeypatch.setattr(tags, "read_cover", cover)
+    app = make_app(db)
+
+    def choose(tid):
+        app.tree.selection_set(str(tid))
+        app.update()
+
+    began = time.monotonic()
+    for tid in ids:
+        choose(tid)
+    assert time.monotonic() - began < 5 and app.preview_title.get() == "Three"
+    assert _wait_until(app, lambda: read)
+    _wait(app, 0.3)
+    assert app._preview_img is app._preview_blank and not app.preview.cget("text")  # still being read
+    choose(ids[1])
+    disk.set()
+    assert _wait_until(app, lambda: app._preview_img is not app._preview_blank)
+    assert app.preview_title.get() == "Two" and app._preview_img.width() == app._preview_blank.width()
+    assert _wait_until(app, lambda: not app._covers_busy) and read == ["One.mp3", "Two.mp3"]  # not those passed by
+    choose(ids[2])
+    assert _wait_until(app, lambda: "No cover art" in app.preview.cget("text"))
+    n = len(read)
+    choose(ids[1])  # known by now: at once
+    assert app._preview_img is not app._preview_blank and len(read) == n
+
+
+def test_the_songs_are_read_again_only_when_the_library_changed(tmp_path, make_app, monkeypatch):
+    db = tmp_path / "l.db"
+    with contextlib.closing(Library(db)) as l:
+        a, b = l.upsert_track("A", "One"), l.upsert_track("B", "Two")
+        l.save_smart("Not played", "plays:0")
+        l.conn.commit()
+    app = make_app(db)
+    reads, real = [], app._base_rows
+    monkeypatch.setattr(app, "_base_rows", lambda: reads.append(1) or real())
+    again = lambda: (reads.clear(), app.refresh(), len(reads))[-1]  # noqa: E731
+    plays = lambda tid: str(app.tree.set(str(tid), "plays"))  # noqa: E731
+    app.refresh()
+    assert again() == 0
+    app.set_view("albums")
+    app.set_view("songs")
+    assert again() == 0 and not reads  # another page and back; the page is remembered in the settings
+    app.lib.edit_track(a, {"title": "Uno"})
+    assert again() == 1 and "Uno" in [r["title"] for r in app._shown]
+    with contextlib.closing(Library(db)) as other:  # a background task
+        other.upsert_track("C", "Three")
+        other.conn.commit()
+    assert again() == 1 and len(app._shown) == 3
+
+    app._sort_by("plays")
+    app._sort_by("plays")
+    reads.clear()
+    app._play_counted(_row(app.lib, b))  # a listen: only its own row
+    assert plays(b) == "1"
+    app.search.set("two")
+    app._search_now()
+    assert not reads and app._shown[0]["play_count"] == 1
+    app.search.set("")
+    app._search_now()
+    app.refresh()
+    assert not reads and app._shown[0]["id"] == b and plays(b) == "1"
+    with contextlib.closing(Library(db)) as other:
+        other.upsert_track("D", "Four")
+        other.conn.commit()
+    app._play_counted(_row(app.lib, b))  # but not when more has changed
+    assert again() == 1 and len(app._shown) == 4 and plays(b) == "2"
+    app.playlist.set("★ Not played")
+    app.refresh()
+    assert a in [r["id"] for r in app._shown]
+    app._play_counted(_row(app.lib, a))
+    app.refresh()
+    assert a not in [r["id"] for r in app._shown]
 
 
 def test_the_albums_page_shows_a_grid_of_covers(tmp_path, make_app, monkeypatch):

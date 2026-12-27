@@ -6,9 +6,6 @@ import re
 import time
 from email.utils import parsedate_to_datetime
 
-import requests
-from requests.adapters import HTTPAdapter, Retry
-
 GONE = "Spotify does not show this playlist: it was deleted or made private"
 EMBED_HOLDS = 100  # songs on the small page made for showing a playlist on other sites
 
@@ -44,6 +41,9 @@ def _retry_after(response):
 
 
 def _fetch_spotify_page(url):
+    import requests  # here: it takes a third of a second to load, and the app starts without it
+    from requests.adapters import HTTPAdapter, Retry
+
     with requests.Session() as session:
         session.mount(
             "https://",

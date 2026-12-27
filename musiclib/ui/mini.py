@@ -162,7 +162,11 @@ class MiniPlayer:
             mine.configure(text=its.cget("text"), state=str(its.cget("state")))
         row = app.player.current
         path = row["local_path"] if row is not None else ""
-        if path != self._picture_of:
+        if path != self._picture_of and app._cover_waits("mini", path):
+            self._picture_of = None  # not the last song's: none until it comes, in a moment
+            self._picture = None
+            self.cover.configure(image=self._blank)
+        elif path != self._picture_of:
             self._picture_of = path
             self._picture = app._cover_image(path, PICTURE)[0] if path else None
             self.cover.configure(image=self._picture or self._blank)

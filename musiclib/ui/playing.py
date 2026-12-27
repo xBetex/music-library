@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import threading
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -192,6 +193,8 @@ class Playing:
         self._refresh_queue()
 
     def _set_cover(self, path):
+        if self._cover_waits("bar", path):
+            return
         img = self._cover_image(path, COVER)[0] if path else None
         self._cover_img = img or self._placeholder
         self.cover.configure(image=self._cover_img)
@@ -210,7 +213,7 @@ class Playing:
     def _save_plays(self):
         """Write the listens counted so far. If a background task is holding the database, they are kept and
         tried again a few seconds later instead of being lost."""
-        saved = []
+        saved, before = [], self._library_version()
         while self._unsaved_plays:
             tid, when = self._unsaved_plays[0]
             try:
@@ -225,7 +228,7 @@ class Playing:
                 n = self.lib.conn.execute("SELECT play_count FROM tracks WHERE id=?", (tid,)).fetchone()[0]
                 self.tree.set(iid, "plays", n)
         if saved:
-            self._base = None  # the play counts changed: the next search reads them again
+            self._listened(saved, before)
             self._refresh_history()
             self._refresh_page()  # its Plays and Last played columns count this listen too
 
@@ -243,15 +246,39 @@ class Playing:
             return self.random_pick()
         self.player.toggle()
 
+    def _restore_session_soon(self):
+        """_restore_session at the start. pygame takes a while to load, so it does on a thread once the window shows, and
+        the queue comes after it."""
+        if audio.loaded():
+            return self._restore_session()
+        self._restoring = True  # until then _save_session must not write the empty queue over the saved one
+        self._restore_modes()
+        load = threading.Thread(target=lambda: self.q.put(("sound", audio.available())), daemon=True, name="pygame")
+        self.after(50, load.start)
+        return None
+
+    def _sound_loaded(self):
+        if self._restoring:
+            self._restoring = False
+            if self.player.current is None and not self.player.up_next:  # else you were quicker: yours stays
+                self._restore_queue()
+
     def _restore_session(self):
         """Put back the player as the last session left it: Shuffle, Repeat, the queue and up next, and the song that
         was playing, cued where it was (Play carries on from there). Songs deleted since, or without their file now,
         are left out."""
+        self._restoring = False
+        self._restore_modes()
+        self._restore_queue()
+
+    def _restore_modes(self):
         self.player.shuffle = self.lib.get_setting("shuffle") == "1"
         self.shuffle_var.set(self.player.shuffle)
         repeat = self.lib.get_setting("repeat", "off")
         self.player.repeat = repeat if repeat in ("off", "all", "one") else "off"
         self.repeat_text.set(f"Repeat: {self.player.repeat}")
+
+    def _restore_queue(self):
         if not audio.available():
             return
         try:
@@ -278,6 +305,8 @@ class Playing:
                   "playlist": playlist, "owner": owner, "mini_window": self._mini_geometry,
                   "lyrics_window": self._lyrics_geometry,
                   "session": json.dumps(self.player.snapshot(), separators=(",", ":"))}
+        if self._restoring:
+            del values["session"]
         changed = {k: v for k, v in values.items() if self._session_saved.get(k) != v}
         if not changed:
             return

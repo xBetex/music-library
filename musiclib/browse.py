@@ -115,6 +115,7 @@ class BrowsePage:
         self.app, self.kind, self.columns = app, kind, COLUMNS[kind]
         self._sort = ("name", False)
         self._all, self.rows = [], {}
+        self._version = None  # the library's when _all was read
         self.bar = bar = ttk.Frame(bar_parent)
         self.filter = tk.StringVar()
         self.filter_entry = ttk.Entry(bar, textvariable=self.filter, width=24)
@@ -240,8 +241,10 @@ class BrowsePage:
             self.grid.yview_moveto(0)
 
     def refresh(self):
-        """Read the library again and redraw."""
-        self._all = summaries(self.app.lib, self.kind)
+        """Read the library again, if it has changed, and redraw."""
+        version = self.app._library_version()
+        if version != self._version:
+            self._all, self._version = summaries(self.app.lib, self.kind), version
         self.redraw()
 
     def redraw(self):

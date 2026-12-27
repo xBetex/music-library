@@ -151,6 +151,7 @@ class Library:
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path)
         self._in_tx = False
+        self._settings_changes = 0  # rows of settings written by this connection (version)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
         if self.path != ":memory:":
@@ -608,15 +609,29 @@ class Library:
         row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return row["value"] if row else default
 
+    def version(self):
+        """Something else after each change to the library, whoever makes it, except this connection's to the settings.
+        While it is the same, what was read before is still so."""
+        return self.conn.execute("PRAGMA data_version").fetchone()[0], self.conn.total_changes - self._settings_changes
+
+    @contextmanager
+    def _settings_tx(self):
+        with self.tx():
+            before = self.conn.total_changes
+            try:
+                yield
+            finally:
+                self._settings_changes += self.conn.total_changes - before
+
     def set_settings(self, values):
         """Save several settings at once (one write): {key: value}."""
-        with self.tx():
+        with self._settings_tx():
             self.conn.executemany(
                 "INSERT INTO settings(key,value) VALUES(?,?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", list(values.items()))
 
     def set_setting(self, key, value):
-        with self.tx():
+        with self._settings_tx():
             if value is None:
                 self.conn.execute("DELETE FROM settings WHERE key=?", (key,))
             else:
