@@ -3907,6 +3907,41 @@ def test_the_app_starts_without_what_it_may_not_need():
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "[]"
 
 
+def test_an_unfinished_download_that_does_not_say_its_length_can_be_moved_in(tmp_path, make_app, monkeypatch):
+    from mutagen.id3 import APIC, ID3
+
+    from musiclib import player
+
+    song = tmp_path / "a.mp3"
+    frame = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)  # 128 kbps: 0.026 s
+    empty = bytearray(frame)
+    empty[36:52] = b"Xing" + (3).to_bytes(4, "big") + bytes(8)  # what is filled in at the end of a download: 0 frames, 0 bytes
+    song.write_bytes(bytes(empty) + frame * 1540)
+    assert files.read_details(str(song))[4] is None
+    assert player._length(song) == pytest.approx(40, abs=.5)
+    t = ID3()
+    t.add(APIC(encoding=3, mime="image/png", type=3, desc="", data=bytes(400_000)))
+    t.save(str(song))
+    assert player._length(song) == pytest.approx(40, abs=.5)  # the cover is not sound
+    db = tmp_path / "l.db"
+    with contextlib.closing(Library(db)) as l:
+        l.upsert_track("A", "One", local_path=str(song), duration=0.0)
+        l.conn.commit()
+    app = make_app(db)
+    app._start_queue(list(app._shown), 0)
+    assert app.dur_text.get() == "0:40" and 39 < float(app.seek.cget("to")) < 41
+    app.seek_var.set(20)
+    app._seek_release(None)
+    assert 20 <= app.player.position() < 23
+    app.player.duration, sought = None, []  # nothing tells it: the slider stays at the start and does nothing
+    monkeypatch.setattr(app.player, "seek", sought.append)
+    app._tick()
+    assert app.seek_var.get() == 0
+    app.seek_var.set(1)
+    app._seek_release(None)
+    assert sought == []
+
+
 def test_the_queue_comes_back_once_the_sound_is_loaded(tmp_path, make_app, monkeypatch):
     from musiclib import player
 

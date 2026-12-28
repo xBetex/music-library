@@ -35,11 +35,18 @@ def is_playable(path) -> bool:
 
 
 def _length(path):
+    """Seconds, or None if they cannot be told. An unfinished download says 0: its size and bitrate tell then, near enough
+    for the position slider."""
     try:
         import mutagen
 
         f = mutagen.File(str(path))
-        return float(f.info.length) if f is not None and f.info.length else None
+        if f is None:
+            return None
+        if f.info.length:
+            return float(f.info.length)
+        sound = os.path.getsize(path) - getattr(f.tags, "size", 0)  # the tags may hold a big cover
+        return sound * 8 / f.info.bitrate if sound > 0 and f.info.bitrate else None
     except Exception:
         return None
 

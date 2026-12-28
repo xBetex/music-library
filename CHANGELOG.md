@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.24 - 2026-12-28
+Fixed
+- **The position slider works on files that do not say how long they are**, as unfinished downloads do: their length showed as
+  0:00, and moving the slider only started the song again. *Library > Check files* lists such files as damaged.
+
 ## 0.9.23 - 2026-12-27
 Better
 - **A faster start**: the window no longer waits for the sound, the code for imports or the emoji in playlist names to load. The

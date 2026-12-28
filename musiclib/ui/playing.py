@@ -141,7 +141,7 @@ class Playing:
                 self._save_session()
             if self.player.current is not None and not self._dragging:
                 pos = self.player.position()
-                self.seek_var.set(min(pos, float(self.seek.cget("to"))))
+                self.seek_var.set(min(pos, float(self.seek.cget("to"))) if self.player.duration else 0)
                 self.pos_text.set(_mmss(pos))
             self._lyrics_tick()
         except Exception as exc:  # never let a playback hiccup kill the UI loop
@@ -151,7 +151,7 @@ class Playing:
 
     def _seek_release(self, _event):
         self._dragging = False
-        if self.player.current is not None:
+        if self.player.current is not None and self.player.duration:  # else no one knows where in the song that is
             self.player.seek(self.seek_var.get())
 
     def _player_changed(self, row, state):
