@@ -63,7 +63,9 @@ def build_parser():
     s.add_argument("--no-orphans", action="store_true", help="do not add unmatched files as tracks")
     s.add_argument("--again", action="store_true", help="read every file, also those an earlier scan read and that did "
                                                         "not change since")
-    sub.add_parser("prune", help="forget local paths whose file is gone")
+    s = sub.add_parser("prune", help="forget local paths whose file is gone; list the songs left with no file, link or "
+                                     "playlist, and with --apply take them out")
+    s.add_argument("--apply", action="store_true")
     s = sub.add_parser("relink", help="find local-only tracks that are really library tracks "
                                       "(e.g. 'alt-J (Delta) Breezeblocks [id]') and with --apply merge them")
     s.add_argument("--threshold", type=int, default=90)
@@ -237,6 +239,14 @@ def _run(args, lib):
         print(files.scan_folder(lib, args.folder, add_orphans=not args.no_orphans, again=args.again))
     elif c == "prune":
         print("pruned", files.prune_missing_files(lib))
+        left = files.find_leftovers(lib)
+        for r, same in left:
+            print(f"{_fmt(r)}  ({r['play_count']} plays)" + (f"\n       -> {_fmt(same)}" if same is not None else ""))
+        if args.apply and left:
+            print("merged %d, removed %d" % files.clear_leftovers(lib, left))
+        elif left:
+            print(f"{len(left)} with no file, link or playlist; add --apply to merge them into the song after the arrow, "
+                  "or remove them if there is none")
     elif c == "relink":
         found = files.find_relinks(lib, args.threshold)
         for o, t, score in found:

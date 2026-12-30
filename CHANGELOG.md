@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.25 - 2026-12-30
+Fixed
+- **A file that names more artists than Spotify does is the same song now**: "Serpente Sapiente/Sujoground - INTRO" was added as a
+  second song next to "Serpente Sapiente - INTRO". New files are matched by themselves; for the ones already in the library,
+  use *Library > Relink loose files*.
+- **Songs whose file you deleted no longer stay in the list for good**: *Library > Forget deleted files (prune)* now shows the ones
+  with no file, no link and no playlist left, and takes them out if you say yes. If the same song is still there under another
+  name, it gets their plays. On the command line: `musiclib prune --apply`.
+
 ## 0.9.24 - 2026-12-28
 Fixed
 - **The position slider works on files that do not say how long they are**, as unfinished downloads do: their length showed as

@@ -16,7 +16,7 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 
 ## Features
 - **Import** public Spotify playlists (no login, no API key) and YouTube playlists (yt-dlp); look for new songs in all of them at once, or in one.
-- **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames (a trailing yt-dlp `[video id]` is ignored), exact first, then fuzzy; `relink` merges loose files that were added as separate tracks.
+- **Scan** folders: files are matched to tracks by tags or `Artist - Title` filenames (a trailing yt-dlp `[video id]` is ignored), exact first, then the same title with more or fewer guest artists named, then fuzzy; `relink` merges loose files that were added as separate tracks, and `prune` forgets deleted files and offers to take out songs with nothing left.
 - **Watched music folders**: songs you add to them show up by themselves, and moved or renamed files keep their plays.
 - **Dedupe** near-duplicates (RapidFuzz) with guards for *Part 1/Part 2*, *Live*, remixes, and track length; optional audio fingerprints (Chromaprint).
 - **Progress you can see**: scans, downloads, fingerprinting and tagging show a progress bar with time left in the app, and can be cancelled.

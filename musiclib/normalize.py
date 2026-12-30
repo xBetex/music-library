@@ -46,6 +46,22 @@ def track_key(artist: str, title: str) -> str:
     return f"{norm(artist)}|{norm(title)}"
 
 
+_BETWEEN_ARTISTS = re.compile(r"\s*[,;/&]\s*|[\s(\[]+(?:feat|ft|featuring)\b\.?", re.IGNORECASE)
+_NOBODY = {"various artists", "various", "varios artistas"}
+
+
+def artist_names(artist: str) -> list:
+    """"A/B", "A, B", "A & B" and "A feat. B" -> ["a", "b"]. "Various Artists" is no one's name."""
+    names = (norm(a) for a in _BETWEEN_ARTISTS.split(artist or ""))
+    return [n for n in names if n and n not in _NOBODY]
+
+
+def same_artists(a: list, b: list) -> bool:
+    """Do two lists from artist_names differ only in how many guests they name? The first name has to be the same:
+    "Frank Sinatra" and "Luciano Pavarotti & Frank Sinatra" sing different recordings."""
+    return bool(a and b) and a[0] == b[0] and (set(a) <= set(b) or set(b) <= set(a))
+
+
 _VIDEO_ID = re.compile(r"\s*\[([A-Za-z0-9_-]{11})\]\s*$")
 
 

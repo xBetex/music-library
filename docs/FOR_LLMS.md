@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.9.24 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.9.25 (December 2026). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -81,7 +81,7 @@ missing  download  retry-failed  tag  update-playlist  links  discord-post  rand
 playlists  playlist-new  playlist-delete  playlist-rename  playlist-add  playlist-remove
 stats  history  smart-save  smart-list  smart-run  smart-delete  smart-help  export-m3u
 ```
-`relink`, `dedupe`, `tag` and `update-playlist` only show what they would do unless given `--apply`. Others act at once, for example `prune`, `download` (which wants `--yes` above 500 songs) and `playlist-delete --files` (moves files to the Recycle Bin). `discord-post` sends at once unless given `--dry-run`.
+`relink`, `dedupe`, `tag` and `update-playlist` only show what they would do unless given `--apply`. `prune` forgets deleted files at once, and takes out the songs with nothing left only with `--apply`. Others act at once, for example `download` (which wants `--yes` above 500 songs) and `playlist-delete --files` (moves files to the Recycle Bin). `discord-post` sends at once unless given `--dry-run`.
 
 ### Smart playlist queries (`smart.py`)
 Terms are separated by spaces and all must match; `-` in front negates; quotes hold spaces together.
@@ -174,7 +174,9 @@ The search box reads smart terms with `smart.split_search`, which forgives what 
 
 ## 6. Rules the program follows
 
-**Matching a file to a song** (`files.scan_folder`): a moved file is known by its size and time and keeps its song; then exact key; then fuzzy (90) to songs still without a file. Files that a scan has read and that did not change are skipped.
+**Matching a file to a song** (`files.scan_folder`): a moved file is known by its size and time and keeps its song; then exact key; then, among songs still without a file, the same title by the same first artist with more or fewer guests named (`normalize.same_artists`); then fuzzy (90). `relink` matches the same way. Files that a scan has read and that did not change are skipped.
+
+**Leftovers** (`files.find_leftovers`): songs with no file, no link and in no playlist, from files deleted since. Prune shows them and, after a yes, merges each into the same song under another name or removes it with its plays. Favourites without such a song stay.
 
 **Duplicates by name** (`dedupe.py`): `token_sort_ratio` of 95 or more (90 if the lengths are within 2 s). Never if the lengths differ by more than 10 s, or if numbers, Roman numerals or words such as live, remix or acoustic differ. Merging adds up the plays, joins the playlists, fills gaps (file, links, details) from the dropped track, and leaves an alias.
 

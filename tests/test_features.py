@@ -1107,6 +1107,41 @@ def test_relink_merges_loose_orphans():
     assert files.find_relinks(lib) == []
 
 
+def test_a_file_that_names_more_artists_is_the_same_song(tmp_path):
+    from musiclib import files
+    from musiclib.normalize import artist_names, same_artists
+
+    assert artist_names("Serpente Sapiente/Sujoground") == artist_names("Serpente Sapiente, SUJOGROUND")
+    assert artist_names("A feat. B") == artist_names("A (ft. B)") == artist_names("A & B") == ["a", "b"]
+    assert artist_names("Various Artists/A") == ["a"] and artist_names("") == artist_names("Various Artists") == []
+    assert artist_names("Daft Punk") == ["daft punk"] and artist_names("Featherweight") == ["featherweight"]
+    same = lambda a, b: same_artists(artist_names(a), artist_names(b))  # noqa: E731
+    assert same("A", "A/B") and same("A, C, B", "A & B") and not same("A/B", "A/C") and not same("", "")
+    assert not same("Frank Sinatra", "Luciano Pavarotti & Frank Sinatra")  # a duet of somebody else's
+
+    lib = _lib()
+    pid = lib.upsert_playlist("Mix")
+    for artist, title in (("Serpente Sapiente", "INTRO"), ("Serpente Sapiente", "OUTRO"), ("Serpente Sapiente", "NAVIOS"),
+                          ("Gorillaz, Del The Funky Homosapien", "Clint Eastwood"), ("Frank Sinatra", "My Way")):
+        lib.link(pid, lib.upsert_track(artist, title))
+    lib.conn.execute("UPDATE tracks SET duration=300 WHERE title='NAVIOS'")
+    loose = [lib.upsert_track(artist, title, local_path=f"/m/{title}.mp3", duration=100) for artist, title in (
+        ("Serpente Sapiente/Sujoground", "INTRO"), ("Serpente Sapiente/Sujoground", "NAVIOS"),
+        ("Gorillaz", "Clint Eastwood"), ("Luciano Pavarotti & Frank Sinatra", "My Way"))]
+    found = files.find_relinks(lib)
+    assert [(o["id"], t["title"]) for o, t, _ in found] == [(loose[0], "INTRO"), (loose[2], "Clint Eastwood")]
+
+    # a scan does the same with a new file, and an exact name still goes first
+    lib = _lib()
+    few, all_ = lib.upsert_track("Serpente Sapiente", "OUTRO"), lib.upsert_track("Serpente Sapiente, Sujoground, X", "OUTRO")
+    (tmp_path / "Serpente Sapiente, Sujoground - OUTRO.mp3").write_bytes(b"x")
+    (tmp_path / "Serpente Sapiente - OUTRO.mp3").write_bytes(b"x")
+    out = files.scan_folder(lib, tmp_path)
+    assert (out["matched"], out["fuzzy"], out["orphans"]) == (1, 1, 0)
+    paths = {r["id"]: os.path.basename(r["local_path"]) for r in lib.conn.execute("SELECT * FROM tracks")}
+    assert paths == {few: "Serpente Sapiente - OUTRO.mp3", all_: "Serpente Sapiente, Sujoground - OUTRO.mp3"}
+
+
 # --- audio output selection --------------------------------------------------------
 def test_player_switches_output_device_and_keeps_playing(tmp_path, monkeypatch):
     import pygame
@@ -3197,6 +3232,90 @@ def test_a_deleted_file_makes_its_song_missing_but_an_unplugged_drive_does_not(t
     assert files.prune_missing_files(l) == 1                           # Library > Forget deleted files
     local = {r["title"]: r["local_path"] for r in l.tracks()}
     assert local["Deleted"] is None and local["Away"] == _on_a_missing_drive() and local["Kept"]
+
+
+def _with_leftovers():
+    """A library with an album that was deleted and then downloaded, under other artist names."""
+    l = lib()
+    l.add_playlist("2025", [{"artist": "Band", "title": t} for t in ("Intro", "Never")])
+    set_cols(l, "Intro", local_path="/m/Band - Intro.mp3", play_count=4)
+    old = {}
+    for artist, title in (("Band/Guest", "Intro"), ("Band", "Whole album"), ("Band", "Loved"), ("Band", "Linked"),
+                          ("Band", "On an unplugged disk")):
+        old[title] = l.upsert_track(artist, title)
+        l.record_play(old[title], when=1000)
+    l.conn.execute("UPDATE tracks SET favourite=1 WHERE id=?", (old["Loved"],))
+    l.conn.execute("UPDATE tracks SET youtube_url='https://youtu.be/x' WHERE id=?", (old["Linked"],))
+    l.conn.execute("UPDATE tracks SET local_path=? WHERE id=?", (_on_a_missing_drive(), old["On an unplugged disk"]))
+    for n, tid in enumerate(old.values()):
+        l.conn.execute("INSERT INTO seen_files VALUES(?,?,?,?)", (f"/m/old{n}.mp3", 5, 5, tid))
+    l.conn.commit()
+    return l, old
+
+
+def test_songs_with_nothing_left_leave_the_library_and_their_plays_go_to_the_same_song():
+    l, old = _with_leftovers()
+    intro = l.track_id("Band", "Intro")
+    found = files.find_leftovers(l)
+    # one in a playlist, with a link, with a file on a disk that is away, or a favourite is no leftover
+    assert [(r["id"], same and same["id"]) for r, same in found] == [(old["Intro"], intro), (old["Whole album"], None)]
+    assert len(l.tracks()) == 7                                            # only looked so far
+
+    assert files.clear_leftovers(l, found) == (1, 1) and files.find_leftovers(l) == []
+    assert sorted(r["title"] for r in l.tracks()) == ["Intro", "Linked", "Loved", "Never", "On an unplugged disk"]
+    song = l.conn.execute("SELECT * FROM tracks WHERE id=?", (intro,)).fetchone()
+    assert song["play_count"] == 5 and song["local_path"] == "/m/Band - Intro.mp3"
+    assert l.track_id("Band/Guest", "Intro") == intro                      # a file with the old names is this song now
+    assert not l.conn.execute("SELECT 1 FROM seen_files WHERE track_id=?", (old["Whole album"],)).fetchone()
+    assert not l.conn.execute("SELECT 1 FROM plays WHERE track_id=?", (old["Whole album"],)).fetchone()
+
+    # what changed between the question and the answer is left alone
+    l, old = _with_leftovers()
+    found = files.find_leftovers(l)
+    l.conn.execute("UPDATE tracks SET local_path='/m/back.mp3' WHERE id=?", (old["Whole album"],))
+    l.conn.execute("DELETE FROM tracks WHERE id=?", (l.track_id("Band", "Intro"),))
+    assert files.clear_leftovers(l, found) == (0, 0) and len(l.tracks()) == 6
+
+
+def test_the_prune_command_shows_leftovers_and_clears_them_only_with_apply(tmp_path, capsys):
+    from musiclib import cli
+
+    db = str(tmp_path / "l.db")
+    l = Library(db)
+    l.add_playlist("P", [{"artist": "Band", "title": "Intro"}])
+    l.upsert_track("Band/Guest", "Intro")
+    l.conn.commit()
+    cli.main(["--db", db, "prune"])
+    out = capsys.readouterr().out
+    assert "-> Band - Intro" in out and "1 with no file, link or playlist; add --apply" in out and len(l.tracks()) == 2
+    cli.main(["--db", db, "prune", "--apply"])
+    assert "merged 1, removed 0" in capsys.readouterr().out and len(l.tracks()) == 1
+    l.close()
+
+
+def test_forget_deleted_files_offers_to_take_out_songs_with_nothing_left(tmp_path, make_app, monkeypatch):
+    from tkinter import messagebox
+
+    db = tmp_path / "l.db"
+    l = Library(db)
+    l.add_playlist("P", [{"artist": "Band", "title": "Intro"}])
+    l.upsert_track("Band/Guest", "Intro")
+    l.upsert_track("Band", "Whole album", local_path=str(tmp_path / "deleted.mp3"))
+    l.conn.commit()
+    l.close()
+    asked, told, answers = [], [], [False, True]
+    monkeypatch.setattr(messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or answers.pop(0))
+    monkeypatch.setattr(messagebox, "showinfo", lambda title, text, **kw: told.append(text))
+    app = make_app(db)
+    app.prune()
+    assert _wait_until(app, lambda: asked)
+    assert "2 song(s) have nothing left" in asked[0] and "Band/Guest - Intro   ->   Band - Intro" in asked[0]
+    assert "1 are removed, with their 0 play(s):\nBand - Whole album" in asked[0] and len(app.lib.tracks()) == 3  # no
+    app.prune()
+    assert _wait_until(app, lambda: len(asked) == 2 and not app.busy)
+    assert [r["title"] for r in app._shown] == ["Intro"] and app.status.get() == "1 song(s) merged, 1 removed."
+    app.prune()
+    assert _wait_until(app, lambda: told) and told == ["Forgot 0 deleted file(s)."]
 
 
 def test_retry_failed_retries_only_the_songs_chosen_and_drops_entries_no_longer_needed(tmp_path, monkeypatch):

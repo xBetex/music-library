@@ -530,6 +530,11 @@ class Library:
             self.conn.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position) VALUES(?,?,?)",
                               (pid, keep_id, pos))
 
+    def remove_track(self, track_id):
+        """Take a song out of the library, with its plays and lyrics. No file is touched."""
+        self.conn.execute("DELETE FROM seen_files WHERE track_id=?", (track_id,))  # a new song may get the same id
+        self.conn.execute("DELETE FROM tracks WHERE id=?", (track_id,))  # cascades the rest
+
     # --- favourites ---------------------------------------------------------
     def set_favourite(self, track_ids, on=True):
         with self.tx():

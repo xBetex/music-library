@@ -10,7 +10,7 @@ from pathlib import Path
 from rapidfuzz import fuzz
 
 from .dedupe import _digits, _duration_verdict
-from .normalize import clean_title, norm, split_filename, strip_video_id, track_key
+from .normalize import artist_names, clean_title, norm, same_artists, split_filename, strip_video_id, track_key
 
 AUDIO_EXT = {".mp3", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".wma", ".aac"}
 
@@ -77,24 +77,36 @@ def _name(artist, title):
 
 
 class _Pending:
-    """Tracks that still lack a file, indexed for fuzzy matching.
+    """Tracks a file or another track may belong to (for a scan, the ones that still lack a file), indexed for
+    matching by name.
 
+    The same title by the same artist, with more or fewer guests named ("A" in Spotify, "A/B" in the file's tags), comes
+    first: a guest's name is often longer than the title, so comparing the letters misses it. Then names that look alike.
     With an artist, only tracks whose artist starts like it are compared. A file without an artist
     (no tags, no 'Artist - ' in the name) is compared against everything, because the artist may be
     hiding inside the title ('alt-J (Delta) Breezeblocks')."""
 
     def __init__(self, rows):
         self.by_prefix = defaultdict(list)
+        self.by_title = defaultdict(list)
         self.everything = []
         self.taken = set()  # ids that got a file meanwhile
         for r in rows:
-            entry = (r, _name(r["artist"], r["title"]))
-            self.by_prefix[norm(r["artist"])[:3]].append(entry)
+            artist, title = norm(r["artist"]), norm(r["title"])
+            entry = (r, f"{artist} {title}".strip())
+            self.by_prefix[artist[:3]].append(entry)
+            self.by_title[title].append(entry)
             self.everything.append(entry)
 
     def best(self, artist, title, duration, cutoff):
         """(row, score) of the best acceptable candidate, else (None, 0)."""
         name = _name(artist, title)
+        names = artist_names(artist)
+        same = [(cand, fuzz.token_sort_ratio(name, cname)) for cand, cname in self.by_title.get(norm(title), [])
+                if cand["id"] not in self.taken and same_artists(names, artist_names(cand["artist"]))
+                and _duration_verdict(duration, cand["duration"]) != "different"]
+        if same:
+            return max(same, key=lambda found: found[1])
         pool = self.by_prefix.get(norm(artist)[:3], []) if norm(artist) else self.everything
         want = _digits(name)
         best, best_score = None, 0
@@ -389,6 +401,40 @@ def apply_relinks(lib, relinks) -> int:
         for orphan, target, _ in relinks:
             lib.merge_tracks(target["id"], orphan["id"])
     return len(relinks)
+
+
+# ---- songs with nothing left -----------------------------------------------------------------------------------
+_NOTHING = f"(t.local_path IS NULL AND {_LOOSE})"  # no file, no link, in no playlist
+
+
+def find_leftovers(lib, fuzzy=90):
+    """Songs with nothing left: no file, no Spotify/YouTube link, and in no playlist. They came from a file that was
+    deleted since. Returns [(row, the row of the same song under another name, or None)]. A favourite with no such
+    other song is left out: somebody wants it. Nothing is changed."""
+    left = lib.conn.execute(f"SELECT t.* FROM tracks t WHERE {_NOTHING} ORDER BY t.id").fetchall()
+    if not left:
+        return []
+    others = _Pending(lib.conn.execute(f"SELECT t.* FROM tracks t WHERE NOT {_NOTHING}"))
+    found = [(r, others.best(r["artist"], r["title"], r["duration"], fuzzy)[0]) for r in left]
+    return [(r, same) for r, same in found if same is not None or not r["favourite"]]
+
+
+def clear_leftovers(lib, leftovers):
+    """Take what find_leftovers found out of the library: merged into the same song (its plays move over), or removed
+    with its plays when there is none. One that got a file, a link or a playlist meanwhile stays. Returns (merged, removed)."""
+    merged = removed = 0
+    there = lambda sql, tid: lib.conn.execute(f"SELECT 1 FROM tracks t WHERE t.id=? AND {sql}", (tid,)).fetchone()  # noqa: E731
+    with lib.tx():
+        for r, same in leftovers:
+            if not there(_NOTHING, r["id"]):
+                continue
+            if same is None:
+                lib.remove_track(r["id"])
+                removed += 1
+            elif there(f"NOT {_NOTHING}", same["id"]):
+                lib.merge_tracks(same["id"], r["id"])
+                merged += 1
+    return merged, removed
 
 
 # ---- files deleted or moved away outside musiclib --------------------------------------------------------------

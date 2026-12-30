@@ -148,7 +148,35 @@ class LibraryTools:
         self._check_window = CheckWindow(self, found)
 
     def prune(self):
-        self.run_bg("Pruning", lambda lib, log: f"Forgot {files.prune_missing_files(lib)} deleted file(s).")
+        """Forget the files that are gone. Then offer to take out the songs that have nothing left."""
+        self.run_bg("Pruning", lambda lib, log: (files.prune_missing_files(lib), files.find_leftovers(lib)),
+                    on_done=self._pruned)
+
+    def _pruned(self, res):
+        forgot, left = res
+        said = f"Forgot {forgot} deleted file(s)."
+        if not left:
+            return messagebox.showinfo("Forget deleted files", said)
+
+        def listed(lines):
+            more = f"\n...and {len(lines) - 10} more" if len(lines) > 10 else ""
+            return "\n".join(lines[:10]) + more
+
+        doubles = [f"{_fmt(r)}   ->   {_fmt(same)}" for r, same in left if same is not None]
+        alone = [r for r, same in left if same is None]
+        said += (f"\n\n{len(left)} song(s) have nothing left: no file, no Spotify or YouTube link, and they are in no "
+                 "playlist. Take them out of the library?")
+        if doubles:
+            said += f"\n\n{len(doubles)} are songs you still have. Their plays are added to those:\n{listed(doubles)}"
+        if alone:
+            plays = sum(r["play_count"] or 0 for r in alone)
+            said += f"\n\n{len(alone)} are removed, with their {plays} play(s):\n{listed([_fmt(r) for r in alone])}"
+        if messagebox.askyesno("Forget deleted files", said):
+            merged, removed = files.clear_leftovers(self.lib, left)
+            self.refresh_playlists()
+            self.refresh()
+            self._refresh_page()
+            self.status.set(f"{merged} song(s) merged, {removed} removed.")
 
     # ---- deleting songs' files (to the Recycle Bin) -----------------------------------------------------------
     def delete_song_files(self, rows=None):
