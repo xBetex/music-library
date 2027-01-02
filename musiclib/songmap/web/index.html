@@ -62,10 +62,44 @@
   .round { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; }
   .round:hover { background: rgba(255, 255, 255, 0.1); }
   .round svg { width: 20px; height: 20px; fill: currentColor; }
-  #tripbar { z-index: 7; left: 0; right: 0; bottom: 22px; margin: auto; width: fit-content; display: flex; align-items: center; gap: 4px; padding: 5px 14px 5px 7px;
-             border-radius: 99px; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
-  #tripbar .volume { width: 120px; margin: 0 6px; }
+  #tripbar { z-index: 7; left: 0; right: 0; bottom: 24px; margin: auto; width: min(1120px, calc(100vw - 48px)); display: flex; align-items: center; gap: 16px;
+             padding: 10px 14px 10px 10px; border-radius: 14px;
+             background: rgba(12, 14, 21, 0.72); backdrop-filter: blur(14px); opacity: 0; transition: opacity 0.4s; pointer-events: none; cursor: default; }
   #tripbar.there { opacity: 1; pointer-events: auto; }
+  #tripbar .cover { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; }
+  #tripbar .name { flex: 0 1 230px; min-width: 90px; }
+  #tripbar .name b, #tripbar .name i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+  #tripbar .name b { font-size: 15px; font-weight: 600; }
+  #tripbar .name i { color: #c3c7d0; font-size: 13px; }
+  #tripbar .keys, #tripbar .sound { display: flex; align-items: center; gap: 2px; }
+  #tripbar .toggle { background: rgba(255, 255, 255, 0.14); }
+  #tripbar .toggle:hover { background: rgba(255, 255, 255, 0.24); }
+  #tripbar .time { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; color: #c3c7d0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #tripbar .now, #tripbar .length { min-width: 30px; }
+  #tripbar .now { text-align: right; }
+  #tripbar .line { position: relative; flex: 1; min-width: 0; height: 36px; }
+  #tripbar .line canvas { position: absolute; inset: 0; cursor: pointer; }
+  #tripbar .seek { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }      /* the song's shape is what you see of it */
+  #tripbar .line:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  #tripbar .volume { width: 92px; margin: 0 4px; }
+  #tripbar .help { font-weight: 600; font-size: 16px; text-align: center; }
+  #tripbar .help[aria-expanded=true] { background: rgba(255, 255, 255, 0.18); }
+  #tripkeys { z-index: 7; right: 0; left: 0; bottom: 116px; margin: 0 auto; width: fit-content; max-width: calc(100vw - 24px); display: grid; grid-template-columns: auto auto; gap: 6px 16px;
+              cursor: default; padding: 14px 20px; border-radius: 14px; background: rgba(12, 14, 21, 0.84); backdrop-filter: blur(14px); }
+  .tripping #tripkeys { opacity: 1; }
+  #tripkeys dt { font-weight: 600; text-align: right; }
+  #tripkeys dd { margin: 0; color: #c3c7d0; }
+  @media (max-width: 860px) {                        /* a small window: two rows */
+    #tripbar { display: grid; bottom: 8px; width: calc(100vw - 16px); gap: 2px 8px; padding: 8px 10px; grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
+    #tripbar .cover { display: none; }
+    #tripbar .time { grid-row: 2; grid-column: 1 / -1; }
+    #tripbar .line { height: 28px; }
+    #tripbar .name b { font-size: 13px; }
+    #tripbar .name i { font-size: 12px; }
+    #tripbar .round { width: 32px; height: 32px; }
+    #tripbar .volume { width: 54px; margin: 0; }
+    #tripkeys { bottom: 92px; top: 8px; height: fit-content; max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: thin; gap: 2px 12px; padding: 8px 14px; font-size: 12px; }
+  }
   #tripbar .pin[aria-pressed=true] { color: var(--accent); }
   #inside { padding: 7px 13px; border: 1px solid var(--line); border-radius: 99px; white-space: nowrap; }
   #inside:hover { background: rgba(255, 255, 255, 0.1); }
@@ -76,7 +110,7 @@
   #legend .ends { display: flex; justify-content: space-between; }
   #legend p { margin: 6px 0 0; }
   #trip { position: fixed; inset: 0; width: 100%; height: 100%; cursor: inherit; z-index: 5; background: none; }
-  #triphint { position: fixed; z-index: 6; left: 0; right: 0; bottom: 84px; margin: auto; width: fit-content; max-width: 92vw; padding: 8px 16px;
+  #triphint { position: fixed; z-index: 6; left: 0; right: 0; bottom: 116px; margin: auto; width: fit-content; max-width: 92vw; padding: 8px 16px;
               border-radius: 99px; background: rgba(0, 0, 0, 0.55); text-align: center; opacity: 0; transition: opacity 0.6s; pointer-events: none; }
   #triphint.there { opacity: 1; }
   .panel, #labels { transition: opacity 0.5s; }
@@ -126,13 +160,36 @@
   <button class="mute round" title="Mute (V)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
   <input id="volume" class="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
 </div>
-<div id="tripbar" class="panel" hidden>
-  <button class="toggle round" title="Pause (Space)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
-  <button class="on round" title="Next (N)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM16.5 5H19v14h-2.5z"/></svg></button>
-  <button class="mute round" title="Mute (M)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
-  <input class="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
+<div id="tripbar" class="panel" role="group" aria-label="The song playing" hidden>
+  <img class="cover" alt="">
+  <div class="name"><b></b><i></i></div>
+  <div class="keys">
+    <button class="before round" title="Back to its start, or the song before (B)" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M19 5L9 12l10 7zM7.500 5H5v14h2.500z"/></svg></button>
+    <button class="toggle round" title="Pause (Space)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
+    <button class="on round" title="Next (N)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM16.5 5H19v14h-2.5z"/></svg></button>
+  </div>
+  <div class="time"><span class="now">0:00</span>
+    <div class="line"><canvas aria-hidden="true"></canvas><input class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position in the song"></div>
+    <span class="length"></span></div>
+  <div class="sound">
+    <button class="mute round" title="Mute (M)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
+    <input class="volume" type="range" min="0" max="100" value="70" aria-label="Volume" title="Volume (scroll)">
+  </div>
   <button class="pin round" title="Keep it on top of other windows" aria-label="Keep it on top" hidden><svg viewBox="0 0 24 24"><path d="M8 3h8v2l-1.5 1v5l2.5 3v2h-4.2v5l-.8 1-.8-1v-5H7v-2l2.500-3V6L8 5z"/></svg></button>
+  <button class="help round" title="All the keys (?)" aria-label="All the keys" aria-expanded="false">?</button>
 </div>
+<dl id="tripkeys" class="panel" hidden>
+  <dt>Esc</dt><dd class="leave">back</dd>
+  <dt>Space</dt><dd>pause</dd>
+  <dt>N, B</dt><dd>next song, the one before</dd>
+  <dt>← →</dt><dd>5 seconds back or on</dd>
+  <dt>Scroll, M</dt><dd>volume, mute</dd>
+  <dt>1 to 6, 0</dt><dd>choose a world, or let the song choose</dd>
+  <dt>↑ ↓</dt><dd>stranger or calmer</dd>
+  <dt>H</dt><dd>steer with your hands</dd>
+  <dt>C</dt><dd>call a cat</dd>
+  <dt class="twice">Double-click</dt><dd class="twice">full screen, or small again</dd>
+</dl>
 <div id="tip" class="panel" hidden><b></b><span></span></div>
 <div id="problem" class="panel" role="alert" hidden></div>
 <audio></audio>
@@ -301,6 +358,8 @@
     item.append(button);
     return item;
   };
+  const bar = $('#tripbar');                         // the controls inside a song
+  let shape = null, sought = null;                   // how full the song is along its line, and where you are pulling it to
   let waiting = false;
   let song = null;                                   // the one playing; it may have no star, and playing is -1 then
   function play(i) {                                 // you chose a star, or the walk did
@@ -334,8 +393,13 @@
     sound.resume();
     $('#title b').textContent = s.title;
     $('#title i').textContent = by(s);
-    $('#cover').src = `cover/${s.id}`;
-    $('#cover').style.visibility = '';
+    $('#cover').src = bar.querySelector('.cover').src = `cover/${s.id}`;
+    $('#cover').style.visibility = bar.querySelector('.cover').style.display = '';
+    bar.querySelector('.name b').textContent = s.title;
+    bar.querySelector('.name i').textContent = by(s);
+    bar.querySelector('.name').title = `${s.title} – ${by(s)}`;
+    bar.querySelector('.length').textContent = clock(s.duration);
+    shape = null;
     $('#length').textContent = clock(s.duration);
     document.title = `${s.title} – ${by(s)}${small ? ' · inside' : ''}`;       // server.py knows the small window by that
     $('#player').hidden = $('#alike').hidden = false;
@@ -452,6 +516,7 @@
     $('#now').textContent = clock(audio.currentTime);
     count(length);
     if (document.activeElement !== $('#seek') && length) $('#seek').value = 1000 * audio.currentTime / length;
+    showPlace();
   };
   // ---- How loud ----
   let loud = { volume: 0.7, muted: false }, sliding = 0;
@@ -485,6 +550,7 @@
   $('#next').onclick = next;
   $('#title').onclick = () => flyTo(playing);
   $('#cover').onerror = e => e.target.style.visibility = 'hidden';
+  bar.querySelector('.cover').onerror = e => e.target.style.display = 'none';
   $('#seek').oninput = e => { if (!led && isFinite(audio.duration)) audio.currentTime = audio.duration * e.target.value / 1000; };
   $('#seek').onchange = e => {
     if (led && isFinite(audio.duration)) wish({ do: 'seek', to: audio.duration * e.target.value / 1000 });
@@ -500,6 +566,7 @@
 
   // ---- Inside the song (trip.js) -------------------------------------------------------------------------------------
   const trip = createTrip({ audio, map: canvas, calm, meter: () => levels?.meter, home: guest ? 'musiclib' : 'the map', small, leaving: problem => {
+    $('#tripkeys').hidden = true;
     if (visiting && !problem) return goBack();
     if (problem) $('#title i').textContent = problem;
     if (playing >= 0) flyTo(playing);
@@ -515,16 +582,70 @@
     trip.enter(song);
   }
   $('#inside').onclick = stepInside;
-  // The bar with the volume: there while the mouse moves, and a little longer.
-  const bar = $('#tripbar'), handy = (go, button) => button.onclick = () => { go(); button.blur(); };
+  // The bar: there while the mouse moves, and a little longer.
+  const handy = (go, button) => button.onclick = () => { go(); button.blur(); };
   let fading;
   function showBar(seconds = 3) {
     if (!trip.on) return;
     bar.hidden = false;
     requestAnimationFrame(() => bar.classList.add('there'));
     clearTimeout(fading);
-    fading = setTimeout(() => { bar.matches(':hover') ? showBar() : bar.classList.remove('there'); }, seconds * 1000);
+    fading = setTimeout(() => { bar.matches(':hover') || sought !== null || !$('#tripkeys').hidden ? showBar() : bar.classList.remove('there'); }, seconds * 1000);
+    showPlace();
   }
+  // The line to seek on is the song itself: as high as the song is full there, and lit up to where it is.
+  const line = bar.querySelector('.line'), sheet = line.querySelector('canvas'), pen = sheet.getContext('2d'), long = () => isFinite(audio.duration) ? audio.duration : song?.duration || 0;
+  let hovered = null;
+  function showPlace() {
+    if (!trip.on || !song) return;
+    const whole = long(), at = sought ?? audio.currentTime;
+    bar.querySelector('.now').textContent = clock(at);
+    bar.querySelector('.length').textContent = clock(whole);
+    if (sought === null && whole) bar.querySelector('.seek').value = 1000 * at / whole;
+    const w = Math.round(line.clientWidth * devicePixelRatio), h = Math.round(line.clientHeight * devicePixelRatio), step = Math.round(5 * devicePixelRatio), n = Math.floor(w / step);
+    if (!w || !n) return;
+    if (sheet.width !== w || sheet.height !== h) { sheet.width = w; sheet.height = h; sheet.style.width = '100%'; sheet.style.height = '100%'; shape = null; }
+    const full = trip.shape;
+    if (shape?.of !== full || shape?.length !== n) {
+      shape = Array.from({ length: n }, (_, i) => {
+        const part = full?.slice(Math.floor(i * full.length / n), Math.max(Math.floor((i + 1) * full.length / n), Math.floor(i * full.length / n) + 1));
+        return part?.length ? part.reduce((x, y) => x + y) / part.length : 0;
+      });
+      shape.of = full;
+    }
+    pen.clearRect(0, 0, w, h);
+    const here = whole ? at / whole * n : 0;
+    shape.forEach((v, i) => {
+      const high = Math.max(3 * devicePixelRatio, v * h * 0.92);
+      pen.fillStyle = i < here ? '#4fa3f7' : hovered !== null && i <= hovered * n ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 255, 255, 0.34)';
+      pen.beginPath();
+      pen.roundRect(i * step, (h - high) / 2, step * 0.6, high, step * 0.3);
+      pen.fill();
+    });
+  }
+  const seek = bar.querySelector('.seek');
+  seek.oninput = () => { sought = long() * seek.value / 1000; showPlace(); };
+  seek.onchange = () => { jump(long() * seek.value / 1000); seek.blur(); };
+  line.onpointermove = e => { const r = line.getBoundingClientRect(); hovered = (e.clientX - r.left) / r.width; line.title = clock(hovered * long()); showPlace(); };
+  line.onpointerleave = () => { hovered = null; showPlace(); };
+  addEventListener('resize', showPlace);
+  function jump(to) {
+    to = Math.max(0, Math.min(long() - 0.5, to));
+    if (led) wish({ do: 'seek', to }); else audio.currentTime = to;
+    sought = to;                                     // it shows there until the player is
+    setTimeout(() => { sought = null; showPlace(); }, 350);
+    showPlace();
+  }
+  const previous = () => { if (led) wish({ do: 'previous' }); else audio.currentTime = 0; };
+  function showKeys(there = $('#tripkeys').hidden) {
+    $('#tripkeys').hidden = !there;
+    bar.querySelector('.help').setAttribute('aria-expanded', there);
+    if (there) showBar();
+  }
+  $('#tripkeys .leave').textContent = small ? 'close' : guest ? 'back to musiclib' : 'back to the map';
+  for (const e of document.querySelectorAll('#tripkeys .twice')) e.hidden = !small;
+  handy(previous, bar.querySelector('.before'));
+  handy(() => showKeys(), bar.querySelector('.help'));
   addEventListener('mousemove', e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) showBar(); });
   handy(toggle, $('#tripbar .toggle'));
   handy(next, $('#tripbar .on'));
@@ -665,7 +786,11 @@
   addEventListener('keydown', e => {
     if (trip.on) {
       if (e.code === 'Escape' && document.fullscreenElement && small) return;       // the browser makes it small again
+      if (e.code === 'Escape' && !$('#tripkeys').hidden) return showKeys(false);
       if (e.code === 'Escape' || e.code === 'KeyT' && !e.repeat) trip.leave();
+      else if (e.key === '?') showKeys();
+      else if (e.code === 'KeyB' && !e.repeat) previous();
+      else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && song) { jump((sought ?? audio.currentTime) + (e.code === 'ArrowLeft' ? -5 : 5)); showBar(1.5); e.preventDefault(); }
       else if (e.code === 'KeyM' && !e.repeat) { mute(); trip.say(loud.muted ? 'Muted' : 'Sound on', 1.5); }
       else if (trip.key(e.code, e.shiftKey)) e.preventDefault();
       else if (e.code === 'Space' && !e.repeat) { toggle(); e.preventDefault(); }

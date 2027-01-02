@@ -682,14 +682,13 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map',
     clearTimeout(quiet);
     quiet = setTimeout(() => { hint.classList.remove('there'); if (on) document.body.style.cursor = 'none'; }, seconds * 1000);
   }
-  const HELP = small ? 'Scroll: volume   ·   Double-click: full screen   ·   Esc: close' :
-    'Esc: back to ' + home + '   ·   Scroll: volume, M: mute   ·   1–6: worlds, 0: let the song choose   ·   ↑ ↓: stranger or calmer   ·   H: hands   ·   C: cat   ·   N: next song   ·   Space: pause';
   const api = {
     get on() { return on; },
     get deep() { return on && visible >= 1 && arriving === 0; },   // nothing of the map is to be seen any more
     frame,
     song: s => { if (on) load(s); },
     say: tell,
+    get shape() { return ahead?.energy.length ? ahead.energy : null; },    // how full the song is, ten times a second
     enter(s) {
       if (on) return;
       if (!gl && !start()) { leaving("This browser can't draw this: it needs WebGL 2 with half-float pictures."); return; }
@@ -711,7 +710,7 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map',
       kitty.next = time + 25 + 15 * Math.random();
       load(s);
       if (crawling) tell("This browser doesn't use your graphics card, so this will be very slow. Close it and open the map from musiclib, in a window of its own", 15);
-      else tell(HELP, 7);
+      else tell(small ? 'Move the mouse for the controls' : `Esc: back to ${home}   ·   Move the mouse for the controls`, 5);
     },
     leave() {
       if (!on) return;
@@ -755,7 +754,13 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map',
       return false;
     },
   };
-  addEventListener('mousemove', e => { if (on && Math.abs(e.movementX) + Math.abs(e.movementY) > 3) tell(HELP, 3); });
+  let resting;
+  addEventListener('mousemove', e => {               // the pointer is only there while it moves
+    if (!on || Math.abs(e.movementX) + Math.abs(e.movementY) <= 2) return;
+    document.body.style.cursor = '';
+    clearTimeout(resting);
+    resting = setTimeout(() => { if (on) document.body.style.cursor = 'none'; }, 3000);
+  });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !hands.asking && !small) api.leave(); });
   canvas.addEventListener('dblclick', () => {
     if (small) document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});

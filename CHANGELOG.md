@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1 - 2027-01-02
+Better
+- **A proper bar inside a song**: move the mouse and it shows the cover, title and artist, previous, pause and next, the volume, and a
+  line to seek on, drawn as high as the song is full there, so that you see where it opens up. The arrows left and right go 5
+  seconds back or on, and `B` to the song before.
+- The long line of keys is gone from the picture: they are behind the *?* of that bar, or the `?` key.
+
 ## 0.11.0 - 2027-01-02
 New
 - **The volume and the other controls inside a song**: scroll to change the volume, `M` mutes, and moving the mouse shows a bar with

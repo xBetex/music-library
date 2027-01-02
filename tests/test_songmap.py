@@ -390,7 +390,7 @@ def test_the_page_steers_the_player_and_hears_what_it_does(shown, library):
     shown.server.on_wish, shown.server.now = wishes.append, lambda: does
     say = lambda what: shown("/do", "POST", json.dumps(what), **json_)[0]  # noqa: E731
     assert json.loads(shown("/now")[1]) == does
-    good = [{"do": "toggle"}, {"do": "seek", "to": 12.5}, {"do": "volume", "to": 0.4}, {"do": "play", "ids": [3, 1]},
+    good = [{"do": "previous"}, {"do": "seek", "to": 12.5}, {"do": "volume", "to": 0.4}, {"do": "play", "ids": [3, 1]},
             {"do": "place", "spot": [-900, 40, 480, 320]}]
     assert [say(w) for w in good] == [200] * 5 and wishes == good
     assert say({"do": "volume", "to": 7}) == 200 and wishes[-1]["to"] == 1.0
@@ -815,6 +815,10 @@ def test_the_song_plays_on_in_musiclib_while_you_are_inside(make_app, library, m
     assert app.player.current["id"] == 2 and told[-1][1]["id"] == 2
     wish(do="play", ids=[3, 1, 999])
     assert [r["id"] for r in app.player.queue] == [3, 1] and app.player.current["id"] == 3
+    monkeypatch.setattr(app.player, "position", lambda: 1.0)
+    wish(do="next")
+    wish(do="previous")
+    assert app.player.current["id"] == 3
     sought, shown = [], []
     monkeypatch.setattr(app.player, "seek", sought.append)
     monkeypatch.setattr(app, "show_window", lambda: shown.append(1))

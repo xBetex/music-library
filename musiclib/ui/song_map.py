@@ -255,6 +255,8 @@ class SongMap:
             self.toggle_play()
         elif do == "next":
             player.next()
+        elif do == "previous":
+            player.previous()
         elif do == "seek":
             player.seek(wish["to"])
         elif do == "mute":

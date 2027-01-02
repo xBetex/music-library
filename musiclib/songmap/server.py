@@ -47,7 +47,7 @@ def wish_of(said):
     """What the page wants the player to do, checked: {"do": ...} and what belongs to it. ValueError if it makes no sense."""
     wish = json.loads(said)
     do = wish.get("do") if isinstance(wish, dict) else None
-    if do in ("toggle", "next", "mute", "front", "pin"):
+    if do in ("toggle", "next", "previous", "mute", "front", "pin"):
         return {"do": do}
     if do in ("seek", "volume"):
         to = float(wish["to"])
