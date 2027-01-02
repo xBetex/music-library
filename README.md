@@ -250,7 +250,7 @@ by itself too.
 
 - **By sound**, songs that sound alike are close together. **By lyrics**, songs that are about similar things, whatever the language; that one is
   for songs whose lyrics musiclib has. Neighbours are often right and sometimes odd: it is a way to stumble on things, not an exact answer.
-- Click a star and it plays, and after it always the closest song not played yet, also while shuffle is on. Drag to turn the map, scroll to come closer,
+- Click a star and it plays, and after it always the closest song not played yet. While shuffle is on, those songs come mixed. Drag to turn the map, scroll to come closer,
   and type in *Find a star* to light some up.
 - *Full screen* opens the map in 3D, in a window of its own: drag to look around, scroll or `W A S D` to fly, `N` for the next song, `M` for the other
   map, `/` to search, `T` to step inside the song.
@@ -258,7 +258,7 @@ by itself too.
   their stars until you press *Show all stars*. With *Follow* ticked, it also turns to each song that starts.
 - *✦ Inside* in the player bar (or `Ctrl+I`) steps inside the song playing: it plays on, in a full-screen world that moves with its
   beats, with the lyrics floating through it if they have times. It also works for songs that are not on the map. `1` to `6` choose a
-  world, the up and down arrows make it stranger or calmer, `N` goes on to the closest song, and `Esc` brings you back. Scroll changes the volume, `M` mutes, and moving the mouse shows a bar with the song, its controls and a line to seek on, which is as high as the song is full there. The *?* on it lists all the keys. It is musiclib that plays, with its own volume and sound device. `H` turns on your webcam and lets your hands steer: move them to pull the
+  world, the up and down arrows make it stranger or calmer, `N` goes on to the closest song, and `Esc` brings you back. Scroll changes the volume, `M` mutes, and moving the mouse shows a bar with the song, its controls and a line to seek on, which is as high as the song is full there. The star on it (or `L`) has songs that sound like this one follow, and the crossed arrows (or `S`) mix what comes. The *?* on it lists all the keys. It is musiclib that plays, with its own volume and sound device. `H` turns on your webcam and lets your hands steer: move them to pull the
   space along, make a fist to hold it, spread both to open it (`Shift+H` for another camera; 22 MB more the first time, after a question). The pictures
   are only looked at on your computer, and never kept. It moves a lot. It is made to never flash, but if it makes you unwell,
   leave it.

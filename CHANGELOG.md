@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.3 - 2027-01-02
+New
+- **More like this, in the bar inside a song** (the star, or the key `L`): the song plays on, and the 50 that sound most like it follow,
+  as with *Play similar songs* in the right-click menu. Mixed while Shuffle is on, the closest first while it is off.
+
+Fixed
+- **Shuffle counts on the map too.** A click on a star and *Play similar songs* played their songs from the closest on, whatever the
+  Shuffle button said. They come mixed now while it is on, and from the closest on while it is off.
+
 ## 0.11.2 - 2027-01-02
 New
 - **Shuffle in the bar inside a song**, and on the key `S` there. It is the same as in musiclib's window.

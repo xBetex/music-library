@@ -71,7 +71,7 @@ class SongMap:
 
     # ---- playing from it ----
     def play_from_map(self, track_id):
-        """Play a song, and after it always the closest one not played yet."""
+        """Play a song, and after it always the closest one not played yet; those mixed while shuffle is on."""
         now = self.player.current
         if now is not None and now["id"] == track_id and self.player.position() < 1.5:
             return True  # the second half of a double-click
@@ -80,23 +80,27 @@ class SongMap:
         if not rows or rows[0]["id"] != track_id:
             self.status.set("This song has no file any more. Update the map to take it off.")
             return False
-        return self._start_queue(rows, 0, as_given=True)
+        return self._start_queue(rows, 0)
 
     def play_similar(self, row):
-        """This song, and then the ones that sound most like it. If it is playing already, it just plays on."""
+        """This song, and then the ones that sound most like it. If it is playing already, it just plays on. Returns how many
+        follow."""
         ids = self.pages["map"].similar_to(row["id"])
         if ids is None:
-            return self._not_on_map("Play similar songs", "This song is not on the map of your songs yet, and that is how "
-                                    "musiclib knows what sounds alike.")
+            self._not_on_map("Play similar songs", "This song is not on the map of your songs yet, and that is how "
+                             "musiclib knows what sounds alike.")
+            return 0
         rows = [r for r in (self._song_row(i) for i in ids) if r is not None and r["local_path"]]
         if not rows:
-            return self.status.set("Nothing on the map sounds like this song.")
+            self.status.set("Nothing on the map sounds like this song.")
+            return 0
         now = self.player.current
         if now is not None and now["id"] == row["id"]:
             self.player.go_on_with(rows)
-        elif not self._start_queue([row, *rows], 0, as_given=True):
-            return None
-        return self.status.set(f"{len(rows)} songs that sound like '{row['title']}' follow it")
+        elif not self._start_queue([row, *rows], 0):
+            return 0
+        self.status.set(f"{len(rows)} songs that sound like '{row['title']}' follow it")
+        return len(rows)
 
     def _not_on_map(self, title, why):
         """Say so, and offer to change that."""
@@ -259,6 +263,8 @@ class SongMap:
             player.previous()
         elif do == "seek":
             player.seek(wish["to"])
+        elif do == "similar":
+            self._similar_inside()
         elif do == "shuffle":
             self._set_shuffle(not player.shuffle)
         elif do == "mute":
@@ -281,6 +287,19 @@ class SongMap:
         elif do == "play":
             self._play_on_map(wish["ids"])
 
+    def _similar_inside(self):
+        """"More like this" on the page. What there is to say about it is said there: no question in a window behind it."""
+        row = self.player.current
+        if row is None:
+            return
+        if self.pages["map"].similar_to(row["id"]) is None:
+            said = "This song is not on the map yet, so musiclib can't tell what sounds like it"
+        elif (count := self.play_similar(row)):
+            said = f"{count} songs that sound like this follow" + (", mixed" if self.player.shuffle else "")
+        else:
+            said = "Nothing on the map sounds like this song"
+        self._map_server.tell_pages("say", said)
+
     def _play_on_map(self, ids):
         """A star was clicked in the browser: that song, and then the others in this order."""
         now = self.player.current
@@ -288,7 +307,7 @@ class SongMap:
             return  # the second half of a double-click
         rows = [r for r in (self._song_row(i) for i in ids) if r is not None and r["local_path"]]
         if rows and rows[0]["id"] == ids[0]:
-            self._start_queue(rows, 0, as_given=True)
+            self._start_queue(rows, 0)
         else:
             self.status.set("This song has no file any more. Update the map to take it off.")
 

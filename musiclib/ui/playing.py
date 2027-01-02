@@ -343,10 +343,10 @@ class Playing:
         self.player.repeat = {"off": "all", "all": "one", "one": "off"}[self.player.repeat]
         self.repeat_text.set(f"Repeat: {self.player.repeat}")
 
-    def _start_queue(self, rows, start=0, as_given=False):
+    def _start_queue(self, rows, start=0):
         if not audio.available():
             return messagebox.showinfo("Player", "pygame is not installed (pip install pygame); using the system player.")
-        ok = self.player.set_queue(rows, start, as_given)
+        ok = self.player.set_queue(rows, start)
         if ok:
             self.status.set(f"Playing {len(self.player.queue)} track(s) - {_fmt(self.player.current)}")
         return ok

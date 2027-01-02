@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import random
 import threading
 import time
 from types import SimpleNamespace
@@ -631,14 +632,14 @@ def test_a_star_plays_and_the_closest_ones_follow(make_app, library, monkeypatch
     page = app.pages["map"]
     assert _pump(app, lambda: page._seen is not None)
     queued = []
-    monkeypatch.setattr(app.player, "set_queue", lambda rows, start, as_given: queued.append(([r["id"] for r in rows], as_given)))
+    monkeypatch.setattr(app.player, "set_queue", lambda rows, start: queued.append([r["id"] for r in rows]))
 
     class At:
         x, y = (int(v) for v in page._seen[0][:2])
 
     page._press(At)
     page._release(At)
-    assert queued == [([1, 3, 2], True)]
+    assert queued == [[1, 3, 2]]
     page.filter.set("star 2")
     assert list(page._found) == [2] and "1 star match" in page.says.get()
 
@@ -686,7 +687,6 @@ def test_play_similar_songs_from_the_menu(make_app, library, monkeypatch):  # no
     file.write_text(json.dumps(there))
     played = []
     monkeypatch.setattr(app.player, "_start", lambda row, start=0.0: played.append(row["id"]) or True)
-    app.player.set_shuffle(True)
     entry(1)[1]()
     assert played == [1] and [r["id"] for r in app.player.queue] == [1, 2, 3] and app.player._order == [0, 1, 2]
     assert app.status.get() == "2 songs that sound like 'Star 1' follow it"
@@ -694,12 +694,34 @@ def test_play_similar_songs_from_the_menu(make_app, library, monkeypatch):  # no
     entry(1)[1]()  # it is playing: it plays on
     assert played == [1] and [r["id"] for r in app.player.queue] == [1, 2, 3] and app.player.current["id"] == 1
     assert "Star 2" in app.queue_then.get()
+    monkeypatch.setattr(random, "shuffle", lambda order: order.reverse())
+    app._set_shuffle(True)  # then they are mixed, whether it starts or plays on
+    for times in (1, 2):
+        entry(1)[1]()
+        assert len(played) == times and app.player._order == [0, 2, 1] and "Star 3" in app.queue_then.get()
+        app.player.stop()
+
+    # the same from inside the song, where what there is to say is said on the page
+    heard = []
+    app._map_server = SimpleNamespace(tell_pages=lambda what, more="": heard.append((what, more)), tell_now=lambda: None, stop=lambda: None)
+    app.player.queue, app.player._order, app.player.index = [app._song_row(1)], [0], 0
+    app._map_says({"do": "similar"})
+    assert heard == [("say", "2 songs that sound like this follow, mixed")] and len(app.player.queue) == 3 and len(played) == 2
+    app._set_shuffle(False)
+    app.player.queue, app.player._order, app.player.index = [app._song_row(3)], [0], 0
+    app._map_says({"do": "similar"})
+    assert heard[-1][1] == "Nothing on the map sounds like this song" and len(app.player.queue) == 1
+    there["songs"][1]["id"] = 98
+    file.write_text(json.dumps(there))
+    os.utime(file, (2, 2))
+    app._map_says({"do": "similar"})
+    assert "not on the map yet" in heard[-1][1] and len(asked) == 1  # and no question in a window behind the page
 
     there["songs"][0]["id"], said[0] = 99, True  # a song that came later
     file.write_text(json.dumps(there))
     os.utime(file, (1, 1))
     entry(1)[1]()
-    assert "not on the map" in asked[1] and made == [1] and played == [1]
+    assert "not on the map" in asked[1] and made == [1] and played == [1, 1]
 
 
 def test_the_map_keeps_up_with_the_mouse_and_counts_only_what_changed(make_app, library, monkeypatch):  # noqa: F811
@@ -789,7 +811,7 @@ def test_the_song_plays_on_in_musiclib_while_you_are_inside(make_app, library, m
     assert not opened and "Play a song first" in app.status.get()
     monkeypatch.setattr(app.player, "_start", lambda row, start=0.0: setattr(app.player, "paused", False) or True)
     monkeypatch.setattr(app.player, "position", lambda: 42.0)
-    assert app._start_queue([app._song_row(i) for i in (1, 2, 3)], 0, as_given=True)
+    assert app._start_queue([app._song_row(i) for i in (1, 2, 3)], 0)
     app.step_inside()
     app.step_inside()  # it takes a moment to open: one window is enough
     here = app._map_server.address

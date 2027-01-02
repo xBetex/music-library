@@ -6195,14 +6195,18 @@ def test_lyrics_can_be_looked_for_for_some_songs_only(tmp_path, monkeypatch):
         assert lyrics.look_for_all(lib, threading.Event(), lambda *a: None, pause=0, only={ids[1]}) is None and looked == ["Two"]
 
 
-def test_a_queue_can_keep_its_order_while_shuffle_is_on(tmp_path, monkeypatch):
+def test_shuffle_mixes_every_queue_and_the_song_playing_stays_first(tmp_path, monkeypatch):
     from musiclib import player
 
     p = player.Player()
-    monkeypatch.setattr(p, "_play_index", lambda i, start=0.0: True)
-    p.set_shuffle(True)
+    monkeypatch.setattr(p, "_start", lambda row, start=0.0: True)
     rows = [{"id": i, "local_path": f"{i}.mp3"} for i in range(50)]
-    p.set_queue(rows, 0, as_given=True)
-    assert p._order == list(range(50))
-    p.set_queue(rows, 0)
-    assert p._order[0] == 0 and p._order != list(range(50))
+    assert p.set_queue(rows, 7) and p._order == list(range(50))
+    p.set_shuffle(True)
+    p.set_queue(rows, 7)
+    assert p.current["id"] == 7 and p._order[0] == 7 and sorted(p._order) == list(range(50)) != p._order
+    p.go_on_with(rows[10:40])
+    assert p.current["id"] == 7 and p._order[0] == 0 and sorted(p._order) == list(range(31)) != p._order
+    p.set_shuffle(False)
+    p.go_on_with(rows[10:40])
+    assert p.current["id"] == 7 and p._order == list(range(31))

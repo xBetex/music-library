@@ -306,32 +306,31 @@ class Player:
         self.on_queue()
         return row
 
-    def set_queue(self, rows, start=0, as_given=False):
+    def set_queue(self, rows, start=0):
         """Replace the queue (only tracks that have a local file) and start at `start`
-        (an index into the *given* rows). `as_given`: in this order, also while shuffle is on."""
+        (an index into the *given* rows)."""
         rows = list(rows)
         first = rows[start] if 0 <= start < len(rows) else None
         self.queue = [r for r in rows if r["local_path"]]
         self._order = list(range(len(self.queue)))
-        shuffled = self.shuffle and not as_given
-        if shuffled:
+        if self.shuffle:
             random.shuffle(self._order)
         if not self.queue:
             self.stop()
             return False
         if first is not None and first["local_path"]:
             idx = next((i for i, r in enumerate(self.queue) if r["id"] == first["id"]), 0)
-            if shuffled:
+            if self.shuffle:
                 self._order.remove(idx)
                 self._order.insert(0, idx)
             return self._play_index(idx)
         return self._play_index(self._order[0])
 
     def go_on_with(self, rows):
-        """Let the current song play on, and have these follow it instead of what was to come, in this order."""
+        """Let the current song play on, and have these follow it instead of what was to come."""
         self.queue = [self.current] + [r for r in rows if r["local_path"]]
-        self._order = list(range(len(self.queue)))
         self.index, self._extra = 0, None
+        self.set_shuffle(self.shuffle)  # mixes them if it is on
         self.on_queue()
         if self.paused:
             self.resume()
