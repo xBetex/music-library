@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 - 2027-01-01
 New
 - **A map of your songs**, on a page of its own (*✦ Map*, `Ctrl+6`): your songs as stars, where songs that sound alike are close
   together. Click a star and it plays, and then always the closest song not played yet. A second map goes by what the lyrics are
