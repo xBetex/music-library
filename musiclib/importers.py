@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from pathlib import Path
 
@@ -139,10 +140,9 @@ class _ErrorCollector:
         self.errors.append(re.sub(r"^\s*ERROR:\s*", "", plain).strip())
 
 
-def read_youtube_playlist(url, sign_in="") -> dict:
-    """{"name", "owner", "tracks", "expected"} of a YouTube playlist (yt-dlp flat extraction). Your sign-in, as chosen in
-    `sign_in` (see youtube_login.py), is only used if YouTube asks for one. Raises ValueError with a readable reason when
-    the link cannot be read or is not a playlist."""
+def _ask_youtube(url, sign_in, what):
+    """What yt-dlp says about a link, without downloading it. Your sign-in, as chosen in `sign_in` (see youtube_login.py),
+    is only used if YouTube asks for one. Raises ValueError with a readable reason when the link cannot be read."""
     import yt_dlp
 
     from . import youtube_login
@@ -159,7 +159,14 @@ def read_youtube_playlist(url, sign_in="") -> dict:
             break
     if not info:
         why = failure_reason(why) if youtube_login.asks(why) else why
-        raise ValueError(f"Could not read the YouTube playlist {url}: {why}")
+        raise ValueError(f"Could not read the YouTube {what} {url}: {why}")
+    return info
+
+
+def read_youtube_playlist(url, sign_in="") -> dict:
+    """{"name", "owner", "tracks", "expected"} of a YouTube playlist (yt-dlp flat extraction). Raises ValueError with a
+    readable reason when the link cannot be read or is not a playlist."""
+    info = _ask_youtube(url, sign_in, "playlist")
     if "entries" not in info:
         raise ValueError(f"{url} is a single video, not a playlist (use a link with 'list=' in it)")
     raw = info.get("entries") or []
@@ -177,3 +184,78 @@ def import_youtube(lib, url) -> dict:
     n = lib.add_playlist(name, pl["tracks"], url=url, source="YouTube", owner=pl["owner"])
     lib.mark_checked(name, pl["expected"])
     return {"playlist": name, "tracks": n, "expected": pl["expected"]}
+
+
+# ---- one box for any link, or a name ---------------------------------------------------------------------------------
+_SPOTIFY = re.compile(r"https?://open\.spotify\.com/(?:intl-[a-z]+/)?(track|album|playlist)/(\w+)", re.I)
+_YOUTUBE = re.compile(r"https?://(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)/", re.I)
+_YT_VIDEO = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/live/)([\w-]{11})")
+HOW = ("Paste a Spotify or YouTube link to a song, an album or a playlist, or type a song as Artist - Title "
+       "(with spaces around the dash).")
+
+
+def look_up(lib, text) -> dict:
+    """What a link, or "Artist - Title", stands for. Nothing is added to the library yet (add_found does that).
+    {"kind": "song", "album" or "playlist", "name", "tracks", "have" (how many of them have a file), ...}"""
+    text = text.strip()
+    spotify, video = _SPOTIFY.match(text), _YT_VIDEO.search(text)
+    if spotify:
+        found = _look_up_spotify(spotify[1].lower(), spotify[2])
+    elif _YOUTUBE.match(text) and video:  # also when the video was opened from a playlist: a song was meant, not hundreds
+        from .youtube_login import choice
+
+        url = f"https://www.youtube.com/watch?v={video[1]}"
+        info = _ask_youtube(url, choice(lib), "video")
+        found = _one_song(_yt_entry_to_track({**{k: info.get(k) for k in ("title", "artist", "uploader", "channel",
+                                                                          "duration")}, "url": url}))
+    elif _YOUTUBE.match(text):
+        from .youtube_login import choice
+
+        pl = read_youtube_playlist(text, choice(lib))
+        found = {"kind": "playlist", "source": "YouTube", "url": text, "online": pl["expected"], **pl}
+    elif "://" in text:
+        raise ValueError(f"musiclib can't read this link.\n\n{HOW}")
+    else:
+        artist, title = split_filename(text)
+        if not artist or not title:
+            raise ValueError(HOW)
+        found = _one_song({"artist": artist, "title": title})
+    if not found["tracks"]:
+        raise ValueError("There are no songs in it that can be read.")
+    found["have"] = sum(_has_file(lib, t) for t in found["tracks"])
+    return found
+
+
+def _one_song(track):
+    return {"kind": "song", "name": " - ".join(x for x in (track["artist"], track["title"]) if x), "tracks": [track]}
+
+
+def _look_up_spotify(kind, its_id):
+    from . import spotify_scrape as spotify
+
+    if kind == "playlist":
+        pl = spotify.scrape_playlist_tracks(f"https://open.spotify.com/playlist/{its_id}")
+        return {"kind": "playlist", "source": "Spotify", "online": pl["total_tracks"] if pl.get("complete") else None, **pl}
+    name, tracks = spotify.read_embed(kind, its_id)
+    # an album can't be updated from its link as a playlist can, so it is kept without one
+    return _one_song(tracks[0]) if kind == "track" else {
+        "kind": "album", "source": "Spotify", "url": None, "owner": None, "online": None, "name": name, "tracks": tracks}
+
+
+def _has_file(lib, track):
+    its_id = lib.track_id(track["artist"], track["title"])
+    row = its_id and lib.conn.execute("SELECT local_path FROM tracks WHERE id=?", (its_id,)).fetchone()
+    return bool(row and row["local_path"] and os.path.exists(row["local_path"]))
+
+
+def add_found(lib, found) -> list:
+    """Put what look_up found into the library: a song by itself, several as a playlist. Returns the songs' ids."""
+    if found["kind"] == "song":
+        track = found["tracks"][0]
+        with lib.tx():
+            return [lib.upsert_track(track["artist"], track["title"], track.get("url"), duration=track.get("duration"))]
+    name = _free_name(lib, found["name"], found["url"])
+    lib.add_playlist(name, found["tracks"], url=found["url"], source=found["source"], owner=found["owner"])
+    if found["online"] is not None:
+        lib.mark_checked(name, found["online"])
+    return [r["id"] for r in lib.tracks(playlist=name)]

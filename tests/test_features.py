@@ -3182,7 +3182,7 @@ def test_each_part_of_the_window_has_its_own_method_names():
     from musiclib import gui
 
     parts = [c for c in gui.App.__mro__ if c.__module__.startswith("musiclib.")]
-    assert len(parts) == 18
+    assert len(parts) == 20
     seen = {}
     for cls in parts:
         for name in vars(cls):
@@ -6136,3 +6136,73 @@ def test_other_lyrics_are_chosen_corrected_or_typed_in(make_app, tmp_path, monke
         assert app._lyrics_all_win is None
     finally:
         app.destroy()
+
+
+# ---- one box for any link, or a name ---------------------------------------------------------------------------------
+def test_any_link_or_a_name_is_understood(tmp_path, monkeypatch):
+    from musiclib import importers, spotify_scrape
+
+    song = {"name": "Awake", "artists": [{"name": "Tycho"}, {"name": "Ana"}], "duration": 283000}
+    album = {"name": "Dive", "subtitle": "Tycho", "trackList": [
+        {"uri": "spotify:track:a1", "title": "A Walk", "subtitle": "Tycho", "duration": 316000},
+        {"uri": "spotify:track:a2", "title": "Hours", "subtitle": "Tycho,\u00a0Ana", "duration": 345000}]}
+    asked = []
+
+    def page(url):
+        asked.append(url)
+        entity = song if "/track/" in url else album if "/album/" in url else {}
+        return {"props": {"pageProps": {"state": {"data": {"entity": entity}}}}}
+
+    monkeypatch.setattr(spotify_scrape, "_fetch_spotify_page", page)
+    monkeypatch.setattr(spotify_scrape, "_extract_spotify_initial_state", lambda found: found)
+    monkeypatch.setattr(importers, "_ask_youtube", lambda url, sign_in, what: (asked.append(url), {
+        "title": "Ana - Two (live)", "uploader": "x", "duration": 200, "url": "https://stream.example/secret"})[1])
+    file = tmp_path / "walk.mp3"
+    file.write_bytes(b"x")
+    with contextlib.closing(Library(tmp_path / "l.db")) as lib:
+        lib.upsert_track("Tycho", "A Walk", local_path=str(file))
+        found = importers.look_up(lib, " https://open.spotify.com/intl-pt/track/abc123?si=1 ")
+        assert (found["kind"], found["name"], found["have"]) == ("song", "Tycho, Ana - Awake", 0)
+        assert asked[-1].endswith("/embed/track/abc123")
+        before = lib.stats()
+        assert importers.look_up(lib, "Ana - Three")["tracks"] == [{"artist": "Ana", "title": "Three"}] and lib.stats() == before
+        video = importers.look_up(lib, "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk")
+        assert video["kind"] == "song"
+        assert video["tracks"][0]["url"] == "https://www.youtube.com/watch?v=abcdefghijk" == asked[-1]
+        assert importers.look_up(lib, "https://youtu.be/abcdefghijk?t=3")["tracks"][0]["title"] == "Two (live)"
+        for wrong in ("just a title", "https://example.org/song", "https://open.spotify.com/track/"):
+            with pytest.raises(ValueError, match="Artist - Title"):
+                importers.look_up(lib, wrong)
+        with pytest.raises(ValueError, match="no such song"):
+            song.clear()
+            importers.look_up(lib, "https://open.spotify.com/track/gone")
+        dive = importers.look_up(lib, "https://open.spotify.com/album/xyz")
+        assert (dive["name"], len(dive["tracks"]), dive["have"]) == ("Dive - Tycho", 2, 1)
+        ids = importers.add_found(lib, dive)
+        assert [r["id"] for r in lib.tracks(playlist="Dive - Tycho")] == ids and len(ids) == 2
+        assert len(importers.add_found(lib, found)) == 1 and lib.track_id("Tycho, Ana", "Awake")
+
+
+def test_lyrics_can_be_looked_for_for_some_songs_only(tmp_path, monkeypatch):
+    import threading
+
+    from musiclib import lyrics
+
+    looked = []
+    monkeypatch.setattr(lyrics, "look", lambda lib, row: looked.append(row["title"]) or True)
+    with contextlib.closing(Library(tmp_path / "l.db")) as lib:
+        ids = [lib.upsert_track("Ana", t, local_path=f"{t}.mp3") for t in ("One", "Two", "Three")]
+        assert lyrics.look_for_all(lib, threading.Event(), lambda *a: None, pause=0, only={ids[1]}) is None and looked == ["Two"]
+
+
+def test_a_queue_can_keep_its_order_while_shuffle_is_on(tmp_path, monkeypatch):
+    from musiclib import player
+
+    p = player.Player()
+    monkeypatch.setattr(p, "_play_index", lambda i, start=0.0: True)
+    p.set_shuffle(True)
+    rows = [{"id": i, "local_path": f"{i}.mp3"} for i in range(50)]
+    p.set_queue(rows, 0, as_given=True)
+    assert p._order == list(range(50))
+    p.set_queue(rows, 0)
+    assert p._order[0] == 0 and p._order != list(range(50))

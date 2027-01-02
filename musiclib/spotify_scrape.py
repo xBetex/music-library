@@ -342,6 +342,21 @@ def _embed_tracks(playlist_id):
         return [], 0
 
 
+def read_embed(kind, its_id):
+    """(name, songs) of a "track" or an "album", from the small page other sites show it with."""
+    state = _extract_spotify_initial_state(_fetch_spotify_page(f"https://open.spotify.com/embed/{kind}/{its_id}"))
+    try:
+        entity = state["props"]["pageProps"]["state"]["data"]["entity"]
+        if kind == "track":
+            artist = ", ".join(a["name"] for a in entity["artists"])
+            return entity["name"], [_item_track("track", its_id, entity["name"], artist, (entity.get("duration") or 0) / 1000)]
+        tracks = [_item_track("track", t["uri"].split(":")[2], t["title"], (t.get("subtitle") or "").replace("\xa0", " "),
+                              (t.get("duration") or 0) / 1000) for t in entity["trackList"]]
+        return " - ".join(x for x in (entity["name"], entity.get("subtitle")) if x), tracks
+    except (KeyError, TypeError, IndexError) as exc:
+        raise ValueError(f"Spotify shows no such {'song' if kind == 'track' else 'album'}, or not to everyone.") from exc
+
+
 def read_playlist_page(playlist_url):
     """What a playlist's page says, with one request: {"id", "name", "url", "owner", "total_tracks", "tracks" (the first 30
     or so), "complete" (whether those are all)}. Raises ValueError for a playlist that is not there, RateLimited."""

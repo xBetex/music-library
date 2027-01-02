@@ -249,6 +249,8 @@ class Lyrics:
             job["stop"].set()
             job["text"] = "Stopping..."
             return self._fill_lyrics_all()
+        if self.path_now() and self._path == "lyrics":
+            return self.status.set("musiclib is looking for lyrics already.")  # one at a time at lrclib.net
         if not self._ask_lyrics_online(self._lyrics_all_win and self._lyrics_all_win["win"]):
             return None
         stop = threading.Event()

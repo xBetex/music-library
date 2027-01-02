@@ -280,11 +280,12 @@ def look(lib, row):
     return True
 
 
-def look_for_all(lib, stop, tell, pause=None):
+def look_for_all(lib, stop, tell, pause=None, only=None):
     """Look for every song of `wanted`, one at a time with a pause after each, until `stop` (an Event) is set.
-    `tell(done, total, found, row)` hears of each. Returns why it ended early: "stopped", the trouble, or None."""
+    `tell(done, total, found, row)` hears of each. `only`: of these track ids. Returns why it ended early: "stopped", the
+    trouble, or None."""
     pause = PAUSE if pause is None else pause
-    rows, found, failed = wanted(lib), 0, 0
+    rows, found, failed = [r for r in wanted(lib) if only is None or r["id"] in only], 0, 0
     for n, row in enumerate(rows):
         tell(n, len(rows), found, row)
         while True:

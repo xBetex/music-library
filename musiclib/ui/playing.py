@@ -84,6 +84,16 @@ class Playing:
         words = ttk.Button(extra, text="Lyrics", width=6, style="Side.TButton", command=self.toggle_lyrics)
         words.pack(side="left", padx=(12, 0))
         tooltip(words, "The lyrics of the song playing (Ctrl+L)", self)
+        inside = ttk.Button(extra, text="✦ Inside", width=8, style="Side.TButton", command=self.step_inside)
+        inside.pack(side="left", padx=(4, 0))
+
+        def fit(event):  # in a small window there is only room for the star, and for a shorter volume
+            wide = event.width > 1130
+            inside.configure(text="✦ Inside" if wide else "✦", width=8 if wide else 2)
+            tk.Canvas.configure(self.vol, width=100 if wide else 56)
+
+        row.bind("<Configure>", fit)
+        tooltip(inside, "Step inside the song playing: a full-screen world that moves with it (Ctrl+I). Esc comes back", self)
         mini = ttk.Button(extra, text="Mini", width=5, style="Side.TButton", command=self.open_mini)
         mini.pack(side="left", padx=(4, 0))
         tooltip(mini, "The mini player, in place of this window (Ctrl+M)", self)
@@ -158,6 +168,7 @@ class Playing:
         self._show_playing(row, state)
         self._mini_follow()
         self._lyrics_follow()
+        self._map_follow(state)
         self._notice_song(row, state)
 
     def _show_playing(self, row, state):
@@ -320,10 +331,10 @@ class Playing:
         self.player.repeat = {"off": "all", "all": "one", "one": "off"}[self.player.repeat]
         self.repeat_text.set(f"Repeat: {self.player.repeat}")
 
-    def _start_queue(self, rows, start=0):
+    def _start_queue(self, rows, start=0, as_given=False):
         if not audio.available():
             return messagebox.showinfo("Player", "pygame is not installed (pip install pygame); using the system player.")
-        ok = self.player.set_queue(rows, start)
+        ok = self.player.set_queue(rows, start, as_given)
         if ok:
             self.status.set(f"Playing {len(self.player.queue)} track(s) - {_fmt(self.player.current)}")
         return ok

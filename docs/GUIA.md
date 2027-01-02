@@ -193,8 +193,24 @@ Muitos teclados têm também uma **tecla que abre o player de música** (uma not
 - **Online → Update playlist from Spotify/YouTube…**: atualiza uma playlist importada com as novidades.
 - **Update all…**, na página *Playlists*: procura músicas novas em **todas** as playlists do Spotify e do YouTube e mostra a lista, para adicionar tudo ou só em algumas playlists. Para o Spotify não bloquear o seu computador, ele abre uma página por vez, com pausas (uns 6 minutos a cada 100 playlists). Dá para continuar usando o programa e para cancelar: da próxima vez ele continua de onde parou.
 - **View → Stats dashboard (opens in browser)**: abre uma página com gráficos da sua biblioteca.
+- **✦ Map** (`Ctrl+6`): um mapa das suas músicas (veja abaixo).
 - **File → Export .m3u…**: exporta a playlist para outros players.
 - **View → Switch dark / light theme**: tema claro/escuro (a barra de menus, os menus e os de botão direito acompanham o tema; a barra de título também, no Windows 11).
+
+### O mapa das suas músicas (opcional)
+
+Na página **✦ Map** (`Ctrl+6`). Cada música vira uma estrela, e as que soam parecidas ficam perto umas das outras.
+
+**O jeito mais fácil:** cole um link do Spotify ou do YouTube na caixa do topo (música, álbum ou playlist), ou escreva `Artista - Música`, e clique em **Get it**. O musiclib pergunta uma vez só e faz o resto: baixa, procura a letra e coloca no mapa. Os três botões embaixo da caixa (**Songs**, **Lyrics**, **Map**) mostram em que passo está e fazem o que falta.
+
+1. Na primeira vez, o musiclib mostra quanto precisa baixar (uns 50 MB) e pergunta antes. Se quiser também o mapa **pelas letras**, marque a caixinha (mais uns 290 MB).
+2. Ele ouve um pedacinho de cada música. Com milhares de músicas isso demora, mas roda em segundo plano e dá para cancelar: da próxima vez continua de onde parou. Depois, as músicas novas entram em poucos segundos ao lado das mais parecidas, e as outras estrelas ficam no lugar.
+3. Clique numa estrela para tocar a música; depois dela vem sempre a mais próxima. Arraste para girar e use a roda do mouse para chegar mais perto. **Full screen** abre o mapa em 3D.
+4. Clique em **✦ Inside** na barra do player (ou `Ctrl+I`) para entrar na música que está tocando: ela continua do mesmo ponto, a tela inteira se mexe com ela, e a letra passa flutuando. **Esc** volta para o player. Se o movimento te fizer mal, saia.
+5. Lá dentro, **H** liga a sua webcam e as suas mãos passam a guiar: mova para puxar o espaço, feche a mão para segurar, abra os braços para abrir tudo. Serve qualquer câmera (**Shift+H** troca de câmera). Na primeira vez ele pergunta antes de baixar mais 22 MB. As imagens não são guardadas nem enviadas.
+6. Seus próprios gatos podem passar flutuando: **Library > Your own cats inside a song** abre a pasta onde você coloca vídeos transparentes (`.webm`). **C** chama um deles, e ele também vem quando a letra tem uma palavra do nome do vídeo.
+
+Deixe o musiclib aberto enquanto usa o mapa: é ele que manda as músicas. Nada sobre as suas músicas sai do seu computador. Precisa do ffmpeg e do Chrome ou do Edge.
 
 ### Mostrar o que está tocando no Discord (opcional)
 

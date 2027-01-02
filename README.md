@@ -41,6 +41,8 @@ Everything lives in a single SQLite file (`library.db`): tracks, deduplicated by
 - **Check files**: finds second copies of a song, low quality files and damaged ones, and downloads songs again without losing the file you have.
 - **Daily backups** of the library, restored from a menu.
 - **Stats dashboard**: a self-contained HTML page with charts.
+- **Map of your songs** (optional): songs that sound alike, or are about similar things, as stars close together. Click one to
+  play it, or step inside the song playing. A link is all it takes to download a song, get its lyrics and put it there. See [below](#the-map-of-your-songs).
 - **Share**: print links for a playlist, post it to a Discord channel through a webhook, or show what you are playing, with the album cover, on your Discord profile (Rich Presence, opt-in).
 - **Export** `.m3u`, including smart playlists.
 
@@ -111,7 +113,7 @@ musiclib playlist-rename "Road trip" "Road trip 2026"
 ```
 
 ## Desktop app
-Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at the top left (or `Ctrl+1` to `Ctrl+5`) goes between five pages: **Songs**, **Playlists**, **Albums**, **Folders** and **♥ Favourites**. The app opens on the page you used last.
+Start it with `musiclib-gui`, or double-click `MusicLibrary.bat`. The switch at the top left (or `Ctrl+1` to `Ctrl+6`) goes between six pages: **Songs**, **Playlists**, **Albums**, **Folders**, **♥ Favourites** and **✦ Map**. The app opens on the page you used last.
 
 ### The song list
 - **Filter** by playlist (or ★ smart playlist), owner and *All / Local / Missing*. The *Playlist* and *Owner* boxes (`Ctrl+P`, `Ctrl+O`) open a list to type in: it finds playlists by name or by owner, and shows how many songs each has. The × in a box clears it.
@@ -222,12 +224,13 @@ The *Lyrics* tab on the right shows the words of the song playing. The *Lyrics* 
 | `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
 | `Ctrl+E` | edit the details of the selected songs, or of the highlighted albums' or folder's |
 | `Ctrl+L` | the lyrics of the song playing |
+| `Ctrl+I` | step inside the song playing; `Esc` comes back |
 | `Ctrl+M` | the mini player, and back |
 | Media player key | opens musiclib, or brings its window back, once *Player > The keyboard's media player key opens musiclib* is ticked (Windows) |
 | Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
 | `Up` / `Down`, `Page Up` / `Page Down`, `Home` / `End` | move through the song list (with `Shift` to select from where you started); `Ctrl+A` selects every song shown, `Ctrl`+click adds or takes away one and `Shift`+click selects a range |
 | `Alt+Up` / `Alt+Down` | move the selected songs one place in a playlist you made |
-| `Ctrl+1` to `Ctrl+5` | the Songs / Playlists / Albums / Folders / Favourites page; `Enter` opens the highlighted playlist, album or folder; on the Playlists page `F2` renames one of yours and `Del` deletes the highlighted playlist |
+| `Ctrl+1` to `Ctrl+6` | the Songs / Playlists / Albums / Folders / Favourites / Map page; `Enter` opens the highlighted playlist, album or folder; on the Playlists page `F2` renames one of yours and `Del` deletes the highlighted playlist |
 | `Alt` + a menu's letter | open that menu: `Alt+F` File, `Alt+P` Playlists, `Alt+L` Library, `Alt+O` Online, `Alt+D` Download, `Alt+Y` Player, `Alt+V` View, `Alt+H` Help (the letters show underlined while `Alt` is held). In an open menu the arrows move (`Right` opens a submenu or the next menu, `Left` goes back), `Enter` chooses, `Esc` closes and a letter jumps to the entry starting with it |
 
 On Windows the four `Ctrl+Alt` combinations are **global**: they work while another program has focus, so you can control the player from a game or a browser. If another program already uses one of them, the app says which in the status bar and the others still work. *Player > Global hotkeys* switches them off (they then only work while the window has focus). On other systems the keys work only while the window has focus.
@@ -235,6 +238,40 @@ On Windows the four `Ctrl+Alt` combinations are **global**: they work while anot
 The keyboard's own media keys go to one program at a time in Windows. musiclib takes them when it starts playing and gives them back when it stops; *Player > The keyboard's media keys* leaves them to other programs.
 
 Many keyboards also have a key that opens the media player: a note or a disc, often on an `F` key together with `Fn`. Tick *Player > The keyboard's media player key opens musiclib* and it starts musiclib, or brings its window back from the tray. If another program has the key, musiclib names it and asks first. Windows remembers this for your user, so it works while musiclib is closed too; untick it and the key opens what it did before (do that before you delete musiclib). Double-clicking music files is another matter: they go on opening in your usual player.
+
+## The map of your songs
+The **✦ Map** page shows your songs as stars. It is optional: the first time, musiclib says what it has to download and asks.
+
+**From a link to a star.** Paste a Spotify or YouTube link (to a song, an album or a playlist) into the box at the top, or type a song as
+`Artist - Title`, and press *Get it*. After one question, musiclib downloads what you don't have, looks for the lyrics and puts it all on the map.
+The three buttons below the box say how many songs, lyrics and stars you have, show which step is running, and do what is left of it: *1* downloads songs
+without a file, *2* looks for lyrics, *3* makes or updates the map. If you leave *Keep the map up to date* ticked, every other download gets there
+by itself too.
+
+- **By sound**, songs that sound alike are close together. **By lyrics**, songs that are about similar things, whatever the language; that one is
+  for songs whose lyrics musiclib has. Neighbours are often right and sometimes odd: it is a way to stumble on things, not an exact answer.
+- Click a star and it plays, and after it always the closest song not played yet, also while shuffle is on. Drag to turn the map, scroll to come closer,
+  and type in *Find a star* to light some up.
+- *Full screen* opens the map in 3D, in a window of its own: drag to look around, scroll or `W A S D` to fly, `N` for the next song, `M` for the other
+  map, `/` to search, `T` to step inside the song.
+- *✦ Inside* in the player bar (or `Ctrl+I`) steps inside the song playing: it goes on from the same second in a full-screen world that moves with its
+  beats, with the lyrics floating through it if they have times. It also works for songs that are not on the map. `1` to `6` choose a
+  world, the up and down arrows make it stranger or calmer, `N` goes on to the closest song, and `Esc` brings the song back to the player. `H` turns on your webcam and lets your hands steer: move them to pull the
+  space along, make a fist to hold it, spread both to open it (`Shift+H` for another camera; 22 MB more the first time, after a question). The pictures
+  are only looked at on your computer, and never kept. It moves a lot. It is made to never flash, but if it makes you unwell,
+  leave it.
+- Cats of your own can drift by, without weight. *Library > Your own cats inside a song* opens the folder for them (`map/visitors` beside your library):
+  put transparent videos (`.webm`) there, and it says how many can be used. `C` calls one, and so does a word of its name in the lyrics.
+- Updating the map only listens to songs it has not heard yet, and puts them beside the songs they are most like, in a few seconds. The other stars
+  stay where you know them. When many have come, the whole map is arranged afresh, which takes a minute or more; you can also ask for that in
+  *Library > Make or update the map*.
+
+It needs [ffmpeg](https://ffmpeg.org/), and songs between 45 seconds and 15 minutes; with more than 6,000, the map has the ones you know
+best. *Inside* and *Full screen* need Chrome or Edge with a graphics card. What it makes is in the folder `map` beside your library: delete that folder to be rid of it.
+
+The models are not part of musiclib; you get them from their makers. [discogs-effnet](https://essentia.upf.edu/models.html) by the Music Technology Group of Universitat
+Pompeu Fabra is under CC BY-NC-SA 4.0, so **not for commercial use**. [multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base) by Microsoft is under the MIT licence, and
+[MediaPipe](https://github.com/google-ai-edge/mediapipe) by Google, for the hands, under Apache 2.0.
 
 ## Smart playlists
 A query is a list of terms separated by spaces; all must match. Quote values containing spaces, and prefix a term with `-` to negate it.

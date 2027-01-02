@@ -74,12 +74,14 @@ Environment variables: `MUSICLIB_DB`, `MUSICLIB_FPCALC`, `MUSICLIB_DISCORD_WEBHO
 
 **Share:** export `.m3u`, copy links, post a playlist to a Discord channel through a webhook, show the song playing on Discord (opt-in), a statistics page in HTML.
 
+**Map (optional):** a page with the songs as stars, by sound and by what the lyrics are about; a click plays one and the closest ones follow. A box there takes a link or "Artist - Title" and downloads it, gets its lyrics and puts it on the map. In a browser window: the map in 3D, and a full-screen world made by the song that plays, which takes the song over from the player and gives it back.
+
 ### Commands
 ```
 import-json  import-spotify  import-spotify-profile  import-youtube  scan  prune  relink  dedupe  fingerprint
 missing  download  retry-failed  tag  update-playlist  links  discord-post  random  presence-check
 playlists  playlist-new  playlist-delete  playlist-rename  playlist-add  playlist-remove
-stats  history  smart-save  smart-list  smart-run  smart-delete  smart-help  export-m3u
+stats  history  map  smart-save  smart-list  smart-run  smart-delete  smart-help  export-m3u
 ```
 `relink`, `dedupe`, `tag` and `update-playlist` only show what they would do unless given `--apply`. `prune` forgets deleted files at once, and takes out the songs with nothing left only with `--apply`. Others act at once, for example `download` (which wants `--yes` above 500 songs) and `playlist-delete --files` (moves files to the Recycle Bin). `discord-post` sends at once unless given `--dry-run`.
 
@@ -152,13 +154,14 @@ Most of the logic is in modules that know nothing about Tkinter and take a `Libr
 | `pick.py`, `smart.py`, `history.py`, `stats.py` | random pick, queries, play log, dashboard |
 | `share.py`, `export.py`, `art.py`, `presence.py` | Discord webhook, `.m3u`, cover links, Discord status |
 | `backup.py`, `errors.py` | daily copies and restoring; the error log |
+| `songmap/` | the map: `parts` (packages and models, fetched after a yes), `work` (the long work, in a process of its own at the lowest priority), `sound`, `words`, `arrange` (what songs sound like, what they are about, where they go), `ahead` (beats and drops), `sky` (the stars as a picture, for the Map page), `store`, `server` and `web/` (the page) |
 | `theme.py`, `menus.py` | colours; the app's own drop-down and right-click menus |
-| `playlist_page.py`, `browse.py` | the Playlists page; the Albums and Folders pages |
+| `playlist_page.py`, `browse.py`, `ui/map_page.py` | the Playlists page; the Albums and Folders pages; the Map page |
 | `tray.py`, `taskbar.py`, `hotkeys.py`, `player_key.py` | Windows integration through ctypes; one window per library |
 | `cli.py`, `gui.py`, `launch.py` | the command line; the `App` class and its start; what a taskbar pin runs |
 
 ### The window (`gui.App`)
-`App` inherits from 17 mixins in `musiclib/ui/` and from `tk.Tk`. They share state through `self`, so a method or attribute name must be unique over all of them. Main ones: `main_area` (song list, filters, search), `side_panel`, `playing` (player bar, session), `playlists`, `downloads`, `library_tools`, `lyrics_window`, `music_folders`, `edit_details`, `mini`, `desktop` (tray, taskbar, hotkeys), `tasks`, `upkeep`.
+`App` inherits from 19 mixins in `musiclib/ui/` and from `tk.Tk`. They share state through `self`, so a method or attribute name must be unique over all of them. Main ones: `main_area` (song list, filters, search), `side_panel`, `playing` (player bar, session), `playlists`, `downloads`, `library_tools`, `lyrics_window`, `music_folders`, `edit_details`, `mini`, `desktop` (tray, taskbar, hotkeys), `song_map`, `get_music` (from a link to the map, step by step), `tasks`, `upkeep`.
 
 `ui/song_table.py` is a Treeview that holds only the rows on screen; the app talks to it through `set_rows`, `selection`, `see` and so on. Never fill a plain Treeview with the whole library. It cuts long texts to their column as it draws them (`ui/text_fit.py`); `set()` gives them whole. The widths of its columns are shared out by `_fit_columns` (`ui/main_area.py`) from `_own_widths`; columns made wider by hand than the list (`_wide`) stay so and it scrolls sideways (`scroll_sideways` in `ui/side_scroll.py`). `ui/divider.py` is the line between the main area and the side panel.
 
@@ -195,14 +198,30 @@ The search box reads smart terms with `smart.split_search`, which forgives what 
 ### What leaves the computer
 | To | What | When |
 |---|---|---|
-| Spotify, YouTube | playlist links; artist and title as a search | imports, updates, downloads |
+| Spotify, YouTube | links to songs, albums and playlists; artist and title as a search | imports, updates, downloads, the box on the Map page |
 | lrclib.net | artist and title | only once lyrics online are allowed |
 | Discord app | title, artist, cover link | only if switched on |
 | Spotify oEmbed, Apple iTunes Search | a track link, or artist and title | covers for the Discord status |
 | a Discord webhook | playlist and song links | only when the user posts |
-| pypi.org | pip installs | updating yt-dlp or getting Deno, after a yes |
+| pypi.org | pip installs | updating yt-dlp, getting Deno or what the map needs, after a yes |
+| essentia.upf.edu, huggingface.co | downloads of the map's models | making the map for the first time, after a yes |
+| cdn.jsdelivr.net, storage.googleapis.com | downloads of the hand tracking | the first `H` inside a song, after a yes |
 
 `library.db` is private: it has the listening history, and a saved webhook in plain text.
+
+### The map (`songmap/`)
+- Nothing of it is imported when musiclib starts but `parts` and `work`, which need no package. numpy, onnxruntime and sentencepiece are the extra `map`.
+- All of it is in the folder `map` beside the library: `heard.db` (what the models made of each song and text), `map.json`, `models`, and `browser` (the settings of its window). `MUSICLIB_MAP_MODELS` names another folder for the models.
+- Arranging the whole map (t-SNE, `arrange.place`) takes over a minute of several cores. So the stage `place` puts new songs beside the ones they are most like (`arrange.beside`) until they are more than `MANY` of all; the stage `afresh` always does it whole.
+- While the map on its page is turned, it is drawn at half the width and height (`_move`, `_rest`).
+- The models are checked by SHA256. The sound model is CC BY-NC-SA 4.0: never put it into the repository or a release.
+- Several background tasks in a row go through `_go_through` in `ui/get_music.py`. A step that returns None was cancelled, and nothing follows. Everything a path will do online is named in its one question (`_ask_path`).
+- *Inside*: the window opens at `/?inside=<id>`, asks `/now` where the player is, and on leaving posts `/back/<id>/<ms>/<playing>/<counted>`; `_take_back` goes on from there. `/map.json?with=<id>` has the song also if it has no place on the map.
+- The page plays the songs itself, because it draws from their sound. `POST /playing` pauses musiclib's player, `/heard/<id>` counts a listen, and the page gets `pause` through `/events`. The server listens on 127.0.0.1 only and refuses other websites.
+- The pages may connect to musiclib's server only (`RULES` in `server.py`, a Content-Security-Policy). That also stops MediaPipe, which would report its use to Google. Keep it.
+- Hands: `web/hands.js` opens a camera (only after `H`, and off when you leave), `web/handworker.js` finds the hands in a worker. No picture leaves the page.
+- Transparent videos in `map/visitors` beside the library drift by; musiclib itself brings none. Never add the author's cat to the repository or a release: it is made from a 3D model under a "Personal Use License".
+- In `web/trip.js`, beats move shapes and never flash the screen, and the brightness of each part of the picture can only change slowly: fast flashing can cause seizures. Keep it so.
 
 ## 7. Known limits
 - The player plays mp3, ogg, opus, flac and wav. m4a, wma and aac open in the system's player.

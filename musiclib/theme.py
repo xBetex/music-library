@@ -81,6 +81,9 @@ def apply(root, name="dark"):
                  relief="flat", padding=(8, 3), focusthickness=0)
     st.map("Side.TButton", background=[("pressed", p["accent"]), ("active", p["border"])],
            foreground=[("pressed", p["accent_fg"])])
+    st.configure("Now.TButton", background=p["accent"], foreground=p["accent_fg"], bordercolor=p["accent"],
+                 lightcolor=p["accent"], darkcolor=p["accent"], padding=(8, 3))  # like Side: the step that is running
+    st.map("Now.TButton", background=[("active", p["accent"])], foreground=[("active", p["accent_fg"])])
     st.configure("Tool.TButton", background=p["surface"], foreground=p["fg"], bordercolor=p["surface"],
                  padding=(8, 4), font=("Segoe UI Symbol", 12))
     st.map("Tool.TButton", background=[("active", p["surface2"])])

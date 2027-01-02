@@ -22,6 +22,7 @@ downloads/
 *.wav
 *.m3u
 musiclib_dashboard.html
+/map/
 dashboard.html
 
 # Python
@@ -43,3 +44,5 @@ htmlcov/
 .claude/settings.local.json
 .DS_Store
 Thumbs.db
+# videos that may not be given away: map/visitors beside the library is the place for your own
+/musiclib/songmap/web/visitors/

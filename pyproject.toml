@@ -34,7 +34,8 @@ dependencies = [
 art = ["pillow"]                  # cover art in the player bar
 presence = ["pypresence"]         # show the playing track on your Discord profile
 spotify-large = []                # kept for old install commands: playwright is now installed by default
-dev = ["pytest", "ruff"]
+map = ["numpy", "onnxruntime", "sentencepiece"]  # the map of your songs; the app offers to install them
+dev = ["pytest", "ruff", "numpy"]
 
 [project.scripts]
 musiclib = "musiclib.cli:main"
@@ -43,10 +44,11 @@ musiclib = "musiclib.cli:main"
 musiclib-gui = "musiclib.gui:main"
 
 [tool.setuptools]
-packages = ["musiclib", "musiclib.ui"]
+packages = ["musiclib", "musiclib.ui", "musiclib.songmap"]
 
 [tool.setuptools.package-data]
 musiclib = ["assets/*"]
+"musiclib.songmap" = ["web/*", "web/visitors/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "musiclib.__version__" }

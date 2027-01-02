@@ -306,21 +306,22 @@ class Player:
         self.on_queue()
         return row
 
-    def set_queue(self, rows, start=0):
+    def set_queue(self, rows, start=0, as_given=False):
         """Replace the queue (only tracks that have a local file) and start at `start`
-        (an index into the *given* rows)."""
+        (an index into the *given* rows). `as_given`: in this order, also while shuffle is on."""
         rows = list(rows)
         first = rows[start] if 0 <= start < len(rows) else None
         self.queue = [r for r in rows if r["local_path"]]
         self._order = list(range(len(self.queue)))
-        if self.shuffle:
+        shuffled = self.shuffle and not as_given
+        if shuffled:
             random.shuffle(self._order)
         if not self.queue:
             self.stop()
             return False
         if first is not None and first["local_path"]:
             idx = next((i for i, r in enumerate(self.queue) if r["id"] == first["id"]), 0)
-            if self.shuffle:
+            if shuffled:
                 self._order.remove(idx)
                 self._order.insert(0, idx)
             return self._play_index(idx)
@@ -437,6 +438,15 @@ class Player:
             self._mixer().music.unpause()
             self.paused = False
             self.on_change(self.current, "playing")
+
+    @property
+    def counted(self):
+        """Has this listen been counted already?"""
+        return self._counted
+
+    @counted.setter
+    def counted(self, yes):
+        self._counted = bool(yes)
 
     def toggle(self):
         if self.current is None:

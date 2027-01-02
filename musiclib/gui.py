@@ -20,6 +20,7 @@ from .ui.side_panel import SidePanel
 from .ui.drag_drop import DragDrop
 from .ui.main_area import COLUMNS, MainArea
 from .ui.lyrics_window import Lyrics
+from .ui.map_page import MapPage
 from .ui.mini import Mini
 from .ui.music_folders import MusicFolders
 from .ui.playlists import Playlists
@@ -30,8 +31,10 @@ from .ui.library_tools import LibraryTools
 from .ui.downloads import Downloads
 from .ui.edit_details import EditDetails
 from .ui.favourites import HEART, Favourites
+from .ui.get_music import GetMusic
 from .ui.pick_box import PickBox
 from .ui.side_scroll import SideScroll, scroll_sideways
+from .ui.song_map import SongMap
 from .ui.song_table import SongTable
 from .ui.text_fit import FitLabel
 from .ui.tooltip import tooltip
@@ -40,7 +43,8 @@ from .ui.youtube_sign_in import YouTubeSignIn
 
 
 class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, Tasks, LibraryTools, Downloads, Favourites,
-          EditDetails, Lyrics, Mini, MusicFolders, YouTubeSignIn, Upkeep, tk.Tk):
+          EditDetails, Lyrics, Mini, MusicFolders, YouTubeSignIn, SongMap, GetMusic, Upkeep,
+          tk.Tk):
     """The desktop app's window. Its parts live in musiclib/ui/, one module per area; what stays here builds the
     window, its menus and keys, and closes it."""
 
@@ -156,12 +160,12 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
 
         self._top_row = row = ttk.Frame(self, padding=(10, 10, 10, 4))
         row.pack(side="top", fill="x")
-        # Songs | Playlists | Albums | Folders: which page fills the main area; each brings its own bar of filters
+        # Songs | Playlists | Albums | Folders | Favourites | Map: which page fills the main area; each brings its own bar of filters
         self.view = tk.StringVar(value=self.lib.get_setting("view") or "songs")
         switch = ttk.Frame(row)
         switch.pack(side="left", padx=(0, 14))
         for text, val in (("Songs", "songs"), ("Playlists", "playlists"), ("Albums", "albums"), ("Folders", "folders"),
-                          (f"{HEART} Favourites", "favourites")):
+                          (f"{HEART} Favourites", "favourites"), ("✦ Map", "map")):
             ttk.Radiobutton(switch, text=text, value=val, variable=self.view, style="Seg.TRadiobutton",
                             takefocus=False, command=self._show_view).pack(side="left")
         self._songs_bar = top = ttk.Frame(row)
@@ -242,7 +246,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self._tree_tags()
         self.pl_page = playlist_page.PlaylistsPage(self, row, main)
         self.pages = {"playlists": self.pl_page, "albums": browse.BrowsePage(self, "album", row, main),
-                      "folders": browse.BrowsePage(self, "folder", row, main)}
+                      "folders": browse.BrowsePage(self, "folder", row, main), "map": MapPage(self, row, main)}
         if self.view.get() not in (*self.pages, "favourites"):
             self.view.set("songs")
 
@@ -325,6 +329,10 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_command(label="Find songs by words of their lyrics...", command=self.search_by_lyrics)
         m.add_command(label="Get lyrics for all songs...", command=self.lyrics_all_window)
         m.add_separator()
+        m.add_command(label="Map of your songs", accelerator="Ctrl+6", command=self.open_map)
+        m.add_command(label="Make or update the map...", command=self.make_map)
+        m.add_command(label="Your own cats inside a song (opens the folder)", command=self.open_visitors)
+        m.add_separator()
         m.add_command(label="Relink loose files to library tracks...", command=self.relink)
         m.add_command(label="Check files: second copies, low quality, damaged...", command=self.check_files)
         m.add_command(label="Find duplicates (by name)", command=self.dedupe)
@@ -380,8 +388,11 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
                           command=self._show_view)
         m.add_radiobutton(label="Favourites", variable=self.view, value="favourites", accelerator="Ctrl+5",
                           command=self._show_view)
+        m.add_radiobutton(label="Map", variable=self.view, value="map", accelerator="Ctrl+6",
+                          command=self._show_view)
         m.add_separator()
         m.add_command(label="Lyrics of the song playing", accelerator="Ctrl+L", command=self.toggle_lyrics)
+        m.add_command(label="Step inside the song playing", accelerator="Ctrl+I", command=self.step_inside)
         m.add_command(label="Mini player", accelerator="Ctrl+M", command=self.open_mini)
         m.add_checkbutton(label="Keep the mini player on top of other windows", variable=self.mini_on_top,
                           command=self._toggle_mini_on_top)
@@ -436,8 +447,9 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         self.bind_all("<Control-Key-3>", lambda e: self.set_view("albums"))
         self.bind_all("<Control-Key-4>", lambda e: self.set_view("folders"))
         self.bind_all("<Control-Key-5>", lambda e: self.set_view("favourites"))
+        self.bind_all("<Control-Key-6>", lambda e: self.set_view("map"))
         for key, do in (("f", self._find_key), ("d", self._favourite_key), ("e", self._details_key),
-                        ("m", self._mini_key), ("l", self._lyrics_key),
+                        ("m", self._mini_key), ("l", self._lyrics_key), ("i", self._inside_key),
                         ("p", lambda e: self._pick_key(e, self.pl_box)),
                         ("o", lambda e: self._pick_key(e, self.owner_box))):
             self.bind_all(f"<Control-{key}>", do)
@@ -570,6 +582,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         try:
             self._stop_watching()
             self._stop_lyrics()
+            self._stop_map()
             if self._unsaved_plays:
                 self._save_plays()  # last chance for listens that were waiting on a busy database
             self._save_session(final=True)

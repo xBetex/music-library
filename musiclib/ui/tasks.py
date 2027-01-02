@@ -13,6 +13,8 @@ from .common import _Job, _eta
 class Tasks:
     """Methods of gui.App for this part of the window; they run on the App and share its state."""
 
+    _progress_now = None  # (done, total) of the running task, once it has said so
+
     def run_bg(self, label, fn, on_done=None, cancellable=False):
         """Run fn(lib, job) in a thread with its own DB connection; result shown when done.
         `job(message)` updates the status line, `job.count(done, total)` the progress bar (without it the
@@ -38,7 +40,7 @@ class Tasks:
         threading.Thread(target=work, daemon=True).start()
 
     def _progress_start(self, label, cancellable):
-        self._progress_label = label
+        self._progress_label, self._progress_now = label, None
         self._progress_t0 = time.monotonic()
         self.progress_text.set(label)
         self.progress.configure(mode="indeterminate")
@@ -53,6 +55,8 @@ class Tasks:
     def _progress_count(self, done, total):
         if total <= 0:
             return
+        self._progress_now = (done, total)
+        self._path_goes()
         if str(self.progress.cget("mode")) != "determinate":
             self.progress.stop()
             self.progress.configure(mode="determinate")
@@ -68,6 +72,7 @@ class Tasks:
         self.progress.stop()
         self.progress_box.pack_forget()
         self.progress_text.set("")
+        self._path = None  # the next step, if there is one, says so again
 
     def _cancel_job(self):
         if self._job is not None and not self._job.cancel.is_set():
@@ -109,6 +114,8 @@ class Tasks:
             self._lyrics_news(*rest)
         elif kind == "sound":
             self._sound_loaded()
+        elif kind == "map":
+            self._map_says(*rest)
         elif kind == "trouble":
             self._say_trouble(rest[0])
         else:

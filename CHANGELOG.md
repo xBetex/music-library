@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+New
+- **A map of your songs**, on a page of its own (*✦ Map*, `Ctrl+6`): your songs as stars, where songs that sound alike are close
+  together. Click a star and it plays, and then always the closest song not played yet. A second map goes by what the lyrics are
+  about, in any language. *Full screen* shows it in 3D, to fly through.
+- **One box for any music** on that page: paste a Spotify or YouTube link to a song, an album or a playlist, or type a song as
+  *Artist - Title*. One question, and musiclib downloads it, gets its lyrics and puts it on the map. The three buttons below the box
+  show how far each of these is, and do what is left. Later downloads get on the map by themselves, if you like.
+- **Step inside the song playing** (*✦ Inside* in the player bar, `Ctrl+I`): the song goes on from the same second in a full-screen
+  world that moves with its beats, and `Esc` brings it back to the player. The lyrics
+  float through it. Press `H` there, and your hands steer it through any webcam; the pictures never leave your computer. Transparent videos of your own can drift by.
+- The map is optional. It needs a few packages and models, and musiclib says how much there is to download and asks first:
+  about 50 MB, and 290 MB more for the map by lyrics. Everything happens on your computer. On the command line: `musiclib map`.
+
 ## 0.9.25 - 2026-12-30
 Fixed
 - **A file that names more artists than Spotify does is the same song now**: "Serpente Sapiente/Sujoground - INTRO" was added as a

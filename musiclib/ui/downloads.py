@@ -134,10 +134,11 @@ class Downloads:
         if rows:
             self.download(rows)
 
-    def _run_download(self, label, rows, make, say=_summary, on_done=None):
+    def _run_download(self, label, rows, make, say=_summary, on_done=None, then=None):
         """Download these songs as the background task: make(rows) gives the fn(lib, job) that does it and returns (ok,
         failed list, ...). At the end `on_done` gets that, and what `say` makes of it is shown, with the songs that
-        failed and a way to try them again. An old yt-dlp is updated first, if you say so."""
+        failed and a way to try them again. An old yt-dlp is updated first, if you say so. `then` goes on from there, unless
+        it was cancelled: that is no time for a message to click away."""
         fn, update = make(rows), self._offer_ytdlp_update()
 
         def work(lib, job):
@@ -158,12 +159,18 @@ class Downloads:
             res, note = answer
             if on_done:
                 on_done(res)
-            text = say(res) + note + ("\n\nCancelled before it finished." if self._job.cancel.is_set() else "")
-            if not res[1]:
+            cancelled = self._job.cancel.is_set()
+            text = say(res) + note + ("\n\nCancelled before it finished." if cancelled else "")
+            go_on = None if cancelled or not res[0] else then or self._after_download(rows)
+            if res[1]:
+                names = {(f["artist"], f["title"]) for f in res[1]}
+                left = [r for r in rows if (r["artist"], r["title"]) in names]
+                self.show_failed(text, res[1], lambda: self._run_download(label, left, make, say, on_done, then))
+            elif not go_on:
                 return messagebox.showinfo(label, text)
-            names = {(f["artist"], f["title"]) for f in res[1]}
-            left = [r for r in rows if (r["artist"], r["title"]) in names]
-            self.show_failed(text, res[1], lambda: self._run_download(label, left, make, say, on_done))
+            if go_on:
+                go_on()
+            return None
 
         self.run_bg(label, work, on_done=finished, cancellable=True)
 

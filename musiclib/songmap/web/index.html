@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map of your songs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2307090f'/%3E%3Cpath d='M16 4l3 9 9 3-9 3-3 9-3-9-9-3 9-3z' fill='%23338ced'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; --space: #07090f; --panel: rgba(16, 19, 28, 0.88); --line: rgba(255, 255, 255, 0.11);
+          --text: #efefef; --quiet: #a3a8b3; --accent: #338ced; --warm: #eb6263; --mid: #d6d6d6; --cool: #338ced; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--space); color: var(--text);
+               font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; outline: none; }
+  canvas.turning { cursor: grabbing; }
+  canvas.over { cursor: pointer; }
+  button, input, select { font: inherit; color: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  [hidden] { display: none !important; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+
+  #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #labels span { position: absolute; left: 0; top: 0; white-space: nowrap; text-shadow: 0 0 4px var(--space), 0 0 8px var(--space); }
+  #labels .region { font-size: 15px; font-weight: 600; letter-spacing: 0.02em; }
+  #labels .song { font-size: 12px; color: var(--quiet); }
+  #tip { pointer-events: none; padding: 8px 11px; max-width: 300px; z-index: 3; }
+  #tip b { display: block; }
+  #tip span { color: var(--quiet); }
+
+  #find { left: 16px; top: 16px; width: 300px; max-width: calc(100vw - 32px); }
+  #maps { display: flex; gap: 4px; margin: 8px 8px 0; padding: 3px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); }
+  #maps button { flex: 1; padding: 5px; border-radius: 6px; text-align: center; color: var(--quiet); }
+  #maps button[aria-checked=true] { background: rgba(255, 255, 255, 0.15); color: var(--text); font-weight: 600; }
+  #find form { display: flex; gap: 8px; padding: 8px; }
+  #search { flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
+  #genre { width: 104px; background: #1b1f2a; border: 1px solid var(--line); border-radius: 6px; padding: 5px; }
+  .list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
+  .list button { display: block; width: 100%; padding: 5px 8px; border-radius: 6px; }
+  .list button:hover { background: rgba(255, 255, 255, 0.08); }
+  .list b, .list i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-weight: 500; }
+  .list i { color: var(--quiet); font-size: 12px; font-weight: 400; }
+  #results { max-height: min(50vh, 420px); border-top: 1px solid var(--line); }
+  .note { margin: 0; padding: 6px 12px 10px; color: var(--quiet); font-size: 12px; }
+
+  #alike { right: 16px; top: 16px; width: 250px; }
+  #alike h2 { margin: 0; padding: 11px 12px 3px; font-size: 12px; font-weight: 600; color: var(--quiet); }
+
+  #player { left: 16px; right: 16px; bottom: 16px; display: grid; grid-template-columns: 52px minmax(120px, 260px) auto 1fr auto auto; gap: 14px;
+            align-items: center; padding: 9px 14px 9px 9px; }
+  #cover { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; background: rgba(255, 255, 255, 0.07); }
+  #title b, #title i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+  #title i { color: var(--quiet); font-size: 13px; }
+  .keys { display: flex; gap: 6px; }
+  .keys button { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; }
+  .keys button:hover { background: rgba(255, 255, 255, 0.1); }
+  .keys svg { width: 20px; height: 20px; fill: currentColor; }
+  #time { min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+  input[type=range] { accent-color: var(--accent); }
+  #seek { flex: 1; min-width: 60px; }
+  #volume { width: 84px; }
+  #inside { padding: 7px 13px; border: 1px solid var(--line); border-radius: 99px; white-space: nowrap; }
+  #inside:hover { background: rgba(255, 255, 255, 0.1); }
+
+  #legend { left: 16px; bottom: 102px; padding: 9px 12px; font-size: 12px; color: var(--quiet); }
+  #legend.low { bottom: 16px; }
+  #legend .ramp { width: 200px; height: 6px; border-radius: 3px; margin: 0 0 4px; background: linear-gradient(to right, var(--warm), var(--mid), var(--cool)); }
+  #legend .ends { display: flex; justify-content: space-between; }
+  #legend p { margin: 6px 0 0; }
+  #trip { position: fixed; inset: 0; width: 100%; height: 100%; cursor: inherit; z-index: 5; background: none; }
+  #triphint { position: fixed; z-index: 6; left: 0; right: 0; bottom: 26px; margin: auto; width: fit-content; max-width: 92vw; padding: 8px 16px;
+              border-radius: 99px; background: rgba(0, 0, 0, 0.55); text-align: center; opacity: 0; transition: opacity 0.6s; pointer-events: none; }
+  #triphint.there { opacity: 1; }
+  .panel, #labels { transition: opacity 0.5s; }
+  .tripping .panel, .tripping #labels { opacity: 0; pointer-events: none; }
+  #problem { z-index: 9; inset: 0; margin: auto; width: min(80vw, 420px); height: fit-content; padding: 18px 20px; }
+  @media (max-width: 760px) {
+    #alike, #legend, #volume { display: none; }
+    #player { grid-template-columns: 52px minmax(0, 1fr) auto auto; }
+    #time { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body>
+<canvas tabindex="0" aria-label="Map of your songs. Use the search box for a list."></canvas>
+<div id="labels" aria-hidden="true"></div>
+
+<div id="find" class="panel">
+  <div id="maps" role="radiogroup" aria-label="What brings songs together" hidden>
+    <button role="radio" data-map="sound">By sound</button><button role="radio" data-map="lyrics">By lyrics</button>
+  </div>
+  <form role="search">
+    <input id="search" type="search" placeholder="Find a song or artist" aria-label="Find a song or artist" autocomplete="off">
+    <select id="genre" ></select>
+  </form>
+  <ul id="results" class="list" hidden></ul>
+  <p id="more" class="note" hidden></p>
+</div>
+
+<div id="alike" class="panel" hidden><h2></h2><ul class="list"></ul></div>
+
+<div id="legend" class="panel low">
+  <div class="ramp"></div>
+  <div class="ends"><span>Warm, deep sound</span><span>Bright, sharp</span></div>
+  <p>Bigger: you play it more</p>
+  <p>Drag to look, scroll or W A S D to fly,<br>click a star to play it, T to step inside</p>
+</div>
+
+<div id="player" class="panel" hidden>
+  <img id="cover" alt="">
+  <button id="title" title="Fly back to this song"><b></b><i></i></button>
+  <div class="keys">
+    <button id="play" aria-label="Pause"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
+    <button id="next" aria-label="Next: the closest song you haven't heard yet" title="Next: the closest song you haven't heard yet"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM16.5 5H19v14h-2.5z"/></svg></button>
+  </div>
+  <div id="time"><span id="now">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the song"><span id="length"></span></div>
+  <button id="inside" title="A full-screen trip made by the song (T)">Step inside</button>
+  <input id="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
+</div>
+<div id="tip" class="panel" hidden><b></b><span></span></div>
+<div id="problem" class="panel" role="alert" hidden></div>
+<audio></audio>
+
+<script type="module">
+  import { createTrip } from './trip.js';
+  const $ = s => document.querySelector(s);
+  const canvas = $('canvas'), audio = $('audio'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+  const fail = text => { $('#problem').textContent = text; $('#problem').hidden = false; throw new Error(text); };
+  if (!gl) fail("This browser can't draw the map: it needs WebGL 2.");
+  const guest = +new URLSearchParams(location.search).get('inside');   // from musiclib's player: the song to step inside
+  let visiting = guest > 0;                          // and on leaving, back to it
+  const map = await fetch(guest ? `map.json?with=${guest}` : 'map.json').then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .catch(() => fail('The map could not be loaded. Is musiclib still open?'));
+  const songs = map.songs, N = songs.length;
+  const GROW = Math.max(1, Math.cbrt(N / 500)), SIZE = 12 * GROW;       // more songs get more space, not less room each
+  const by = s => s.artist || 'Unknown artist';
+
+  // ---- Stars -------------------------------------------------------------------------------------------------------
+  const rgb = name => { const c = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+                        return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255); };
+  const [warm, mid, cool] = ['--warm', '--mid', '--cool'].map(rgb);
+  const space = rgb('--space');
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const at = new Float32Array(N * 3), colour = new Float32Array(N * 3), size = new Float32Array(N);
+  const lit = new Float32Array(N), wanted = new Float32Array(N).fill(1);       // how bright each star is, and is to become; 1: can be chosen
+  songs.forEach((s, i) => {
+    at.set(map.maps.sound.at[i].map(v => v * SIZE), i * 3);
+    colour.set(s.bright < 0.5 ? mix(warm, mid, s.bright * 2) : mix(mid, cool, s.bright * 2 - 1), i * 3);
+    size[i] = 0.16 + 0.05 * Math.min(4, Math.log2(1 + s.plays));
+  });
+
+  const program = (vertex, fragment) => {
+    const p = gl.createProgram();
+    for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(kind);
+      gl.shaderSource(shader, '#version 300 es\nprecision highp float;\n' + text);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(shader));
+      gl.attachShader(p, shader);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(p));
+    const slots = { use: () => gl.useProgram(p) };
+    for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) {
+      const { name } = gl.getActiveUniform(p, i);
+      slots[name] = gl.getUniformLocation(p, name);
+    }
+    return slots;
+  };
+  const view = `uniform vec3 eye, right, up, ahead; uniform float zoom, aspect;
+    vec4 seen(vec3 p) { vec3 v = p - eye; float z = dot(v, ahead);
+      return vec4(dot(v, right) * zoom / aspect, dot(v, up) * zoom, 0.0, z); }`;
+  const stars = program(`${view}
+    layout(location=0) in vec3 p; layout(location=1) in vec3 c; layout(location=2) in float s; layout(location=3) in float l;
+    uniform float height, beat, dot_, grow_; uniform int playing, over; out vec3 tint; out float bright;
+    void main() {
+      gl_Position = seen(p); float z = gl_Position.w;
+      float grow = gl_VertexID == playing ? 1.7 + beat * 1.3 : gl_VertexID == over ? 1.5 : 1.0;
+      gl_PointSize = clamp(s * grow * height * zoom / max(z, 0.01), 11.0 * dot_ * grow, 230.0 * dot_);
+      if (z < 0.15) gl_Position = vec4(2, 2, 2, 1);
+      tint = c; bright = (gl_VertexID == playing && l > 0.05 ? max(l, 0.9) : l) * clamp(1.25 - z / (46.0 * grow_), 0.28, 1.0) * smoothstep(0.15, 0.8, z);
+    }`, `in vec3 tint; in float bright; out vec4 o;
+    void main() {
+      float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard;
+      float core = smoothstep(0.34, 0.2, d), glow = pow(1.0 - d, 2.6) * 0.5;
+      o = vec4((mix(tint, vec3(1), 0.12) * core + tint * glow * (1.0 - core)) * bright, 1);
+    }`);
+  const lines = program(`${view} layout(location=0) in vec3 p; void main() { gl_Position = seen(p); if (gl_Position.w < 0.05) gl_Position.w = 0.05; }`,
+                        `uniform vec3 ink; out vec4 o; void main() { o = vec4(ink, 1); }`);
+  const buffer = (slot, data, n, use = gl.STATIC_DRAW) => {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, use);
+    gl.enableVertexAttribArray(slot);
+    gl.vertexAttribPointer(slot, n, gl.FLOAT, false, 0, 0);
+    return b;
+  };
+  const starShape = gl.createVertexArray();
+  gl.bindVertexArray(starShape);
+  const atBuffer = buffer(0, at, 3, gl.DYNAMIC_DRAW);
+  buffer(1, colour, 3);
+  buffer(2, size, 1);
+  const litBuffer = buffer(3, lit, 1, gl.DYNAMIC_DRAW);
+  const lineShape = gl.createVertexArray();
+  gl.bindVertexArray(lineShape);
+  const lineBuffer = buffer(0, new Float32Array(6 * 16), 3, gl.DYNAMIC_DRAW);
+  let lineCount = 0;
+
+  // ---- Camera ------------------------------------------------------------------------------------------------------
+  const ZOOM = 1.6, HOME = 17 * GROW, EDGE = 60 * GROW;
+  const eye = [0, 0, HOME], speed = [0, 0, 0], held = new Set();
+  let yaw = 0, pitch = 0, flight = null, drifting = !calm, W, H, dpr, right, up, ahead;
+  const aim = () => {
+    const [s, c, sp, cp] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch)];
+    right = [c, 0, s]; up = [-s * sp, cp, c * sp]; ahead = [s * cp, sp, -c * cp];
+  };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const project = (x, y, z) => {                     // to the screen, in CSS pixels
+    const v = [x - eye[0], y - eye[1], z - eye[2]], depth = dot(v, ahead);
+    return [W / 2 + dot(v, right) * ZOOM / depth * H / 2, H / 2 - dot(v, up) * ZOOM / depth * H / 2, depth];
+  };
+  let which = 'sound', chart = map.maps.sound, glide = null;
+  const place = i => chart.at[i]?.map(v => v * SIZE);         // where it belongs on this map, also while it is still on its way
+  function flyTo(i, stop = 3.2) {
+    const to = place(i);
+    if (!to) return;
+    const way = to.map((v, k) => v - eye[k]), far = Math.hypot(...way) || 1, unit = far < 0.3 ? [...ahead] : way.map(v => v / far);
+    const turn = Math.atan2(unit[0], -unit[2]) - yaw;
+    drifting = false;
+    speed.fill(0);
+    flight = { start: performance.now(), takes: calm ? 0 : 900 + Math.min(1100, far * 60 / GROW), from: [...eye], to: to.map((v, k) => v - unit[k] * stop),
+               yaw, turn: Math.atan2(Math.sin(turn), Math.cos(turn)), pitch, tilt: Math.asin(Math.max(-1, Math.min(1, unit[1]))) - pitch };
+  }
+  const flyHome = () => {
+    drifting = false;
+    speed.fill(0);
+    flight = { start: performance.now(), takes: calm ? 0 : 1600, from: [...eye], to: [0, 0, HOME], yaw, turn: -Math.atan2(Math.sin(yaw), Math.cos(yaw)), pitch, tilt: -pitch };
+  };
+  function move(now, dt) {
+    if (flight) {
+      const t = flight.takes ? Math.min(1, (now - flight.start) / flight.takes) : 1, e = t * t * (3 - 2 * t), look = Math.min(1, e * 1.6);
+      for (let k = 0; k < 3; k++) eye[k] = flight.from[k] + (flight.to[k] - flight.from[k]) * e;
+      yaw = flight.yaw + flight.turn * look;
+      pitch = flight.pitch + flight.tilt * look;
+      if (t === 1) flight = null;
+    } else if (drifting) {
+      yaw -= dt * 0.045;
+      eye[0] = -Math.sin(yaw) * HOME; eye[1] = 0; eye[2] = Math.cos(yaw) * HOME;
+    }
+    aim();
+    const push = [0, 0, 0], add = (v, k) => v.forEach((x, i) => push[i] += x * k);
+    if (held.has('KeyW') || held.has('ArrowUp')) add(ahead, 1);
+    if (held.has('KeyS') || held.has('ArrowDown')) add(ahead, -1);
+    if (held.has('KeyD') || held.has('ArrowRight')) add(right, 1);
+    if (held.has('KeyA') || held.has('ArrowLeft')) add(right, -1);
+    const slow = Math.exp(-dt * 3.5);
+    for (let k = 0; k < 3; k++) {
+      speed[k] = speed[k] * slow + push[k] * dt * 26 * GROW;
+      eye[k] = Math.max(-EDGE, Math.min(EDGE, eye[k] + speed[k] * dt));
+    }
+  }
+  const takeOver = () => { drifting = false; flight = null; };
+
+  // ---- Playing -----------------------------------------------------------------------------------------------------
+  const PLAY = 'M7 4.5l13 7.5-13 7.5z', PAUSE = 'M6.5 5h4v14h-4zM13.5 5h4v14h-4z';
+  let playing = -1, over = -1, sound, levels, beat = 0;
+  const heard = new Set();
+  const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const row = (i, go) => {
+    const item = document.createElement('li'), button = document.createElement('button');
+    const b = document.createElement('b'), s = document.createElement('i');
+    b.textContent = songs[i].title;
+    s.textContent = [by(songs[i]), songs[i].year].filter(Boolean).join(' · ');
+    button.append(b, s);
+    button.onclick = () => go(i);
+    item.append(button);
+    return item;
+  };
+  function play(i) {
+    playing = i;
+    heard.add(i);
+    const s = songs[i];
+    audio.src = `audio/${s.id}`;
+    audio.play().catch(e => { if (e.name === 'NotSupportedError') $('#title i').textContent = "This file can't be played"; });
+    if (!sound) {                                    // needs a click first, so not at the start
+      sound = new AudioContext();
+      const meter = sound.createAnalyser();
+      meter.fftSize = 512;
+      levels = { meter, data: new Uint8Array(meter.frequencyBinCount) };
+      sound.createMediaElementSource(audio).connect(meter).connect(sound.destination);
+    }
+    sound.resume();
+    $('#title b').textContent = s.title;
+    $('#title i').textContent = by(s);
+    $('#cover').src = `cover/${s.id}`;
+    $('#cover').style.visibility = '';
+    $('#length').textContent = clock(s.duration);
+    document.title = `${s.title} – ${by(s)}`;
+    $('#player').hidden = $('#alike').hidden = false;
+    $('#legend').classList.remove('low');
+    relate();
+    flyTo(i);
+    trip.song(s);
+  }
+  function relate() {                                // the closest songs, as a list and as lines
+    if (playing < 0) return;
+    const near = chart.near[playing] || [], here = place(playing);
+    $('#alike h2').textContent = !here ? 'No lyrics are saved for this song, so it is only on the sound map.' : which === 'sound' ? 'Sounds like this' : 'Similar lyrics';
+    $('#alike ul').replaceChildren(...near.map(n => row(n, start)));
+    const ends = near.flatMap(n => [...here, ...place(n)]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ends), gl.DYNAMIC_DRAW);
+    lineCount = glide ? 0 : ends.length / 3;
+  }
+  const start = i => { play(i); canvas.focus({ preventScroll: true }); };
+  function next() {                                  // a walk through the map: always on to the closest song not heard yet
+    const here = playing < 0 ? [0, 0, 0] : place(playing) || eye;
+    const free = i => !heard.has(i) && wanted[i] === 1;
+    let best = chart.near[playing]?.find(free);
+    if (best === undefined) {
+      let least = Infinity;
+      for (let i = 0; i < N; i++) if (free(i)) {
+        const p = place(i), d = Math.hypot(p[0] - here[0], p[1] - here[1], p[2] - here[2]);
+        if (d < least) { least = d; best = i; }
+      }
+    }
+    if (best === undefined && heard.size > 1) { heard.clear(); heard.add(playing); return next(); }
+    if (best !== undefined) play(best);
+  }
+  const toggle = () => { if (playing < 0) next(); else audio.paused ? audio.play() : audio.pause(); };
+  const showState = () => {
+    $('#play path').setAttribute('d', audio.paused ? PLAY : PAUSE);
+    $('#play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+  };
+  audio.onplay = () => { showState(); tell('playing'); };        // one player at a time: musiclib's own one stops
+  audio.onpause = showState;
+  audio.onended = next;
+  // musiclib keeps the count of what you listen to: a song counts after half a minute, or half of it if it is shorter.
+  const tell = what => fetch(what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', keepalive: true }).catch(() => {});
+  let listened = 0, before = 0, counted = true;
+  audio.onloadstart = () => { listened = before = 0; counted = false; };
+  const count = length => {
+    const step = audio.currentTime - before;
+    before = audio.currentTime;
+    if (step > 0 && step < 2) listened += step;      // not what you skipped
+    if (counted || !length || listened < Math.min(30, length / 2)) return;
+    counted = true;
+    tell(`heard/${songs[playing].id}`);
+  };
+  const news = new EventSource('events');
+  news.addEventListener('pause', () => audio.pause());
+  news.addEventListener('close', () => { visiting = false; window.close(); });       // another window of the map takes over
+  news.addEventListener('hands', e => trip.news(e.data));
+  news.onopen = () => { $('#problem').hidden = true; };
+  news.onerror = () => {
+    $('#problem').textContent = 'musiclib was closed, so the map has no music any more. Open musiclib, and the map from its Library menu.';
+    $('#problem').hidden = false;
+  };
+  audio.ontimeupdate = () => {
+    const length = isFinite(audio.duration) ? audio.duration : songs[playing]?.duration || 0;
+    $('#now').textContent = clock(audio.currentTime);
+    count(length);
+    if (document.activeElement !== $('#seek') && length) $('#seek').value = 1000 * audio.currentTime / length;
+  };
+  audio.volume = 0.7 ** 2;
+  $('#play').onclick = toggle;
+  $('#next').onclick = next;
+  $('#title').onclick = () => flyTo(playing);
+  $('#cover').onerror = e => e.target.style.visibility = 'hidden';
+  $('#seek').oninput = e => { if (isFinite(audio.duration)) audio.currentTime = audio.duration * e.target.value / 1000; };
+  $('#seek').onchange = e => e.target.blur();
+  $('#volume').oninput = e => audio.volume = (e.target.value / 100) ** 2;
+  showState();
+
+  // ---- Inside the song (trip.js) -------------------------------------------------------------------------------------
+  const trip = createTrip({ audio, map: canvas, calm, meter: () => levels?.meter, home: guest ? 'musiclib' : 'the map', leaving: problem => {
+    if (visiting && !problem) return goBack();
+    if (problem) $('#title i').textContent = problem;
+    if (playing >= 0) flyTo(playing);
+    canvas.focus({ preventScroll: true });
+  } });
+  function stepInside() {
+    if (trip.on) return trip.leave();
+    if (playing < 0) next();
+    if (playing < 0) return;
+    if (audio.paused) audio.play().catch(() => {});
+    canvas.focus({ preventScroll: true });           // or the space bar would press the button again
+    flyTo(playing, 0.25);                            // right into the star
+    trip.enter(songs[playing]);
+  }
+  $('#inside').onclick = stepInside;
+  async function comeIn() {                          // where the player is by now; it pauses when this one starts
+    const now = await fetch('now').then(r => r.json()).catch(() => ({}));
+    const find = id => songs.findIndex(s => s.id === id), i = find(now.id) >= 0 ? find(now.id) : find(guest);
+    if (i < 0) return;
+    play(i);
+    audio.addEventListener('loadedmetadata', () => { if (songs[i].id === now.id) { audio.currentTime = now.at; counted = now.counted; } }, { once: true });
+    try { await audio.play(); } catch (e) {
+      if (e.name !== 'NotAllowedError') return;
+      $('#problem').textContent = 'Click anywhere to step inside.';              // a browser that wants a click before any sound
+      $('#problem').hidden = false;
+      addEventListener('pointerdown', () => { $('#problem').hidden = true; audio.play(); stepInside(); }, { once: true });
+      return;
+    }
+    stepInside();
+  }
+  const handOver = () => { visiting = false; tell(`back/${songs[playing].id}/${Math.round(audio.currentTime * 1000)}/${+!audio.paused}/${+counted}`); };
+  function goBack() {
+    handOver();
+    audio.pause();
+    setTimeout(() => window.close(), 60);
+    setTimeout(() => flyTo(playing), 700);           // still here: a browser that doesn't let a page close itself. Then it is the map
+  }
+  addEventListener('pagehide', () => { if (visiting && trip.on) handOver(); });
+
+  // ---- Finding -----------------------------------------------------------------------------------------------------
+  const plain = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const words = songs.map(s => plain([s.title, s.artist, s.album, s.year, ...s.genres].join(' ')));
+  const byName = songs.map((_, i) => i).sort((a, b) => by(songs[a]).localeCompare(by(songs[b])) || songs[a].title.localeCompare(songs[b].title));
+  const SHOWN = 100;
+  function find() {
+    const typed = plain($('#search').value).split(/\s+/).filter(Boolean);
+    const found = byName.filter(i => wanted[i] === 1 && typed.every(w => words[i].includes(w)));
+    $('#results').replaceChildren(...found.slice(0, SHOWN).map(i => row(i, i => { close(); start(i); })));
+    $('#results').hidden = !found.length;
+    $('#more').hidden = found.length > 0 && found.length <= SHOWN;
+    $('#more').textContent = found.length ? `${found.length - SHOWN} more. Type to narrow it down.` : 'No song on the map matches.';
+  }
+  const close = () => { $('#results').hidden = $('#more').hidden = true; };
+  $('#search').onfocus = $('#search').oninput = find;
+  $('#find form').onsubmit = e => { e.preventDefault(); $('#results button')?.click(); };
+  addEventListener('pointerdown', e => { if (!$('#find').contains(e.target)) close(); });
+  const KINDS = { sound: ['All genres', 'Light up a genre', s => s.genres], lyrics: ['All themes', 'Light up a theme', s => s.about] };
+  function light() {                                 // the stars of this map, and of the chosen genre or theme
+    const chosen = $('#genre').value, kinds = KINDS[which][2];
+    songs.forEach((s, i) => wanted[i] = !chart.at[i] ? 0 : !chosen || kinds(s).includes(chosen) ? 1 : 0.1);
+    close();
+  }
+  $('#genre').onchange = light;
+  function show(name) {
+    which = name;
+    chart = map.maps[name];
+    for (const button of document.querySelectorAll('#maps button')) button.setAttribute('aria-checked', button.dataset.map === name);
+    const [all, label, kinds] = KINDS[name], counts = new Map();
+    songs.forEach((s, i) => { if (chart.at[i]) for (const kind of kinds(s)) counts.set(kind, (counts.get(kind) || 0) + 1); });
+    $('#genre').replaceChildren(new Option(all, ''), ...[...counts].filter(([, n]) => n >= 3).sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([kind, n]) => new Option(`${kind} (${n})`, kind)));
+    $('#genre').setAttribute('aria-label', label);
+    light();
+  }
+  function change(name) {                            // the stars glide from one map to the other
+    if (name === which || !map.maps[name]) return;
+    show(name);
+    glide = { start: performance.now(), takes: calm ? 1 : 2200, from: at.slice() };
+    relate();
+    playing >= 0 && place(playing) ? flyTo(playing) : flyHome();
+  }
+  $('#maps').hidden = !map.maps.lyrics;
+  for (const button of document.querySelectorAll('#maps button')) button.onclick = () => change(button.dataset.map);
+  function settle(now, dt) {
+    if (glide) {
+      const t = Math.min(1, (now - glide.start) / glide.takes), e = t * t * (3 - 2 * t);
+      for (let i = 0; i < N; i++) {
+        const to = chart.at[i];
+        if (to) for (let k = i * 3, j = 0; j < 3; j++, k++) at[k] = glide.from[k] + (to[j] * SIZE - glide.from[k]) * e;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, atBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, at, gl.DYNAMIC_DRAW);
+      if (t === 1) { glide = null; relate(); }
+    }
+    let changed = false;
+    for (let i = 0; i < N; i++) if (lit[i] !== wanted[i]) {
+      const step = (wanted[i] - lit[i]) * Math.min(1, dt * 7);
+      lit[i] = Math.abs(step) < 0.002 ? wanted[i] : lit[i] + step;
+      changed = true;
+    }
+    if (changed) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, litBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, lit, gl.DYNAMIC_DRAW);
+    }
+  }
+  show('sound');
+
+  // ---- Mouse and keys ----------------------------------------------------------------------------------------------
+  let drag = null, mouse = null;
+  const starAt = (x, y) => {                         // the star closest to the pointer, up to 24 pixels away
+    let best = -1, least = 24;
+    for (let i = 0; i < N; i++) {
+      if (wanted[i] < 1) continue;
+      const [sx, sy, depth] = project(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
+      if (depth < 0.3) continue;
+      const d = Math.max(0, Math.hypot(sx - x, sy - y) - size[i] * ZOOM / depth * H * 0.14) + depth * 0.05 / GROW;
+      if (d < least) { least = d; best = i; }
+    }
+    return best;
+  };
+  canvas.onpointerdown = e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointermove = e => {
+    mouse = [e.clientX, e.clientY];
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.moved += Math.abs(dx) + Math.abs(dy);
+    [drag.x, drag.y] = mouse;
+    if (drag.moved < 5) return;
+    takeOver();
+    canvas.classList.add('turning');
+    yaw -= dx * 0.0028;
+    pitch = Math.max(-1.5, Math.min(1.5, pitch + dy * 0.0028));
+  };
+  canvas.onpointerup = e => {
+    const clicked = drag && drag.moved < 5;
+    drag = null;
+    canvas.classList.remove('turning');
+    if (!clicked) return;
+    aim();
+    const i = starAt(e.clientX, e.clientY);
+    if (i >= 0) play(i);
+  };
+  canvas.onpointercancel = () => { drag = null; canvas.classList.remove('turning'); };
+  canvas.onpointerleave = () => { mouse = null; };
+  canvas.addEventListener('wheel', e => {            // fly towards the pointer
+    e.preventDefault();
+    takeOver();
+    const x = (e.clientX - W / 2) / (H / 2) / ZOOM, y = (H / 2 - e.clientY) / (H / 2) / ZOOM, k = -Math.max(-120, Math.min(120, e.deltaY)) * 0.045 * GROW;
+    for (let i = 0; i < 3; i++) speed[i] += (ahead[i] + right[i] * x + up[i] * y) * k;
+  }, { passive: false });
+  const MOVES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+  addEventListener('keydown', e => {
+    if (trip.on) {
+      if (e.code === 'Escape' || e.code === 'KeyT' && !e.repeat) trip.leave();
+      else if (trip.key(e.code, e.shiftKey)) e.preventDefault();
+      else if (e.code === 'Space' && !e.repeat) { toggle(); e.preventDefault(); }
+      else if (e.code === 'KeyN' && !e.repeat) next();
+      return;
+    }
+    if (e.code === 'Escape') { close(); canvas.focus(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, select, button')) return;
+    if (MOVES.includes(e.code)) { takeOver(); held.add(e.code); e.preventDefault(); }
+    if (e.repeat) return;
+    if (e.code === 'Space') { toggle(); e.preventDefault(); }
+    if (e.code === 'KeyN') next();
+    if (e.code === 'KeyT') stepInside();
+    if (e.code === 'KeyF' && playing >= 0) flyTo(playing);
+    if (e.code === 'KeyM') change(which === 'sound' ? 'lyrics' : 'sound');
+    if (e.code === 'Slash') { $('#search').focus(); e.preventDefault(); }
+  });
+  addEventListener('keyup', e => held.delete(e.code));
+  addEventListener('blur', () => held.clear());
+
+  // ---- Names on the map --------------------------------------------------------------------------------------------
+  const tags = (count, kind) => Array.from({ length: count }, () => {
+    const tag = document.createElement('span');
+    tag.className = kind;
+    $('#labels').append(tag);
+    return tag;
+  });
+  const regionTags = tags(Math.max(...Object.values(map.maps).map(m => m.regions.length)), 'region'), songTags = tags(14, 'song');
+  const wide = new Map();                            // the width of a name, measured once
+  function put(tag, text, x, y, opacity, high, taken) {
+    if (tag.textContent !== text) tag.textContent = text;
+    const key = tag.className + text;
+    if (!wide.has(key)) { tag.style.display = ''; wide.set(key, tag.offsetWidth); }
+    const w = wide.get(key), box = [x - w / 2 - 6, y - 2, x + w / 2 + 6, y + high];
+    if (box[0] < 4 || box[2] > W - 4 || taken.some(o => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1])) return false;
+    taken.push(box);
+    tag.style.display = '';
+    tag.style.opacity = opacity;
+    tag.style.transform = `translate(${Math.round(x - w / 2)}px, ${Math.round(y)}px)`;
+    return true;
+  }
+  function name() {
+    const taken = [...document.querySelectorAll('.panel:not([hidden]):not(#tip)')].map(p => { const r = p.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; });
+    const near = [];
+    for (let i = 0; i < N; i++) {
+      if (wanted[i] < 1) continue;
+      const [x, y, depth] = project(at[i * 3], at[i * 3 + 1], at[i * 3 + 2]);
+      if (depth > 0.6 && depth < 8 && x > 0 && x < W && y > 0 && y < H) near.push([i === playing ? 0 : depth, i, x, y, depth]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    let used = 0;
+    for (const [, i, x, y, depth] of near) {
+      if (used === songTags.length) break;
+      const below = Math.max(9, size[i] * ZOOM / depth * H * (i === playing ? 0.32 : 0.14) + 6);
+      if (put(songTags[used], songs[i].title, x, y + below, Math.min(1, (8 - depth) / 2.5), 16, taken)) used++;
+    }
+    for (const tag of songTags.slice(used)) tag.style.display = 'none';
+    for (const tag of regionTags.slice(glide ? 0 : chart.regions.length)) tag.style.display = 'none';
+    if (!glide) chart.regions.map((r, k) => [project(...r.at.map(v => v * SIZE)), r, regionTags[k]]).sort((a, b) => a[0][2] - b[0][2])
+      .forEach(([[x, y, depth], r, tag]) => {
+        if (depth < 3 || !put(tag, r.name, x, y - 10, Math.max(0.35, Math.min(1, 1.35 - depth / (45 * GROW), (depth - 3) / 4)), 22, taken)) tag.style.display = 'none';
+      });
+  }
+  function point() {
+    over = mouse && !drag ? starAt(...mouse) : -1;
+    canvas.classList.toggle('over', over >= 0);
+    const tip = $('#tip');
+    tip.hidden = over < 0;
+    if (over < 0) return;
+    const s = songs[over];
+    tip.firstChild.textContent = s.title;
+    const kind = which === 'lyrics' ? s.about[0] && `maybe about ${s.about[0]}` : s.genres[0] && (s.guessed ? `sounds like ${s.genres[0]}` : s.genres[0]);
+    tip.lastChild.textContent = [by(s), s.year, kind].filter(Boolean).join(' · ');
+    tip.style.left = Math.min(mouse[0] + 16, W - tip.offsetWidth - 8) + 'px';
+    tip.style.top = Math.min(mouse[1] + 16, H - tip.offsetHeight - 8) + 'px';
+  }
+
+  // ---- Every frame -------------------------------------------------------------------------------------------------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (trip.deep) {                                 // the map rests while it can't be seen
+      trip.frame(dt);
+      requestAnimationFrame(frame);
+      return;
+    }
+    W = innerWidth; H = innerHeight; dpr = Math.min(2, devicePixelRatio);
+    const w = Math.round(W * dpr), h = Math.round(H * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    move(now, dt);
+    settle(now, dt);
+    if (levels && !audio.paused) {
+      levels.meter.getByteFrequencyData(levels.data);
+      const bass = (levels.data[1] + levels.data[2] + levels.data[3]) / 765;
+      beat += ((calm ? 0.3 : bass ** 3) - beat) * 0.35;
+    } else beat *= 0.9;
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(...space, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    const look = p => {
+      p.use();
+      for (const [k, v] of Object.entries({ eye, right, up, ahead })) gl.uniform3fv(p[k], v);
+      gl.uniform1f(p.zoom, ZOOM); gl.uniform1f(p.aspect, W / H);
+    };
+    if (lineCount) {
+      look(lines);
+      gl.uniform3f(lines.ink, 0.16, 0.19, 0.25);
+      gl.bindVertexArray(lineShape);
+      gl.drawArrays(gl.LINES, 0, lineCount);
+    }
+    look(stars);
+    gl.uniform1f(stars.height, h); gl.uniform1f(stars.beat, beat); gl.uniform1f(stars.dot_, dpr); gl.uniform1f(stars.grow_, GROW);
+    gl.uniform1i(stars.playing, playing); gl.uniform1i(stars.over, over);
+    gl.bindVertexArray(starShape);
+    gl.drawArrays(gl.POINTS, 0, N);
+    name();
+    point();
+    trip.frame(dt);                                  // after the map, whose picture it starts from
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  if (guest) requestAnimationFrame(comeIn);
+</script>
+</body>
+</html>

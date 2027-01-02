@@ -23,6 +23,53 @@ def _songs_named(lib, texts):
     return ids, unknown
 
 
+def _map(args, lib):
+    """`musiclib map`: make it with --update, else show it and stay, because the page gets its music from here."""
+    from .songmap import parts, server, work
+
+    made = parts.folder(lib.path) / "map.json"
+    if args.update:
+        if not parts.has_ffmpeg():
+            print("the map needs ffmpeg on the PATH")
+            return 1
+        size = parts.to_fetch(lib.path, args.lyrics)
+        if size:
+            print(f"The map needs about {max(1, round(size / 1e6))} MB of packages and models.\n{parts.LICENCES}")
+            if not args.yes and input("Download them? [y/N] ").strip().lower() not in ("y", "yes"):
+                return 1
+
+        def count(done, total):
+            if done == total or done % max(1, total // 20) == 0:
+                print(f"  {done} of {total}", flush=True)
+
+        try:
+            parts.install_packages(args.lyrics)
+            parts.fetch(lib.path, parts.uses(args.lyrics))
+            last = "afresh" if args.afresh else "place"
+            for stage in ("hear", "read", last) if args.lyrics else ("hear", last):
+                print(work.STAGES[stage])
+                songs = work.run(lib.path, stage, count)
+        except (RuntimeError, OSError) as exc:
+            print(exc)
+            return 1
+        if songs <= 0:
+            print(f"the map needs at least 20 songs with a file, and there are {-songs}")
+            return 1
+        print(f"the map is ready, with {songs} songs; `musiclib map` shows it")
+        return 0
+    if not made.is_file():
+        print("there is no map yet; `musiclib map --update` makes it")
+        return 1
+    shown = server.MapServer(lib.path, made)
+    print(f"The map is at {shown.address}. It has music until you press Ctrl+C here.")
+    server.open_window(shown.address, parts.folder(lib.path) / "browser")
+    try:
+        shown.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def _song_args(s, verb):
     s.add_argument("songs", nargs="*", metavar="SONG", help=f'songs to {verb}, written "Artist - Title"')
     s.add_argument("--from", dest="from_query", metavar="QUERY",
@@ -148,6 +195,11 @@ def build_parser():
     s.add_argument("--full", action="store_true", help="also top artists and most played")
     s.add_argument("--html", metavar="FILE", help="write the dashboard (charts) to an HTML file")
     s.add_argument("--open", action="store_true", help="with --html: open it in the browser")
+    s = sub.add_parser("map", help="a map of your songs, by sound and by lyrics, in a window of its own")
+    s.add_argument("--update", action="store_true", help="make the map, or add the songs that are new")
+    s.add_argument("--lyrics", action="store_true", help="with --update: also the map by what the lyrics are about")
+    s.add_argument("--afresh", action="store_true", help="with --update: arrange the whole map again, not only the new songs")
+    s.add_argument("--yes", action="store_true", help="with --update: download what it needs without asking")
     s = sub.add_parser("history", help="what you listened to, newest first")
     s.add_argument("-n", type=int, default=30, help="how many plays to show (default 30, 0 = all)")
     s.add_argument("--days", type=float, metavar="N", help="only the last N days")
@@ -473,6 +525,8 @@ def _run(args, lib):
         else:
             for k, v in lib.stats().items():
                 print(f"{k}: {v}")
+    elif c == "map":
+        return _map(args, lib)
     elif c == "smart-save":
         from . import smart
 
