@@ -448,15 +448,6 @@ class Player:
             self.paused = False
             self.on_change(self.current, "playing")
 
-    @property
-    def counted(self):
-        """Has this listen been counted already?"""
-        return self._counted
-
-    @counted.setter
-    def counted(self, yes):
-        self._counted = bool(yes)
-
     def toggle(self):
         if self.current is None:
             return False

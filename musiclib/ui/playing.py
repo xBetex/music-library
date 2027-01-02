@@ -86,6 +86,7 @@ class Playing:
         tooltip(words, "The lyrics of the song playing (Ctrl+L)", self)
         inside = ttk.Button(extra, text="✦ Inside", width=8, style="Side.TButton", command=self.step_inside)
         inside.pack(side="left", padx=(4, 0))
+        inside.bind("<Button-3>", self._inside_menu)
 
         def fit(event):  # in a small window there is only room for the star, and for a shorter volume
             wide = event.width > 1130
@@ -93,7 +94,7 @@ class Playing:
             tk.Canvas.configure(self.vol, width=100 if wide else 56)
 
         row.bind("<Configure>", fit)
-        tooltip(inside, "Step inside the song playing: a full-screen world that moves with it (Ctrl+I). Esc comes back", self)
+        tooltip(inside, "Step inside the song playing: a world that moves with it (Ctrl+I).\nRight-click: in a small window", self)
         mini = ttk.Button(extra, text="Mini", width=5, style="Side.TButton", command=self.open_mini)
         mini.pack(side="left", padx=(4, 0))
         tooltip(mini, "The mini player, in place of this window (Ctrl+M)", self)
@@ -110,11 +111,15 @@ class Playing:
         self.mute_btn.configure(text=MUTED if on else SOUND)
         self._taskbar_follow()
         self._mini_follow()
+        if self._map_server is not None:
+            self._map_server.tell_now()
 
     def _volume_moved(self, value):
         self.player.set_volume(float(value))
         if self.player.muted:
             self._set_muted(False)  # whoever moves the volume wants to hear it
+        if self._map_server is not None:
+            self._map_server.tell_now()
 
     def _fill_device_menu(self):
         """Rebuilt each time it opens, so a device plugged in meanwhile shows up."""

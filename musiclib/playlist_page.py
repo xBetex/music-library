@@ -305,6 +305,7 @@ class PlaylistsPage:
         m.add_command(label="Open in the song list", accelerator="Enter", command=lambda: app.open_playlist_page_item(r))
         m.add_command(label="Play", command=lambda: app.play_playlist(r))
         m.add_command(label="Add to queue", command=lambda: app.play_playlist(r, "last"))
+        m.add_command(label="Show on the map", command=lambda: app.show_list_on_map(name, r["kind"] == "smart"))
         m.add_separator()
         m.add_command(label="Download missing songs..." if r["missing"] else "Nothing to download",
                       state="normal" if r["missing"] else "disabled", command=lambda: app.download_page_item(r))

@@ -393,6 +393,7 @@ class App(Desktop, SidePanel, DragDrop, MainArea, Playlists, Playing, Sharing, T
         m.add_separator()
         m.add_command(label="Lyrics of the song playing", accelerator="Ctrl+L", command=self.toggle_lyrics)
         m.add_command(label="Step inside the song playing", accelerator="Ctrl+I", command=self.step_inside)
+        m.add_command(label="Step inside, in a small window", accelerator="Ctrl+Shift+I", command=lambda: self.step_inside(True))
         m.add_command(label="Mini player", accelerator="Ctrl+M", command=self.open_mini)
         m.add_checkbutton(label="Keep the mini player on top of other windows", variable=self.mini_on_top,
                           command=self._toggle_mini_on_top)

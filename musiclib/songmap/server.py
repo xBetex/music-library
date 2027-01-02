@@ -1,8 +1,9 @@
 """Shows the map in a browser window and plays the songs in it. Only this computer can reach it, and no website can.
 
-The page plays the songs itself, because it needs their sound for what it draws. So that there is still one player and
-one history, it tells musiclib when it starts (the other player then pauses) and when a listen counts. Opened from the
-player (/?inside=ID), it goes on with the song where the player is, and on leaving it says where it was: /back."""
+With musiclib open there is one player, musiclib's own, with its volume, sound device and queue. The page plays the same
+file without a sound, because it needs it for what it draws, and keeps in step: /now says where the player is, /events
+when something changes, and what you do on the page goes to the player through /do. From the command line there is no
+player: the page then is one, and says when a listen counts."""
 import json
 import os
 import queue
@@ -29,6 +30,39 @@ RULES = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eva
          "img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:")
 MORE = WEB / "visitors"  # videos that come with this copy of musiclib, if there are any
 STILL_THERE = 10  # seconds between signs of life to a page
+SIGN = " \u00b7 inside"  # how the title of the small window ends: how it is found, to keep it on top
+MOST_SAID = 1 << 14  # bytes the page may send at once
+MOST_SONGS = 200  # of those: songs to play
+
+
+def song_of(row):
+    """A song of the library as map.json has it, for one that has no place there."""
+    return {"id": row["id"], "artist": row["artist"] or "", "title": row["title"], "album": row["album"] or "",
+            "year": None, "genres": [row["genre"]] if row["genre"] else [], "guessed": False,
+            "duration": round(row["duration"] or 0), "favourite": bool(row["favourite"]), "plays": row["play_count"] or 0,
+            "bright": 0.5, "about": []}
+
+
+def wish_of(said):
+    """What the page wants the player to do, checked: {"do": ...} and what belongs to it. ValueError if it makes no sense."""
+    wish = json.loads(said)
+    do = wish.get("do") if isinstance(wish, dict) else None
+    if do in ("toggle", "next", "mute", "front", "pin"):
+        return {"do": do}
+    if do in ("seek", "volume"):
+        to = float(wish["to"])
+        if not 0 <= to < 1e6:
+            raise ValueError(to)
+        return {"do": do, "to": min(to, 1.0) if do == "volume" else to}
+    if do == "place":  # where the small window is, and how large
+        spot = [int(v) for v in wish["spot"]]
+        if len(spot) == 4 and all(abs(v) < 20000 for v in spot) and min(spot[2:]) >= 100:
+            return {"do": do, "spot": spot}
+    if do == "play":
+        ids = [i for i in wish["ids"][:MOST_SONGS] if type(i) is int]
+        if ids:
+            return {"do": do, "ids": ids}
+    raise ValueError(do)
 
 
 def videos_in(folder):
@@ -57,16 +91,15 @@ class MapServer(ThreadingHTTPServer):
     allow_reuse_address = False  # on Windows, True would let two programs share the port
     daemon_threads = True
 
-    def __init__(self, db_path, map_file, on_playing=lambda: None, on_heard=None, port=PORT, now=dict, on_back=None):
-        """on_heard(track id) counts a listen; without it, the server writes it to the library itself. now(): what the
-        player plays, {"id", "at" (seconds), "counted"}. on_back(the same and "playing"): the page gives it back."""
+    def __init__(self, db_path, map_file, port=PORT, now=dict, on_wish=lambda wish: None):
+        """now(): what the player does, {"player": True, "id", "at" (seconds), "playing", "volume", "muted", "song"}; empty
+        without one. on_wish(what wish_of() gives): what was done on the page."""
         try:
             super().__init__(("127.0.0.1", port), _Request)
         except OSError:  # taken, by another library's map for one
             super().__init__(("127.0.0.1", 0), _Request)
-        self.db_path, self.map_file, self.on_playing = str(db_path), Path(map_file), on_playing
-        self.on_heard = on_heard or self._write_play
-        self.now, self.on_back = now, on_back or (lambda song: None)
+        self.db_path, self.map_file = str(db_path), Path(map_file)
+        self.now, self.on_wish = now, on_wish
         self._pages, self._lock, self._fetching = set(), threading.Lock(), threading.Lock()
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -81,9 +114,10 @@ class MapServer(ThreadingHTTPServer):
         self.shutdown()
         self.server_close()
 
-    def pause_page(self):
-        """musiclib's own player started: the map's stops."""
-        self.tell_pages("pause")
+    def tell_now(self):
+        """The player does something else."""
+        if self._pages:
+            self.tell_pages("now", json.dumps(self.now()))
 
     def tell_pages(self, what, more=""):
         with self._lock:
@@ -129,16 +163,14 @@ class MapServer(ThreadingHTTPServer):
         finally:
             lib.close()
         if r is not None and all(s["id"] != track_id for s in made["songs"]):
-            made["songs"].append({"id": r["id"], "artist": r["artist"] or "", "title": r["title"], "album": r["album"] or "",
-                                  "year": None, "genres": [r["genre"]] if r["genre"] else [], "guessed": False,
-                                  "duration": round(r["duration"] or 0), "favourite": bool(r["favourite"]),
-                                  "plays": r["play_count"] or 0, "bright": 0.5, "about": []})
+            made["songs"].append(song_of(r))
             for name, one in made["maps"].items():
                 one["at"].append([0.0, 0.0, 0.0] if name == "sound" else None)
                 one["near"].append([] if name == "sound" else None)
         return made
 
-    def _write_play(self, track_id):
+    def heard(self, track_id):
+        """A listen counts. Only without a player: musiclib's counts its own."""
         lib = Library(self.db_path)
         try:
             lib.record_play(track_id)
@@ -218,19 +250,18 @@ class _Request(BaseHTTPRequestHandler):
     def do_POST(self):
         self.close_connection = True  # whatever is not read must not be taken for the next request
         size = self.headers.get("Content-Length") or ""
-        if size.isdecimal():  # closing with some of it unread, Windows may cut the answer off
-            self.rfile.read(min(int(size), 4096))
+        # closing with some of it unread, Windows may cut the answer off
+        said = self.rfile.read(min(int(size), MOST_SAID)) if size.isdecimal() else b""
         if not self._from_our_page() or self.headers.get("Content-Type") != "application/json":
             return self.send_error(403)
         match = re.fullmatch(r"/heard/(\d{1,15})", self.path)
-        back = re.fullmatch(r"/back/(\d{1,15})/(\d{1,9})/([01])/([01])", self.path)
-        if self.path == "/playing":
-            self.server.on_playing()
+        if self.path == "/do":
+            try:
+                self.server.on_wish(wish_of(said))
+            except (ValueError, KeyError, TypeError):
+                return self.send_error(400)
         elif match:
-            self.server.on_heard(int(match[1]))
-        elif back:
-            self.server.on_back({"id": int(back[1]), "at": int(back[2]) / 1000, "playing": back[3] == "1",
-                                 "counted": back[4] == "1"})
+            self.server.heard(int(match[1]))
         elif self.path == "/get-hands":
             self.server.fetch_hands()
         else:
@@ -305,8 +336,8 @@ class _Request(BaseHTTPRequestHandler):
         pass
 
 
-def window_command(address, profile, whole_screen=False):
-    """Opens the map in a window of its own, with settings of its own. An everyday browser can be set to draw without
+def window_command(address, profile, whole_screen=False, small=None):
+    """`small`: where a small window is to be and how large, (x, y, width, height). Opens the map in a window of its own, with settings of its own. An everyday browser can be set to draw without
     the graphics card, and then the map crawls; and nothing in that browser should have to change. None without Chrome
     or Edge: the map then opens in the usual browser."""
     for name, place in (("chrome", r"Google\Chrome\Application\chrome.exe"),
@@ -314,18 +345,57 @@ def window_command(address, profile, whole_screen=False):
         for root in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData"):
             browser = Path(os.environ.get(root) or ".") / place
             if os.environ.get(root) and browser.is_file():
-                return [str(browser), f"--app={address}", f"--user-data-dir={Path(profile) / name}",
-                        "--start-fullscreen" if whole_screen else "--start-maximized", "--no-first-run",
+                own = Path(profile) / (f"{name}-small" if small else name)  # they do not get in each other's way
+                size = ["--start-fullscreen" if whole_screen else "--start-maximized"] if not small else \
+                    ["--window-position={},{}".format(*small[:2]), "--window-size={},{}".format(*small[2:])]
+                return [str(browser), f"--app={address}", f"--user-data-dir={own}", *size, "--no-first-run",
                         "--no-default-browser-check",
                         "--autoplay-policy=no-user-gesture-required"]  # the click was in musiclib's window
     return None
 
 
-def open_window(address, profile, whole_screen=False):
-    command = window_command(address, profile, whole_screen) if os.name == "nt" else None
+def open_window(address, profile, whole_screen=False, small=None):
+    command = window_command(address, profile, whole_screen, small) if os.name == "nt" else None
     if command:
         subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         import webbrowser
 
         webbrowser.open(address)
+
+
+def small_window():
+    """The small window, by the sign in its title; None if there is none."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    found, each = [], ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def look(window, _):
+        name, title = ctypes.create_unicode_buffer(32), ctypes.create_unicode_buffer(512)
+        user32.GetClassNameW(wintypes.HWND(window), name, 32)
+        user32.GetWindowTextW(wintypes.HWND(window), title, 512)
+        if name.value.startswith("Chrome_WidgetWin") and title.value.endswith(SIGN):
+            found.append(window)
+        return not found
+
+    user32.EnumWindows(each(look), 0)
+    return found[0] if found else None
+
+
+def keep_on_top(on, patience=12.0):
+    """Have the small window stay on top of the others, or not; while it is opening, wait for it. False without one."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    end = time.monotonic() + patience
+    while (window := small_window()) is None:
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.2)
+    place = ctypes.WinDLL("user32").SetWindowPos
+    place.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+    return bool(place(window, wintypes.HWND(-1 if on else -2), 0, 0, 0, 0, 0x0013))  # same place and size, and not in front

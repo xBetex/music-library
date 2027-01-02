@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.10.1 (January 2027). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.11.0 (January 2027). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -74,7 +74,7 @@ Environment variables: `MUSICLIB_DB`, `MUSICLIB_FPCALC`, `MUSICLIB_DISCORD_WEBHO
 
 **Share:** export `.m3u`, copy links, post a playlist to a Discord channel through a webhook, show the song playing on Discord (opt-in), a statistics page in HTML.
 
-**Map (optional):** a page with the songs as stars, by sound and by what the lyrics are about; a click plays one and the closest ones follow. A box there takes a link or "Artist - Title" and downloads it, gets its lyrics and puts it on the map. In a browser window: the map in 3D, and a full-screen world made by the song that plays, which takes the song over from the player and gives it back.
+**Map (optional):** a page with the songs as stars, by sound and by what the lyrics are about; a click plays one and the closest ones follow. A box there takes a link or "Artist - Title" and downloads it, gets its lyrics and puts it on the map. In a browser window: the map in 3D, and a full-screen world made by the song that plays, which follows the player.
 
 ### Commands
 ```
@@ -217,8 +217,9 @@ The search box reads smart terms with `smart.split_search`, which forgives what 
 - While the map on its page is turned, it is drawn at half the width and height (`_move`, `_rest`).
 - The models are checked by SHA256. The sound model is CC BY-NC-SA 4.0: never put it into the repository or a release.
 - Several background tasks in a row go through `_go_through` in `ui/get_music.py`. A step that returns None was cancelled, and nothing follows. Everything a path will do online is named in its one question (`_ask_path`).
-- *Inside*: the window opens at `/?inside=<id>`, asks `/now` where the player is, and on leaving posts `/back/<id>/<ms>/<playing>/<counted>`; `_take_back` goes on from there. `/map.json?with=<id>` has the song also if it has no place on the map.
-- The page plays the songs itself, because it draws from their sound. `POST /playing` pauses musiclib's player, `/heard/<id>` counts a listen, and the page gets `pause` through `/events`. The server listens on 127.0.0.1 only and refuses other websites.
+- **One player**: with the app open, the browser pages make no sound. They play the same file through a gain of 0, because they draw from it, and keep in step with the app's player (`follow` in `index.html`, usually within 20 ms): `GET /now` says where it is, the event `now` comes when it changes (`tell_now`), and what is done on a page goes to `POST /do` -> `wish_of` -> `_map_says`. Only `musiclib map` on the command line has no player: `now()` is empty there, and the page plays and counts by itself.
+- *Inside* opens at `/?inside=<id>`, in a small window with `&small` (`keep_on_top` finds that window by `SIGN`, the end of its title). `/map.json?with=<id>` has the song also if it has no place on the map.
+- The server listens on 127.0.0.1 only and refuses other websites.
 - The pages may connect to musiclib's server only (`RULES` in `server.py`, a Content-Security-Policy). That also stops MediaPipe, which would report its use to Google. Keep it.
 - Hands: `web/hands.js` opens a camera (only after `H`, and off when you leave), `web/handworker.js` finds the hands in a worker. No picture leaves the page.
 - Transparent videos in `map/visitors` beside the library drift by; musiclib itself brings none. Never add the author's cat to the repository or a release: it is made from a 3D model under a "Personal Use License".

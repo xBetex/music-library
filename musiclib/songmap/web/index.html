@@ -46,7 +46,7 @@
   #alike { right: 16px; top: 16px; width: 250px; }
   #alike h2 { margin: 0; padding: 11px 12px 3px; font-size: 12px; font-weight: 600; color: var(--quiet); }
 
-  #player { left: 16px; right: 16px; bottom: 16px; display: grid; grid-template-columns: 52px minmax(120px, 260px) auto 1fr auto auto; gap: 14px;
+  #player { left: 16px; right: 16px; bottom: 16px; display: grid; grid-template-columns: 52px minmax(120px, 260px) auto 1fr auto auto auto; gap: 14px;
             align-items: center; padding: 9px 14px 9px 9px; }
   #cover { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; background: rgba(255, 255, 255, 0.07); }
   #title b, #title i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
@@ -58,7 +58,15 @@
   #time { min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
   input[type=range] { accent-color: var(--accent); }
   #seek { flex: 1; min-width: 60px; }
-  #volume { width: 84px; }
+  .volume { width: 84px; }
+  .round { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; }
+  .round:hover { background: rgba(255, 255, 255, 0.1); }
+  .round svg { width: 20px; height: 20px; fill: currentColor; }
+  #tripbar { z-index: 7; left: 0; right: 0; bottom: 22px; margin: auto; width: fit-content; display: flex; align-items: center; gap: 4px; padding: 5px 14px 5px 7px;
+             border-radius: 99px; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+  #tripbar .volume { width: 120px; margin: 0 6px; }
+  #tripbar.there { opacity: 1; pointer-events: auto; }
+  #tripbar .pin[aria-pressed=true] { color: var(--accent); }
   #inside { padding: 7px 13px; border: 1px solid var(--line); border-radius: 99px; white-space: nowrap; }
   #inside:hover { background: rgba(255, 255, 255, 0.1); }
 
@@ -68,14 +76,14 @@
   #legend .ends { display: flex; justify-content: space-between; }
   #legend p { margin: 6px 0 0; }
   #trip { position: fixed; inset: 0; width: 100%; height: 100%; cursor: inherit; z-index: 5; background: none; }
-  #triphint { position: fixed; z-index: 6; left: 0; right: 0; bottom: 26px; margin: auto; width: fit-content; max-width: 92vw; padding: 8px 16px;
+  #triphint { position: fixed; z-index: 6; left: 0; right: 0; bottom: 84px; margin: auto; width: fit-content; max-width: 92vw; padding: 8px 16px;
               border-radius: 99px; background: rgba(0, 0, 0, 0.55); text-align: center; opacity: 0; transition: opacity 0.6s; pointer-events: none; }
   #triphint.there { opacity: 1; }
   .panel, #labels { transition: opacity 0.5s; }
   .tripping .panel, .tripping #labels { opacity: 0; pointer-events: none; }
   #problem { z-index: 9; inset: 0; margin: auto; width: min(80vw, 420px); height: fit-content; padding: 18px 20px; }
   @media (max-width: 760px) {
-    #alike, #legend, #volume { display: none; }
+    #alike, #legend, #volume, #player .mute { display: none; }
     #player { grid-template-columns: 52px minmax(0, 1fr) auto auto; }
     #time { grid-column: 1 / -1; }
   }
@@ -115,7 +123,15 @@
   </div>
   <div id="time"><span id="now">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the song"><span id="length"></span></div>
   <button id="inside" title="A full-screen trip made by the song (T)">Step inside</button>
-  <input id="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
+  <button class="mute round" title="Mute (V)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
+  <input id="volume" class="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
+</div>
+<div id="tripbar" class="panel" hidden>
+  <button class="toggle round" title="Pause (Space)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
+  <button class="on round" title="Next (N)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM16.5 5H19v14h-2.5z"/></svg></button>
+  <button class="mute round" title="Mute (M)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
+  <input class="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
+  <button class="pin round" title="Keep it on top of other windows" aria-label="Keep it on top" hidden><svg viewBox="0 0 24 24"><path d="M8 3h8v2l-1.5 1v5l2.5 3v2h-4.2v5l-.8 1-.8-1v-5H7v-2l2.500-3V6L8 5z"/></svg></button>
 </div>
 <div id="tip" class="panel" hidden><b></b><span></span></div>
 <div id="problem" class="panel" role="alert" hidden></div>
@@ -128,8 +144,14 @@
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
   const fail = text => { $('#problem').textContent = text; $('#problem').hidden = false; throw new Error(text); };
   if (!gl) fail("This browser can't draw the map: it needs WebGL 2.");
-  const guest = +new URLSearchParams(location.search).get('inside');   // from musiclib's player: the song to step inside
+  const asked = new URLSearchParams(location.search);
+  const guest = +asked.get('inside');                // from musiclib's player: the song to step inside
+  const small = asked.has('small');                  // and not in the whole screen, but in a small window
   let visiting = guest > 0;                          // and on leaving, back to it
+  // musiclib's player, if it has one here: it makes the sound, and this page only follows it (see Playing).
+  let boss = await fetch('now').then(r => r.json()).catch(() => ({}));
+  const led = !!boss.player;
+  boss.got = performance.now();
   const map = await fetch(guest ? `map.json?with=${guest}` : 'map.json').then(r => r.ok ? r.json() : Promise.reject(r.status))
     .catch(() => fail('The map could not be loaded. Is musiclib still open?'));
   const songs = map.songs, N = songs.length;
@@ -264,6 +286,8 @@
 
   // ---- Playing -----------------------------------------------------------------------------------------------------
   const PLAY = 'M7 4.5l13 7.5-13 7.5z', PAUSE = 'M6.5 5h4v14h-4zM13.5 5h4v14h-4z';
+  const SPEAKER = 'M3 9h4l5-4.5v15L7 15H3z', LOUD = SPEAKER + 'M14.5 8.2a5 5 0 0 1 0 7.6l-1-1.2a3.4 3.4 0 0 0 0-5.2zM17 5.3a9 9 0 0 1 0 13.4l-1-1.2a7.4 7.4 0 0 0 0-11z';
+  const SILENT = SPEAKER + 'M14.6 9.6l1.1-1.1 2.3 2.3 2.3-2.3 1.1 1.1-2.3 2.4 2.3 2.4-1.1 1.1-2.3-2.3-2.3 2.3-1.1-1.1 2.3-2.4z';
   let playing = -1, over = -1, sound, levels, beat = 0;
   const heard = new Set();
   const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -277,18 +301,35 @@
     item.append(button);
     return item;
   };
-  function play(i) {
+  let waiting = false;
+  let song = null;                                   // the one playing; it may have no star, and playing is -1 then
+  function play(i) {                                 // you chose a star, or the walk did
+    if (led) return wish({ do: 'play', ids: [i, ...walk(i)].map(k => songs[k].id) });
+    load(songs[i], i);
+    begin();
+  }
+  function begin() {
+    return audio.play().catch(e => {
+      if (e.name === 'NotSupportedError') $('#title i').textContent = led ? '' : "This file can't be played";
+      if (e.name !== 'NotAllowedError' || waiting) return;
+      waiting = true;                                // for a click, which some browsers want before any sound
+      $('#problem').textContent = 'Click anywhere to go on.';
+      $('#problem').hidden = false;
+      addEventListener('pointerdown', () => { $('#problem').hidden = true; waiting = false; sound.resume(); led ? follow() : audio.play(); }, { once: true });
+    });
+  }
+  function load(s, i) {
     playing = i;
-    heard.add(i);
-    const s = songs[i];
+    song = s;
+    if (i >= 0) heard.add(i);
     audio.src = `audio/${s.id}`;
-    audio.play().catch(e => { if (e.name === 'NotSupportedError') $('#title i').textContent = "This file can't be played"; });
     if (!sound) {                                    // needs a click first, so not at the start
       sound = new AudioContext();
-      const meter = sound.createAnalyser();
+      const meter = sound.createAnalyser(), out = sound.createGain();
       meter.fftSize = 512;
+      out.gain.value = led ? 0 : 1;                  // what follows musiclib is not heard: it only says how the song sounds
       levels = { meter, data: new Uint8Array(meter.frequencyBinCount) };
-      sound.createMediaElementSource(audio).connect(meter).connect(sound.destination);
+      sound.createMediaElementSource(audio).connect(meter).connect(out).connect(sound.destination);
     }
     sound.resume();
     $('#title b').textContent = s.title;
@@ -296,15 +337,16 @@
     $('#cover').src = `cover/${s.id}`;
     $('#cover').style.visibility = '';
     $('#length').textContent = clock(s.duration);
-    document.title = `${s.title} – ${by(s)}`;
+    document.title = `${s.title} – ${by(s)}${small ? ' · inside' : ''}`;       // server.py knows the small window by that
     $('#player').hidden = $('#alike').hidden = false;
     $('#legend').classList.remove('low');
     relate();
-    flyTo(i);
+    if (i >= 0) flyTo(i);
     trip.song(s);
   }
   function relate() {                                // the closest songs, as a list and as lines
-    if (playing < 0) return;
+    $('#alike').hidden = playing < 0;
+    if (playing < 0) { lineCount = 0; return; }
     const near = chart.near[playing] || [], here = place(playing);
     $('#alike h2').textContent = !here ? 'No lyrics are saved for this song, so it is only on the sound map.' : which === 'sound' ? 'Sounds like this' : 'Similar lyrics';
     $('#alike ul').replaceChildren(...near.map(n => row(n, start)));
@@ -314,10 +356,9 @@
     lineCount = glide ? 0 : ends.length / 3;
   }
   const start = i => { play(i); canvas.focus({ preventScroll: true }); };
-  function next() {                                  // a walk through the map: always on to the closest song not heard yet
-    const here = playing < 0 ? [0, 0, 0] : place(playing) || eye;
-    const free = i => !heard.has(i) && wanted[i] === 1;
-    let best = chart.near[playing]?.find(free);
+  function closest(from, been) {                     // of the stars lit up, the closest one not heard yet
+    const here = from < 0 ? [0, 0, 0] : place(from) || eye, free = i => !been.has(i) && wanted[i] === 1;
+    let best = chart.near[from]?.find(free);
     if (best === undefined) {
       let least = Infinity;
       for (let i = 0; i < N; i++) if (free(i)) {
@@ -325,56 +366,140 @@
         if (d < least) { least = d; best = i; }
       }
     }
-    if (best === undefined && heard.size > 1) { heard.clear(); heard.add(playing); return next(); }
+    return best;
+  }
+  function walk(from, most = 100) {                  // through the map: always on to the closest song
+    const been = new Set([from]), way = [];
+    for (let i = from; way.length < most && (i = closest(i, been)) !== undefined;) { been.add(i); way.push(i); }
+    return way;
+  }
+  function next() {
+    if (led && song) return wish({ do: 'next' });
+    let best = closest(playing, heard);
+    if (best === undefined && heard.size > 1) { heard.clear(); heard.add(playing); best = closest(playing, heard); }
     if (best !== undefined) play(best);
   }
-  const toggle = () => { if (playing < 0) next(); else audio.paused ? audio.play() : audio.pause(); };
-  const showState = () => {
-    $('#play path').setAttribute('d', audio.paused ? PLAY : PAUSE);
-    $('#play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+  const toggle = () => {
+    if (!song) next();
+    else if (led) wish({ do: 'toggle' });
+    else audio.paused ? audio.play() : audio.pause();
   };
-  audio.onplay = () => { showState(); tell('playing'); };        // one player at a time: musiclib's own one stops
-  audio.onpause = showState;
-  audio.onended = next;
-  // musiclib keeps the count of what you listen to: a song counts after half a minute, or half of it if it is shorter.
-  const tell = what => fetch(what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', keepalive: true }).catch(() => {});
+  const showState = () => {
+    for (const button of document.querySelectorAll('#play, #tripbar .toggle')) {
+      button.querySelector('path').setAttribute('d', audio.paused ? PLAY : PAUSE);
+      button.setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+    }
+  };
+  audio.onplay = audio.onpause = showState;
+  audio.onended = () => { if (!led) next(); };
+  const tell = (what, more = {}) => fetch(what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(more), keepalive: true }).catch(() => {});
+
+  // Following musiclib's player: the same song at the same moment, without a sound.
+  const wish = what => tell('do', what);
+  const there = () => boss.at + (boss.playing ? (performance.now() - boss.got) / 1000 : 0);       // where the player is by now
+  function hear(now, got = performance.now()) {      // what the player says of itself
+    boss = { ...now, got };
+    showVolume();
+    if (!boss.id) { audio.pause(); return; }
+    if (boss.id !== song?.id) {
+      const i = songs.findIndex(s => s.id === boss.id);
+      load(i >= 0 ? songs[i] : boss.song, i);
+    }
+    follow();
+  }
+  function follow() {
+    if (!boss.playing && !audio.paused) audio.pause();
+    if (boss.playing && audio.paused && !audio.ended && !waiting) begin();
+    if (!audio.readyState) return;                   // it comes back here once it knows the song's length
+    const off = audio.currentTime - there();
+    if (Math.abs(off) > (boss.playing ? 0.25 : 0.05)) {
+      audio.playbackRate = 1;
+      audio.currentTime = Math.max(0, there() + (boss.playing ? 0.03 : 0));      // it takes a moment to get there
+    } else audio.playbackRate = Math.abs(off) < 0.008 ? 1 : Math.max(0.94, Math.min(1.06, 1 - off / 2));       // nobody hears that
+  }
+  if (led) {
+    audio.preservesPitch = false;                    // which costs nothing then
+    audio.onloadedmetadata = follow;
+    setInterval(() => song && follow(), 400);
+    setInterval(async () => {
+      const sent = performance.now(), now = await fetch('now').then(r => r.json()).catch(() => null);
+      if (now?.player) hear(now, (sent + performance.now()) / 2);
+    }, 2000);
+  }
+  // Without it the page counts what you listen to: a song counts after half a minute, or half of it if it is shorter.
   let listened = 0, before = 0, counted = true;
   audio.onloadstart = () => { listened = before = 0; counted = false; };
   const count = length => {
     const step = audio.currentTime - before;
     before = audio.currentTime;
     if (step > 0 && step < 2) listened += step;      // not what you skipped
-    if (counted || !length || listened < Math.min(30, length / 2)) return;
+    if (led || counted || !length || listened < Math.min(30, length / 2)) return;
     counted = true;
-    tell(`heard/${songs[playing].id}`);
+    tell(`heard/${song.id}`);
   };
   const news = new EventSource('events');
-  news.addEventListener('pause', () => audio.pause());
+  news.addEventListener('now', e => hear(JSON.parse(e.data)));
   news.addEventListener('close', () => { visiting = false; window.close(); });       // another window of the map takes over
   news.addEventListener('hands', e => trip.news(e.data));
   news.onopen = () => { $('#problem').hidden = true; };
   news.onerror = () => {
+    if (led) audio.pause();
     $('#problem').textContent = 'musiclib was closed, so the map has no music any more. Open musiclib, and the map from its Library menu.';
     $('#problem').hidden = false;
   };
   audio.ontimeupdate = () => {
-    const length = isFinite(audio.duration) ? audio.duration : songs[playing]?.duration || 0;
+    const length = isFinite(audio.duration) ? audio.duration : song?.duration || 0;
     $('#now').textContent = clock(audio.currentTime);
     count(length);
     if (document.activeElement !== $('#seek') && length) $('#seek').value = 1000 * audio.currentTime / length;
   };
-  audio.volume = 0.7 ** 2;
+  // ---- How loud ----
+  let loud = { volume: 0.7, muted: false }, sliding = 0;
+  function showVolume() {
+    const pin = $('#tripbar .pin');
+    pin.hidden = !small || typeof boss.pin !== 'boolean';
+    pin.setAttribute('aria-pressed', !!boss.pin);
+    if (led && !sliding) loud = { volume: boss.volume, muted: boss.muted };
+    if (!led) { audio.volume = loud.volume ** 2; audio.muted = loud.muted; }
+    for (const slider of document.querySelectorAll('.volume')) slider.value = Math.round(loud.volume * 100);
+    for (const button of document.querySelectorAll('.mute')) {
+      button.setAttribute('aria-label', loud.muted ? 'Sound on' : 'Mute');
+      button.querySelector('path').setAttribute('d', loud.muted || !loud.volume ? SILENT : LOUD);
+    }
+  }
+  function setVolume(to) {
+    loud = { volume: Math.max(0, Math.min(1, to)), muted: false };
+    if (led) {
+      clearTimeout(sliding);                         // what musiclib said a moment ago must not pull the slider back
+      sliding = setTimeout(() => sliding = 0, 700);
+      wish({ do: 'volume', to: loud.volume });
+    }
+    showVolume();
+  }
+  function mute() {
+    loud.muted = !loud.muted;
+    if (led) wish({ do: 'mute' });
+    showVolume();
+  }
   $('#play').onclick = toggle;
   $('#next').onclick = next;
   $('#title').onclick = () => flyTo(playing);
   $('#cover').onerror = e => e.target.style.visibility = 'hidden';
-  $('#seek').oninput = e => { if (isFinite(audio.duration)) audio.currentTime = audio.duration * e.target.value / 1000; };
-  $('#seek').onchange = e => e.target.blur();
-  $('#volume').oninput = e => audio.volume = (e.target.value / 100) ** 2;
+  $('#seek').oninput = e => { if (!led && isFinite(audio.duration)) audio.currentTime = audio.duration * e.target.value / 1000; };
+  $('#seek').onchange = e => {
+    if (led && isFinite(audio.duration)) wish({ do: 'seek', to: audio.duration * e.target.value / 1000 });
+    e.target.blur();
+  };
+  for (const slider of document.querySelectorAll('.volume')) {
+    slider.oninput = e => setVolume(e.target.value / 100);
+    slider.onchange = e => e.target.blur();
+  }
+  for (const button of document.querySelectorAll('.mute')) button.onclick = () => { mute(); button.blur(); };
   showState();
+  showVolume();
 
   // ---- Inside the song (trip.js) -------------------------------------------------------------------------------------
-  const trip = createTrip({ audio, map: canvas, calm, meter: () => levels?.meter, home: guest ? 'musiclib' : 'the map', leaving: problem => {
+  const trip = createTrip({ audio, map: canvas, calm, meter: () => levels?.meter, home: guest ? 'musiclib' : 'the map', small, leaving: problem => {
     if (visiting && !problem) return goBack();
     if (problem) $('#title i').textContent = problem;
     if (playing >= 0) flyTo(playing);
@@ -382,37 +507,48 @@
   } });
   function stepInside() {
     if (trip.on) return trip.leave();
-    if (playing < 0) next();
-    if (playing < 0) return;
-    if (audio.paused) audio.play().catch(() => {});
+    if (!song) next();
+    if (!song) return;                               // musiclib starts one: press it again
+    if (audio.paused && !led) audio.play().catch(() => {});
     canvas.focus({ preventScroll: true });           // or the space bar would press the button again
-    flyTo(playing, 0.25);                            // right into the star
-    trip.enter(songs[playing]);
+    if (playing >= 0) flyTo(playing, 0.25);          // right into the star
+    trip.enter(song);
   }
   $('#inside').onclick = stepInside;
-  async function comeIn() {                          // where the player is by now; it pauses when this one starts
-    const now = await fetch('now').then(r => r.json()).catch(() => ({}));
-    const find = id => songs.findIndex(s => s.id === id), i = find(now.id) >= 0 ? find(now.id) : find(guest);
-    if (i < 0) return;
-    play(i);
-    audio.addEventListener('loadedmetadata', () => { if (songs[i].id === now.id) { audio.currentTime = now.at; counted = now.counted; } }, { once: true });
-    try { await audio.play(); } catch (e) {
-      if (e.name !== 'NotAllowedError') return;
-      $('#problem').textContent = 'Click anywhere to step inside.';              // a browser that wants a click before any sound
-      $('#problem').hidden = false;
-      addEventListener('pointerdown', () => { $('#problem').hidden = true; audio.play(); stepInside(); }, { once: true });
-      return;
-    }
-    stepInside();
+  // The bar with the volume: there while the mouse moves, and a little longer.
+  const bar = $('#tripbar'), handy = (go, button) => button.onclick = () => { go(); button.blur(); };
+  let fading;
+  function showBar(seconds = 3) {
+    if (!trip.on) return;
+    bar.hidden = false;
+    requestAnimationFrame(() => bar.classList.add('there'));
+    clearTimeout(fading);
+    fading = setTimeout(() => { bar.matches(':hover') ? showBar() : bar.classList.remove('there'); }, seconds * 1000);
   }
-  const handOver = () => { visiting = false; tell(`back/${songs[playing].id}/${Math.round(audio.currentTime * 1000)}/${+!audio.paused}/${+counted}`); };
-  function goBack() {
-    handOver();
-    audio.pause();
+  addEventListener('mousemove', e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) showBar(); });
+  handy(toggle, $('#tripbar .toggle'));
+  handy(next, $('#tripbar .on'));
+  handy(() => wish({ do: 'pin' }), $('#tripbar .pin'));
+  function louder(by) {
+    setVolume(loud.volume + by);
+    trip.say(`Volume ${Math.round(loud.volume * 100)} %`, 1.5);
+  }
+  addEventListener('wheel', e => { if (trip.on && e.deltaY) louder(e.deltaY < 0 ? 0.05 : -0.05); }, { passive: true });
+  if (small && led) {                                // musiclib opens it there the next time
+    const spot = () => [screenX, screenY, outerWidth, outerHeight].map(Math.round);
+    let last = spot().join();
+    setInterval(() => {
+      if (document.fullscreenElement || document.hidden || spot().join() === last) return;
+      last = spot().join();
+      wish({ do: 'place', spot: spot() });
+    }, 1000);
+  }
+  function goBack() {                                // the song just plays on: it was musiclib's all the time
+    visiting = false;
+    if (!small) wish({ do: 'front' });
     setTimeout(() => window.close(), 60);
     setTimeout(() => flyTo(playing), 700);           // still here: a browser that doesn't let a page close itself. Then it is the map
   }
-  addEventListener('pagehide', () => { if (visiting && trip.on) handOver(); });
 
   // ---- Finding -----------------------------------------------------------------------------------------------------
   const plain = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -528,7 +664,9 @@
   const MOVES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   addEventListener('keydown', e => {
     if (trip.on) {
+      if (e.code === 'Escape' && document.fullscreenElement && small) return;       // the browser makes it small again
       if (e.code === 'Escape' || e.code === 'KeyT' && !e.repeat) trip.leave();
+      else if (e.code === 'KeyM' && !e.repeat) { mute(); trip.say(loud.muted ? 'Muted' : 'Sound on', 1.5); }
       else if (trip.key(e.code, e.shiftKey)) e.preventDefault();
       else if (e.code === 'Space' && !e.repeat) { toggle(); e.preventDefault(); }
       else if (e.code === 'KeyN' && !e.repeat) next();
@@ -541,6 +679,7 @@
     if (e.code === 'Space') { toggle(); e.preventDefault(); }
     if (e.code === 'KeyN') next();
     if (e.code === 'KeyT') stepInside();
+    if (e.code === 'KeyV') mute();
     if (e.code === 'KeyF' && playing >= 0) flyTo(playing);
     if (e.code === 'KeyM') change(which === 'sound' ? 'lyrics' : 'sound');
     if (e.code === 'Slash') { $('#search').focus(); e.preventDefault(); }
@@ -652,7 +791,12 @@
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  if (guest) requestAnimationFrame(comeIn);
+  if (led) requestAnimationFrame(() => {             // where the player is by now
+    hear(boss, boss.got);
+    if (guest) stepInside();
+    const sought = songs.findIndex(s => s.id === +asked.get('at'));             // the star pointed out in musiclib
+    if (sought >= 0) flyTo(sought);
+  });
 </script>
 </body>
 </html>

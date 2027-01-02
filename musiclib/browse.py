@@ -317,6 +317,7 @@ class BrowsePage:
         m.add_command(label="Play", command=lambda: app.play_groups(self.kind, keys))
         m.add_command(label="Play next", command=lambda: app.play_groups(self.kind, keys, "next"))
         m.add_command(label="Add to queue", command=lambda: app.play_groups(self.kind, keys, "last"))
+        m.add_command(label="Show on the map", command=lambda: app.show_groups_on_map(self.kind, keys))
         m.add_separator()
         m.add_command(label="Edit details of its songs..." if len(keys) == 1 else "Edit details of their songs...",
                       accelerator="Ctrl+E", command=lambda: app.edit_group_details(self.kind, keys))

@@ -1,2 +1,2 @@
 """musiclib — one local music library: import, dedupe, find/download missing tracks, random pick."""
-__version__ = "0.10.1"
+__version__ = "0.11.0"

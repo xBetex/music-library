@@ -224,7 +224,7 @@ The *Lyrics* tab on the right shows the words of the song playing. The *Lyrics* 
 | `Ctrl+D` | add the selected songs (or the one playing) to your favourites, or remove them |
 | `Ctrl+E` | edit the details of the selected songs, or of the highlighted albums' or folder's |
 | `Ctrl+L` | the lyrics of the song playing |
-| `Ctrl+I` | step inside the song playing; `Esc` comes back |
+| `Ctrl+I` | step inside the song playing; `Esc` comes back. With `Shift`, in a small window |
 | `Ctrl+M` | the mini player, and back |
 | Media player key | opens musiclib, or brings its window back, once *Player > The keyboard's media player key opens musiclib* is ticked (Windows) |
 | Media keys | play/pause, next, previous and stop (which pauses) while musiclib plays, whatever program has focus (Windows) |
@@ -254,12 +254,16 @@ by itself too.
   and type in *Find a star* to light some up.
 - *Full screen* opens the map in 3D, in a window of its own: drag to look around, scroll or `W A S D` to fly, `N` for the next song, `M` for the other
   map, `/` to search, `T` to step inside the song.
-- *✦ Inside* in the player bar (or `Ctrl+I`) steps inside the song playing: it goes on from the same second in a full-screen world that moves with its
+- **Finding a song**: right-click a song, a playlist, an album or a folder and choose *Show on the map*. The map turns to the song, or lights up all
+  their stars until you press *Show all stars*. With *Follow* ticked, it also turns to each song that starts.
+- *✦ Inside* in the player bar (or `Ctrl+I`) steps inside the song playing: it plays on, in a full-screen world that moves with its
   beats, with the lyrics floating through it if they have times. It also works for songs that are not on the map. `1` to `6` choose a
-  world, the up and down arrows make it stranger or calmer, `N` goes on to the closest song, and `Esc` brings the song back to the player. `H` turns on your webcam and lets your hands steer: move them to pull the
+  world, the up and down arrows make it stranger or calmer, `N` goes on to the closest song, and `Esc` brings you back. Scroll changes the volume, `M` mutes, and moving the mouse shows a bar with the controls: it is musiclib that plays, with its own volume and sound device. `H` turns on your webcam and lets your hands steer: move them to pull the
   space along, make a fist to hold it, spread both to open it (`Shift+H` for another camera; 22 MB more the first time, after a question). The pictures
   are only looked at on your computer, and never kept. It moves a lot. It is made to never flash, but if it makes you unwell,
   leave it.
+- Right-click *✦ Inside* (or press `Ctrl+Shift+I`) for the same in a small window, to keep beside what you are doing. The pin keeps it on top of other
+  windows, a double click fills the screen, and it remembers its place and size.
 - Cats of your own can drift by, without weight. *Library > Your own cats inside a song* opens the folder for them (`map/visitors` beside your library):
   put transparent videos (`.webm`) there, and it says how many can be used. `C` calls one, and so does a word of its name in the lyrics.
 - Updating the map only listens to songs it has not heard yet, and puts them beside the songs they are most like, in a few seconds. The other stars

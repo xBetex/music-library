@@ -240,7 +240,7 @@ const SHOW = LOOK + `
   }`;
 
 // ---- The trip --------------------------------------------------------------------------------------------------------
-export function createTrip({ audio, meter, map, calm, leaving, home = 'the map' }) {
+export function createTrip({ audio, meter, map, calm, leaving, home = 'the map', small = false }) {
   const canvas = document.createElement('canvas'), hint = document.createElement('p');
   canvas.id = 'trip';
   hint.id = 'triphint';
@@ -682,12 +682,14 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map' 
     clearTimeout(quiet);
     quiet = setTimeout(() => { hint.classList.remove('there'); if (on) document.body.style.cursor = 'none'; }, seconds * 1000);
   }
-  const HELP = 'Esc: back to ' + home + '   ·   1–6: worlds, 0: let the song choose   ·   ↑ ↓: stranger or calmer   ·   H: hands   ·   C: cat   ·   N: next song   ·   Space: pause';
+  const HELP = small ? 'Scroll: volume   ·   Double-click: full screen   ·   Esc: close' :
+    'Esc: back to ' + home + '   ·   Scroll: volume, M: mute   ·   1–6: worlds, 0: let the song choose   ·   ↑ ↓: stranger or calmer   ·   H: hands   ·   C: cat   ·   N: next song   ·   Space: pause';
   const api = {
     get on() { return on; },
     get deep() { return on && visible >= 1 && arriving === 0; },   // nothing of the map is to be seen any more
     frame,
     song: s => { if (on) load(s); },
+    say: tell,
     enter(s) {
       if (on) return;
       if (!gl && !start()) { leaving("This browser can't draw this: it needs WebGL 2 with half-float pictures."); return; }
@@ -704,7 +706,7 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map' 
       canvas.hidden = false;
       canvas.style.opacity = 0;
       document.body.classList.add('tripping');
-      document.documentElement.requestFullscreen?.().catch(() => {});       // it also works in the window
+      if (!small) document.documentElement.requestFullscreen?.().catch(() => {});       // it also works in the window
       fetchCat();
       kitty.next = time + 25 + 15 * Math.random();
       load(s);
@@ -719,6 +721,7 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map' 
       hands.stop();                                  // and the camera goes off
       hint.hidden = true;
       hint.classList.remove('there');
+      document.querySelector('#tripbar')?.classList.remove('there');
       document.body.style.cursor = '';
       document.body.classList.remove('tripping');
       canvas.style.opacity = 0;
@@ -753,6 +756,9 @@ export function createTrip({ audio, meter, map, calm, leaving, home = 'the map' 
     },
   };
   addEventListener('mousemove', e => { if (on && Math.abs(e.movementX) + Math.abs(e.movementY) > 3) tell(HELP, 3); });
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !hands.asking) api.leave(); });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !hands.asking && !small) api.leave(); });
+  canvas.addEventListener('dblclick', () => {
+    if (small) document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {});
+  });
   return api;
 }

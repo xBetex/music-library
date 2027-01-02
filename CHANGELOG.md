@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0 - 2027-01-02
+New
+- **The volume and the other controls inside a song**: scroll to change the volume, `M` mutes, and moving the mouse shows a bar with
+  pause, next and volume. musiclib itself plays the sound now, also in full screen and on the 3D map, so its volume, sound device,
+  queue and media keys always count, and the song plays on as you go in and out.
+- **Step inside a song in a small window** (right-click *✦ Inside*, or `Ctrl+Shift+I`): any size, on top of other windows if you like,
+  beside whatever you are doing. A double click there fills the screen. It remembers its place.
+- **Show on the map**, when you right-click a song, a playlist, an album or a folder: the map turns to the song, or lights up
+  all their stars.
+- **The map follows the music**: it turns to the star of each song that starts (*Follow* switches that off). *Full screen* opens at the
+  song that plays, or at the star you pointed out.
+
 ## 0.10.1 - 2027-01-01
 New
 - **Play similar songs**, when you right-click a song: it plays, and then the 50 songs on your map that sound most like it, the

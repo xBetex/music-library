@@ -85,6 +85,8 @@ class Playlists:
         m.add_command(label="Copy link(s)", command=self.copy_links)
         clicked = next((r for r in rows if str(r["id"]) == iid), rows[0])
         self._add_group_menus(m, clicked)
+        m.add_command(label="Show on the map" if len(rows) == 1 else f"Show {len(rows)} songs on the map",
+                      command=lambda: self.show_on_map(rows))
         self._add_show_file(m, clicked)
         m.add_separator()
         todo = [r for r in rows if not r["local_path"]]

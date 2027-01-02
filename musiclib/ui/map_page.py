@@ -5,6 +5,7 @@ world inside a song and for the full-screen map. The stars are a picture by song
 changes: a page that is only looked at costs nothing."""
 import json
 import math
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -23,6 +24,7 @@ WELCOME = ("Your songs as stars: the ones that sound alike are close together.\n
            "Nothing about\nyour music leaves this computer.")
 COMING = "Your music is on its way, and the map appears here by itself.\nYou can go on listening meanwhile."
 NAMES = 12  # of regions, at most
+GLIDE_S = 0.7  # seconds the map takes to turn to another star
 REST_MS = 150  # without moving: the stars are drawn sharply again
 
 
@@ -91,6 +93,11 @@ class MapPage:
         whole.pack(side="right", padx=(6, 0))
         tooltip(whole, "The map in 3D, in a window of its own: fly through your songs", app)
         ttk.Button(below, text="✦ Step inside", style="Side.TButton", command=app.step_inside).pack(side="right")
+        self.follows = tk.BooleanVar(value=app.lib.get_setting("map_follow") != "0")
+        keep = ttk.Checkbutton(below, text="Follow", variable=self.follows, takefocus=False, command=self._follow_changed)
+        keep.pack(side="right", padx=(0, 10))
+        tooltip(keep, "Turn to the star of the song that plays, each time another one starts", app)
+        self._all = ttk.Button(below, text="Show all stars", style="Side.TButton", command=self.show_all)
         self.says = tk.StringVar()
         self._line = FitLabel(below, self.says, style="Dim.TLabel", anchor="center")
         self._line.pack(side="left", fill="x", expand=True, padx=8)
@@ -99,6 +106,7 @@ class MapPage:
         sky.pack(side="top", fill="both", expand=True)
         self._welcome = ttk.Button(sky, text="Make my map", style="Accent.TButton", command=app.make_map)
         sky.bind("<Configure>", lambda e: self.draw_soon())
+        sky.bind("<Map>", lambda e: self.draw_soon())  # what changed before the page was on screen was not drawn
         sky.bind("<ButtonPress-1>", self._press)
         sky.bind("<B1-Motion>", self._turn)
         sky.bind("<ButtonRelease-1>", self._release)
@@ -111,7 +119,15 @@ class MapPage:
 
     # ---- what the app calls ----
     def focus(self):
+        """The page was opened: point out the song that is selected in the song list."""
         self.sky.focus_set()
+        chosen = self.app.tree.selection()
+        i = self.index.get(int(chosen[0])) if len(chosen) == 1 else None
+        if i is not None and self._ready() and self._there[i]:
+            self._pointed = i
+            if self._followed is None or not self.follows.get():  # else the one that plays has the middle
+                self.go_to(i, glide=False)
+            self.draw_soon()
 
     def restyle(self):
         self._hint()
@@ -123,12 +139,29 @@ class MapPage:
         self.app.detail.set("")
         self.read_map()
         self.show_steps()
+        self._turn_to_playing(glide=False)
         self.draw_soon()
 
     def follow(self):
         """Another song plays, or none."""
         self._say()
+        self._turn_to_playing()
         self.draw_soon()
+
+    def _turn_to_playing(self, glide=True):
+        row = self.app.player.current
+        now = row["id"] if row is not None and row["id"] in self.index else None
+        if now == self._followed:
+            return
+        self._followed = now
+        if now is not None and self.follows.get() and self._ready() and self._there[self.index[now]]:
+            self._pointed = None
+            self.go_to(self.index[now], closer=False, glide=glide)
+
+    def _follow_changed(self):
+        self.app.lib.set_setting("map_follow", "1" if self.follows.get() else "0")
+        self._followed = None
+        self._turn_to_playing()
 
     def on_screen(self):
         return bool(self.frame.winfo_ismapped())
@@ -199,6 +232,7 @@ class MapPage:
         except (OSError, ValueError, KeyError):
             stamp, made, songs, maps = None, {}, [], {}
         self._stamp, self.songs, self.maps, self._over, self._pointed = stamp, songs, maps, None, None
+        self._gliding = None
         self._left_out = frozenset(made.get("left_out", ()))
         self.index = {s["id"]: i for i, s in enumerate(songs)}
         self._words = [fold(f"{s['artist']} {s['title']} {s['album']} {' '.join(s['genres'])}") for s in songs]
@@ -235,12 +269,17 @@ class MapPage:
         if self._ready():
             np, words = _drawing().np, search_words(self.filter.get())
             found = np.array([has_words(w, words) for w in self._words]) if words else self._there
-            self._found = np.flatnonzero(found & self._there) if words else None
+            if self._only:
+                found = found & np.array([s["id"] in self._only[1] for s in self.songs])
+            self._found = np.flatnonzero(found & self._there) if words or self._only else None
             self._lit = np.where(self._there, np.where(found, 1.0, 0.1), 0.0).astype(np.float32)
             self.draw_soon()
         self._say()
 
     _at = _found = _pointed = None
+    _only = None      # (what they are, the ids of the songs to light up): light_up
+    _followed = None  # the song the map turned to last, because it plays
+    _gliding = None   # (since when, from where, to where) while it turns by itself
 
     def _ready(self):
         return bool(self.songs) and self._at is not None
@@ -271,21 +310,59 @@ class MapPage:
         versions = [version_of(s["artist"], s["title"]) for s in self.songs]
         return [self.songs[k]["id"] for k in similar(self.maps["sound"]["near"], versions, i)]
 
-    def go_to(self, i):
-        """Bring a star to the middle."""
-        self.zoom = max(self.zoom, 2.2)
-        self.pan = [0.0, 0.0]
-        w, h = self.sky.winfo_width(), self.sky.winfo_height()
-        x, y, _ = _drawing().project(self._at[i:i + 1], self.yaw, self.pitch, self.zoom, self.pan, w, h)[0]
-        self.pan = [w / 2 - float(x), h / 2 - float(y)]
-        self.draw_soon()
+    def go_to(self, i, closer=True, glide=True):
+        """Turn the map so that a star is in the middle and in front of the others."""
+        x, y, z = (float(v) for v in self._at[i])
+        yaw, pitch = math.atan2(-x, z), math.atan2(y, math.hypot(x, z))
+        turn = math.remainder(yaw - self.yaw, math.tau)  # the short way round
+        to = [self.yaw + turn, pitch, max(self.zoom, 2.2) if closer else self.zoom, 0.0, 0.0]
+        self._gliding = time.monotonic(), [self.yaw, self.pitch, self.zoom, *self.pan], to
+        if glide and self.on_screen():
+            return self._glide()
+        return self._glide(1.0)
+
+    def _glide(self, done=None):
+        if self._gliding is None:  # someone took hold of the map
+            return
+        since, start, to = self._gliding
+        t = min(1.0, (time.monotonic() - since) / GLIDE_S) if done is None else done
+        part = t * t * (3 - 2 * t)
+        self.yaw, self.pitch, self.zoom, *self.pan = (a + (b - a) * part for a, b in zip(start, to))
+        if t < 1:
+            self._move()
+            self.sky.after(15, self._glide)
+        else:
+            self._gliding = None
+            self._rest()
+            self.draw_soon()
 
     def show_song(self, track_id):
         """Point a song out, until something is clicked."""
         i = self.index.get(track_id)
-        if i is not None and self._ready() and self._there[i]:
-            self._pointed = i
-            self.go_to(i)
+        if i is None or not self._ready():
+            return
+        self.show_all()
+        if not self._there[i]:  # it has no lyrics, so it is only on the other map
+            self.which.set("sound")
+            self._other_map()
+        self._pointed = i
+        self.go_to(i)
+
+    def light_up(self, ids, called):
+        """Only these songs stay bright, until you ask for all. `called`: what they are."""
+        self._only, self._pointed = (called, frozenset(ids)), None
+        self._all.pack(side="right", padx=(0, 10))
+        self.filter.set("")
+        self._search()
+        self._gliding = time.monotonic(), [self.yaw, self.pitch, self.zoom, *self.pan], [self.yaw, self.pitch, 1.0, 0.0, 0.0]
+        self._glide()
+
+    def show_all(self):
+        if self._only or self.filter.get():
+            self._only = None
+            self._all.pack_forget()
+            self.filter.set("")
+            self._search()
 
     # ---- drawing ----
     def draw_soon(self):
@@ -379,6 +456,9 @@ class MapPage:
         if not self._ready():
             return self.says.set("")
         row = self.app.player.current
+        if self._only and not self.filter.get():
+            n, of = len(self._found), len(self._only[1])
+            return self.says.set(f"{self._only[0]}: {n:,} star{'' if n == 1 else 's'}" + (f" of {of:,} songs" if of != n else ""))
         if self._found is not None:
             n = len(self._found)
             return self.says.set(f"{n:,} star{'' if n == 1 else 's'} match" + (": Enter plays the first" if n else ""))
@@ -389,6 +469,7 @@ class MapPage:
     # ---- the mouse ----
     def _press(self, e):
         self.sky.focus_set()
+        self._gliding = None
         self._drag = [e.x, e.y, 0]
 
     def _turn(self, e):
@@ -421,6 +502,7 @@ class MapPage:
     def _wheel(self, e, delta):
         if not self._ready():
             return
+        self._gliding = None
         before = self.zoom
         self.zoom = max(0.6, min(14.0, before * 1.2 ** (delta / 120)))
         k, w, h = self.zoom / before, self.sky.winfo_width(), self.sky.winfo_height()

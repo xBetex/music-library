@@ -1,10 +1,13 @@
 """The map of your songs in the app: making it, playing from it, and the browser window for what Tk can't draw (the map in
-3D, and the world inside a song), which takes the song over from the player and gives it back."""
+3D, and the world inside a song). That window follows musiclib's player and steers it, but makes no sound of its own."""
 import os
+import threading
 import time
 import webbrowser
 from tkinter import messagebox
 
+from .. import browse, export
+from .. import player as audio
 from ..songmap import parts, work
 
 TITLE = "Map of your songs"
@@ -24,6 +27,8 @@ class SongMap:
 
     _map_server = None
     _stepped_at = 0.0
+    _map_pin = None      # does the small window stay on top? None where it can't
+    _volume_kept = None  # the call that saves the volume set on the page
 
     def open_map(self):
         """Library > Map of your songs: the Map page, which also makes the map."""
@@ -81,13 +86,8 @@ class SongMap:
         """This song, and then the ones that sound most like it. If it is playing already, it just plays on."""
         ids = self.pages["map"].similar_to(row["id"])
         if ids is None:
-            there = bool(self.pages["map"].songs)
-            if messagebox.askyesno("Play similar songs", (
-                    "This song is not on the map of your songs yet, and that is how musiclib knows what sounds alike."
-                    "\n\nUpdate the map now?" if there else
-                    "musiclib knows what sounds alike from the map of your songs, and there is no map yet.\n\nMake it now?")):
-                self.make_map()
-            return None
+            return self._not_on_map("Play similar songs", "This song is not on the map of your songs yet, and that is how "
+                                    "musiclib knows what sounds alike.")
         rows = [r for r in (self._song_row(i) for i in ids) if r is not None and r["local_path"]]
         if not rows:
             return self.status.set("Nothing on the map sounds like this song.")
@@ -98,30 +98,65 @@ class SongMap:
             return None
         return self.status.set(f"{len(rows)} songs that sound like '{row['title']}' follow it")
 
+    def _not_on_map(self, title, why):
+        """Say so, and offer to change that."""
+        if self.pages["map"].songs:
+            question = f"{why}\n\nUpdate the map now?"
+        else:
+            question = "This needs the map of your songs, and there is no map yet.\n\nMake it now?"
+        if messagebox.askyesno(title, question):
+            self.make_map()
+
+    # ---- finding songs on it ----
+    def show_on_map(self, rows, called=None):
+        """Turn the map to this song; of several, light up their stars. `called`: what they are."""
+        page = self.pages["map"]
+        page.read_map()
+        there = [r["id"] for r in rows if r["id"] in page.index]
+        if not there:
+            return self._not_on_map("Show on the map", (
+                "This song is" if len(rows) == 1 else "None of these songs is") + " on the map yet. It has the songs with a file.")
+        self.set_view("map")
+        if len(rows) == 1 and called is None:
+            return page.show_song(there[0])
+        return page.light_up([r["id"] for r in rows], called or "The songs you chose")
+
+    def show_list_on_map(self, name, smart=None):
+        self.show_on_map(export.playlist_rows(self.lib, name, smart), name)
+
+    def show_groups_on_map(self, kind, keys):
+        """Albums or folders."""
+        groups = {key: browse.songs_of(self.lib, kind, key) for key in keys}
+        rows = {r["id"]: r for songs in groups.values() for r in songs}
+        first = browse.label(kind, keys[0], groups[keys[0]])
+        if kind == "folder":
+            first = os.path.basename(first) or first
+        self.show_on_map(list(rows.values()), first + (f" and {len(keys) - 1} more" if len(keys) > 1 else ""))
+
     # ---- the browser window ----
-    def _map_window(self, query="", whole_screen=False):
+    def _map_window(self, query="", **how):
+        """Open it. `how`: see server.open_window."""
         from ..songmap import server
 
         here = parts.folder(self.db_path)
         if self._map_server is None:
             here.mkdir(exist_ok=True)
-            self._map_server = server.MapServer(
-                self.db_path, here / "map.json", now=self._map_now,
-                on_playing=lambda: self.q.put(("map", "playing", None)),
-                on_heard=lambda track_id: self.q.put(("map", "heard", track_id)),
-                on_back=lambda song: self.q.put(("map", "back", song))).start()
+            self._map_server = server.MapServer(self.db_path, here / "map.json", now=self._map_now,
+                                                on_wish=lambda wish: self.q.put(("map", wish))).start()
+        self._map_pin = self._pinned() if os.name == "nt" else None
         self._map_server.tell_pages("close")  # one window of it is enough
-        server.open_window(self._map_server.address + query, here / "browser", whole_screen)
+        server.open_window(self._map_server.address + query, here / "browser", **how)
 
     def show_big_map(self):
-        """The map in 3D, in a window of its own."""
+        """The map in 3D, in a window of its own, at the star pointed out here, or else the one that plays."""
         if not (parts.folder(self.db_path) / "map.json").is_file():
             return self.make_map()
-        self._map_window()
+        page = self.pages["map"]
+        self._map_window(f"?at={page.songs[page._pointed]['id']}" if page._pointed is not None else "")
         return self.status.set("The map is open in a window of its own. It has music for as long as musiclib runs.")
 
-    def step_inside(self):
-        """Into the world the song playing makes, from where the song is. Esc there comes back here."""
+    def step_inside(self, small=False):
+        """Into the world the song playing makes: over the whole screen, or in a small window. The song just plays on."""
         row = self.player.current
         if row is None:
             return self.status.set("Play a song first, then step inside it.")
@@ -130,17 +165,47 @@ class SongMap:
         if "numpy" in parts.packages_wanted(False):
             if self.busy:
                 return messagebox.showinfo("Busy", "Another task is still running.")
-            if messagebox.askyesno("Step inside", "The song turns into a full-screen world that moves with its beats. To "
+            if messagebox.askyesno("Step inside", "The song turns into a world that moves with its beats. To "
                                    "find them, musiclib needs one more package, numpy "
                                    f"({_mb(parts.PACKAGES['numpy'])}).\n\nGet it now?"):
                 self.run_bg("Installing numpy", lambda lib, job: parts.install_packages(False, ["numpy"]),
-                            lambda _: self.step_inside())
+                            lambda _: self.step_inside(small))
             return None
         if time.monotonic() - self._stepped_at < 3:  # it is opening: the browser takes a moment
             return None
         self._stepped_at = time.monotonic()
+        self.player.resume()
+        if small:
+            self._map_window(f"?inside={row['id']}&small", small=self._small_place())
+            self._pin_inside()
+            return self.status.set("Inside the song, in a small window. A double click there fills the screen.")
         self._map_window(f"?inside={row['id']}", whole_screen=True)
         return self.status.set("Stepping inside the song. Esc brings you back.")
+
+    def _small_place(self):
+        """Where the small window was the last time, and how large."""
+        try:
+            x, y, w, h = (int(v) for v in (self.lib.get_setting("inside_window") or "").split(","))
+            return x, y, w, h
+        except ValueError:
+            return 60, 60, 480, 320
+
+    def _inside_menu(self, event):
+        """The two ways in, from a right click on the button."""
+        m = self._new_menu()
+        m.add_command(label="Step inside, over the whole screen", accelerator="Ctrl+I", command=self.step_inside)
+        m.add_command(label="Step inside, in a small window", accelerator="Ctrl+Shift+I", command=lambda: self.step_inside(True))
+        m.post(event.x_root, event.y_root)
+
+    def _pinned(self):
+        return self.lib.get_setting("inside_on_top", "1") == "1"
+
+    def _pin_inside(self):
+        """Have the small window stay on top of the others, or not. It may still be opening: that is waited for."""
+        from ..songmap import server
+
+        on = self._pinned()
+        threading.Thread(target=lambda: server.keep_on_top(on), daemon=True).start()
 
     def open_visitors(self):
         """Library > Your own cats: the folder for them, in the right place, and what is used of what is in it."""
@@ -163,46 +228,70 @@ class SongMap:
         except OSError as exc:
             messagebox.showerror("Your own cats", f"{folder}\n\n{exc}")
 
-    def _inside_key(self, _event):
-        """Ctrl+I, in any of the windows."""
-        self.step_inside()
+    def _inside_key(self, event):
+        """Ctrl+I, in any of the windows; with Shift, in a small one."""
+        self.step_inside(small=bool(event.state & 0x1))
         return "break"
 
     def _map_now(self):
-        """For the page that takes over, on the server's thread: it only reads the player."""
-        row = self.player.current
-        if row is None:
+        """What the player does, for the pages, mostly on the server's thread: it only reads. Empty without a player:
+        the page plays by itself then."""
+        player = self.player
+        if not audio.available():
             return {}
-        return {"id": row["id"], "at": round(self.player.position(), 2), "counted": self.player.counted}
+        from ..songmap.server import song_of
 
-    def _map_says(self, what, about):
-        """The page started to play, a listen to one of its songs counts, or it gives the song back."""
-        if what == "playing":
-            self.player.pause()
-        elif what == "back":
-            self._take_back(about)
-        else:
-            row = self._song_row(about)
-            if row is not None:
-                self._play_counted(row)
+        row, state = player.current, player.state
+        now = {"player": True, "id": None, "at": 0, "playing": False, "volume": round(player.volume, 3),
+               "muted": player.muted, "pin": self._map_pin}
+        if row is not None:
+            now.update(id=row["id"], at=round(player.position(), 3), playing=state == "playing", song=song_of(row))
+        return now
 
-    def _take_back(self, song):
-        """Go on where the page left: the same song, or the one it had got to."""
+    def _map_says(self, wish):
+        """What was done on the page."""
+        do, player = wish["do"], self.player
+        if do == "toggle":
+            self.toggle_play()
+        elif do == "next":
+            player.next()
+        elif do == "seek":
+            player.seek(wish["to"])
+        elif do == "mute":
+            self.toggle_mute()
+        elif do == "volume":
+            self.vol_var.set(wish["to"])
+            self._volume_moved(wish["to"])
+            if self._volume_kept is not None:
+                self.after_cancel(self._volume_kept)
+            self._volume_kept = self.after(800, self._save_volume)
+        elif do == "front":
+            self.show_window()
+        elif do == "pin":
+            self.lib.set_setting("inside_on_top", "0" if self._pinned() else "1")
+            self._map_pin = self._pinned()
+            self._pin_inside()
+            self._map_follow()
+        elif do == "place":
+            self.lib.set_setting("inside_window", ",".join(str(v) for v in wish["spot"]))
+        elif do == "play":
+            self._play_on_map(wish["ids"])
+
+    def _play_on_map(self, ids):
+        """A star was clicked in the browser: that song, and then the others in this order."""
         now = self.player.current
-        if (now is None or now["id"] != song["id"]) and not self.play_from_map(song["id"]):
-            return
-        self.player.seek(song["at"])
-        self.player.counted = self.player.counted or song["counted"]
-        if song["playing"]:
-            self.player.resume()
+        if now is not None and now["id"] == ids[0] and self.player.position() < 1.5:
+            return  # the second half of a double-click
+        rows = [r for r in (self._song_row(i) for i in ids) if r is not None and r["local_path"]]
+        if rows and rows[0]["id"] == ids[0]:
+            self._start_queue(rows, 0, as_given=True)
         else:
-            self.player.pause()
-        self.show_window()
+            self.status.set("This song has no file any more. Update the map to take it off.")
 
-    def _map_follow(self, state):
-        """musiclib's own player started: the page's pauses. And the Map page shows which star it is."""
-        if self._map_server is not None and state == "playing":
-            self._map_server.pause_page()
+    def _map_follow(self, _state=None):
+        """The player does something else: the pages do too, and the Map page shows which star it is."""
+        if self._map_server is not None:
+            self._map_server.tell_now()
         if self.pages["map"].on_screen():
             self.pages["map"].follow()
 

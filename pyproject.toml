@@ -54,6 +54,9 @@ musiclib = ["assets/*"]
 version = { attr = "musiclib.__version__" }
 
 [tool.pytest.ini_options]
+# pytest would else put a file in the place of the error output. Tcl keeps the number of the file that was there, Windows
+# gives that number to the next file opened, and Tcl's messages ended up in the middle of a test's library.
+addopts = "--capture=sys"
 testpaths = ["tests"]
 markers = ["window: opens a window on the screen, which is slow; added by tests/conftest.py to those with make_app or tk_root"]
 

@@ -333,6 +333,7 @@ class SidePanel:
             m.add_command(label="Play next", command=lambda: self._queue_add(playable, "next"))
             m.add_command(label="Add to queue", command=lambda: self._queue_add(playable, "last"))
         m.add_command(label="Show in the song list", command=lambda: self._show_song(rows[0]))
+        m.add_command(label="Show on the map", command=lambda: self.show_on_map(rows[:1]))
         self._add_show_file(m, self._history_rows[i])
         m.post(event.x_root, event.y_root)
 
@@ -439,6 +440,7 @@ class SidePanel:
             m.post(event.x_root, event.y_root)
             return
         m.add_command(label="Open playlist", command=lambda: self._open_playlist(name))
+        m.add_command(label="Show on the map", command=lambda: self.show_list_on_map(name, False))
         m.add_command(label="Download playlist...", command=lambda: self.download_playlist(name))
         m.add_separator()
         if name in self._pl_manual:

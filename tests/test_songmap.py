@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -384,29 +385,33 @@ def test_websites_are_turned_away(shown):
     assert shown("/heard/1", "POST", "{}", Content_Type="text/plain")[0] == 403
 
 
-def test_the_map_has_one_history_and_one_player_with_musiclib(shown, library):
-    told = []
-    shown.server.on_playing = lambda: told.append("playing")
-    assert shown("/playing", "POST", "{}", Content_Type="application/json")[0] == 200 and told == ["playing"]
-    assert shown("/heard/3", "POST", "{}", Content_Type="application/json")[0] == 200
+def test_the_page_steers_the_player_and_hears_what_it_does(shown, library):
+    json_, wishes, does = {"Content_Type": "application/json"}, [], {"player": True, "id": 2, "at": 31.5, "playing": True}
+    shown.server.on_wish, shown.server.now = wishes.append, lambda: does
+    say = lambda what: shown("/do", "POST", json.dumps(what), **json_)[0]  # noqa: E731
+    assert json.loads(shown("/now")[1]) == does
+    good = [{"do": "toggle"}, {"do": "seek", "to": 12.5}, {"do": "volume", "to": 0.4}, {"do": "play", "ids": [3, 1]},
+            {"do": "place", "spot": [-900, 40, 480, 320]}]
+    assert [say(w) for w in good] == [200] * 5 and wishes == good
+    assert say({"do": "volume", "to": 7}) == 200 and wishes[-1]["to"] == 1.0
+    wishes.clear()
+    for bad in ({"do": "delete"}, {"do": "seek"}, {"do": "seek", "to": -1}, {"do": "seek", "to": float("nan")}, {"do": "play", "ids": []},
+                {"do": "play", "ids": ["1; DROP"]}, {"do": "place", "spot": [0, 0, 5, 5]}, {"do": "place", "spot": [1]}, ["toggle"], 7):
+        assert say(bad) == 400, bad
+    assert shown("/do", "POST", "{", **json_)[0] == 400 and wishes == []
+    assert shown("/heard/3", "POST", "{}", **json_)[0] == 200  # from the command line there is no player that counts
     assert [(r["title"], r["play_count"]) for r in library.history()] == [("Three", 1)]
+
     connection = http.client.HTTPConnection("127.0.0.1", shown.server.server_address[1], timeout=5)
     connection.request("GET", "/events")
     reply = connection.getresponse()
     assert reply.readline() == b": hello\n" and until(lambda: shown.server._pages)
-    shown.server.pause_page()
-    assert [reply.readline() for _ in range(3)][1:] == [b"event: pause\n", b"data: pause\n"]
+    shown.server.tell_now()
+    assert [reply.readline() for _ in range(3)][1:] == [b"event: now\n", b"data: " + json.dumps(does).encode() + b"\n"]
     connection.close()
 
 
-def test_the_page_takes_a_song_over_and_gives_it_back(shown, library):
-    back = []
-    shown.server.now, shown.server.on_back = lambda: {"id": 2, "at": 31.5, "counted": True}, back.append
-    assert json.loads(shown("/now")[1]) == {"id": 2, "at": 31.5, "counted": True}
-    json_ = {"Content_Type": "application/json"}
-    assert shown("/back/2/45250/1/0", "POST", "{}", **json_)[0] == 200 and shown("/back/2/x/1/0", "POST", "{}", **json_)[0] == 404
-    assert back == [{"id": 2, "at": 45.25, "playing": True, "counted": False}]
-    # a song without a place on the map has a world too, and so has one where there is no map
+def test_a_song_without_a_star_has_a_world_too(shown):
     shown.server.map_file.write_text(json.dumps({"songs": [{"id": 1}], "maps": {
         "sound": {"at": [[1, 1, 1]], "near": [[]], "regions": []}, "lyrics": {"at": [None], "near": [None], "regions": []}}}))
     made = json.loads(shown("/map.json?with=2")[1])
@@ -415,6 +420,20 @@ def test_the_page_takes_a_song_over_and_gives_it_back(shown, library):
     assert len(json.loads(shown("/map.json?with=1")[1])["songs"]) == 1
     shown.server.map_file.unlink()
     assert [s["title"] for s in json.loads(shown("/map.json?with=3")[1])["songs"]] == ["Three"]
+
+
+def test_the_window_of_the_map_fills_the_screen_or_has_the_place_it_had(tmp_path, monkeypatch):
+    from musiclib.songmap import server
+
+    browser = tmp_path / r"Google\Chrome\Application\chrome.exe"  # on Linux one odd name, which does as well
+    browser.parent.mkdir(parents=True, exist_ok=True)
+    browser.write_bytes(b"")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    command = server.window_command("http://x/", tmp_path / "browser", whole_screen=True)
+    assert command[0] == str(browser) and "--start-fullscreen" in command and command[2].endswith("chrome")
+    command = server.window_command("http://x/", tmp_path / "browser", small=(-900, 40, 500, 300))
+    assert {"--window-position=-900,40", "--window-size=500,300"} <= set(command) and command[2].endswith("chrome-small")
+    assert not [c for c in command if c.startswith("--start-")]
 
 
 def test_two_libraries_can_show_their_maps(library, tmp_path):
@@ -636,8 +655,6 @@ def test_similar_songs_spread_out_from_the_one_chosen():
 
 
 def test_play_similar_songs_from_the_menu(make_app, library, monkeypatch):  # noqa: F811
-    from types import SimpleNamespace
-
     from musiclib import menus
     from musiclib.ui import song_map
 
@@ -758,38 +775,118 @@ def test_the_folder_for_your_own_cats_is_opened_and_explained(make_app, library,
     assert app.status.get().startswith("1 video here drifts by") and "1 can't be used" in app.status.get()
 
 
-def test_the_map_and_the_player_take_turns(make_app, library, monkeypatch):  # noqa: F811
+def test_the_song_plays_on_in_musiclib_while_you_are_inside(make_app, library, monkeypatch):  # noqa: F811
     from musiclib.songmap import server
 
-    opened, paused, told = [], [], []
-    monkeypatch.setattr(server, "open_window", lambda address, profile, whole_screen: opened.append((address, whole_screen)))
+    opened, pinned = [], []
+    monkeypatch.setattr(server, "open_window", lambda address, profile, **how: opened.append((address, how)))
+    monkeypatch.setattr(server, "keep_on_top", pinned.append)
     monkeypatch.setattr(parts, "has_ffmpeg", lambda: True)
     monkeypatch.setattr(parts, "packages_wanted", lambda lyrics: [])
     _small_map(library.path, [1, 2, 3])
     app = make_app(library.path)
     app.step_inside()
     assert not opened and "Play a song first" in app.status.get()
-    app.show_big_map()
-    row = library.conn.execute("SELECT * FROM tracks WHERE id=1").fetchone()
-    monkeypatch.setattr(type(app.player), "current", property(lambda self: row))
+    monkeypatch.setattr(app.player, "_start", lambda row, start=0.0: setattr(app.player, "paused", False) or True)
     monkeypatch.setattr(app.player, "position", lambda: 42.0)
+    assert app._start_queue([app._song_row(i) for i in (1, 2, 3)], 0, as_given=True)
     app.step_inside()
     app.step_inside()  # it takes a moment to open: one window is enough
     here = app._map_server.address
-    assert opened == [(here, False), (f"{here}?inside=1", True)]
-    assert app._map_server.now() == {"id": 1, "at": 42.0, "counted": False}
-    monkeypatch.setattr(app.player, "pause", lambda: paused.append(True))
-    monkeypatch.setattr(app._map_server, "pause_page", lambda: told.append(True))
-    threading.Thread(target=app._map_server.on_playing).start()
-    threading.Thread(target=app._map_server.on_heard, args=(2,)).start()
-    assert _pump(app, lambda: paused and library.history_count())
-    app._player_changed(row, "playing")
-    assert told == [True]
-    went, resumed = [], []
-    monkeypatch.setattr(app.player, "seek", went.append)
-    monkeypatch.setattr(app.player, "resume", lambda: resumed.append(True))
-    threading.Thread(target=app._map_server.on_back, args=({"id": 1, "at": 99.5, "playing": True, "counted": True},)).start()
-    assert _pump(app, lambda: resumed) and went == [99.5] and app.player.counted
+    assert opened == [(f"{here}?inside=1", {"whole_screen": True})] and app.player.state == "playing"
+    now = app._map_server.now()
+    assert (now["player"], now["id"], now["at"], now["playing"], now["song"]["title"]) == (True, 1, 42.0, True, "One")
+
+    told = []
+    monkeypatch.setattr(app._map_server, "tell_pages", lambda what, more="": told.append((what, more and json.loads(more))))
+    app._map_server._pages.add(None)  # one is looking
+
+    def wish(**what):
+        threading.Thread(target=app._map_server.on_wish, args=(what,)).start()
+        _pump(app, lambda: app.q.empty(), 1)
+        _pump(app, lambda: False, 0.15)
+
+    wish(do="volume", to=0.25)
+    assert app.player.volume == app.vol_var.get() == 0.25 and told[-1][1]["volume"] == 0.25
+    assert _pump(app, lambda: app.lib.get_setting("volume") == "0.25")
+    wish(do="mute")
+    assert app.player.muted and told[-1][1]["muted"] and app._map_server.now()["volume"] == 0.25
+    wish(do="next")
+    assert app.player.current["id"] == 2 and told[-1][1]["id"] == 2
+    wish(do="play", ids=[3, 1, 999])
+    assert [r["id"] for r in app.player.queue] == [3, 1] and app.player.current["id"] == 3
+    sought, shown = [], []
+    monkeypatch.setattr(app.player, "seek", sought.append)
+    monkeypatch.setattr(app, "show_window", lambda: shown.append(1))
+    wish(do="seek", to=99.5)
+    wish(do="front")
+    assert sought == [99.5] and shown == [1]
+
+    wish(do="place", spot=[-900, 40, 500, 300])
+    app._stepped_at = 0
+    app._inside_key(SimpleNamespace(state=1))  # Ctrl+Shift+I
+    assert opened[-1] == (f"{here}?inside=3&small", {"small": (-900, 40, 500, 300)})
+    assert until(lambda: pinned == [True])
+    wish(do="pin")
+    assert until(lambda: pinned == [True, False]) and app.lib.get_setting("inside_on_top") == "0"
+    app._map_server._pages.clear()
+
+
+def test_songs_are_found_on_the_map(make_app, library, monkeypatch):  # noqa: F811
+    np = pytest.importorskip("numpy")
+    from musiclib.ui import song_map
+
+    library.create_playlist("Mine", [1, 2, 4])
+    _small_map(library.path, [1, 3, 2])
+    file = parts.folder(library.path) / "map.json"
+    made = json.loads(file.read_text())
+    made["maps"]["sound"]["at"] = [[1, 0, 0], [0, -1, 0], [-0.5, 0.5, -0.7]]
+    file.write_text(json.dumps(made))
+    app = make_app(library.path)
+    page, asked = app.pages["map"], []
+    monkeypatch.setattr(song_map.messagebox, "askyesno", lambda title, text: asked.append(text) and False)
+    monkeypatch.setattr(app.player, "_start", lambda row, start=0.0: True)
+
+    def in_front(i):
+        """Is this star in the middle of the page, and nearer than the others?"""
+        def there():
+            seen, w, h = page._seen, page.sky.winfo_width(), page.sky.winfo_height()
+            return (seen is not None and page._gliding is None and page._moving is None
+                    and np.hypot(seen[i][0] - w / 2, seen[i][1] - h / 2) < 2 and seen[:, 2].argmax() == i)
+
+        return _pump(app, there)
+
+    app.show_on_map([app._song_row(2)])
+    assert app.view.get() == "map" and in_front(2) and page._pointed == 2
+    app.show_on_map([app._song_row(1)])
+    assert in_front(0)  # also from one side to the other
+    app.show_on_map([app._song_row(4)])
+    assert "not on the map" not in asked[0] and "on the map yet" in asked[0] and page._pointed == 0
+
+    app.show_list_on_map("Mine")
+    assert (page._lit > 0.5).tolist() == [True, False, True] and page.says.get() == "Mine: 2 stars of 3 songs" and page._all.winfo_manager()
+    page.filter.set("star 2")
+    assert (page._lit > 0.5).tolist() == [False, False, True]
+    page._all.invoke()
+    assert page._lit.tolist() == [1, 1, 1] and not page._all.winfo_manager() and page.filter.get() == ""
+    app.show_groups_on_map("folder", [str(parts.folder(library.path).parent)])
+    assert page.says.get().endswith(": 3 stars")
+    page.show_all()
+    app.update()
+
+    app._start_queue([app._song_row(3)], 0)
+    assert in_front(1)  # the one that plays
+    page.follows.set(False)
+    page._follow_changed()
+    app._start_queue([app._song_row(2)], 0)
+    assert page._gliding is None and in_front(1) and app.lib.get_setting("map_follow") == "0"
+    app.set_view("songs")
+    app.tree.selection_set("1")
+    app.update()
+    app.open_map()
+    assert in_front(0) and page._pointed == 0  # the one selected in the song list
+    page._press(SimpleNamespace(x=5, y=5))
+    assert page._gliding is None
 
 
 def test_the_command_says_what_is_missing(library, capsys, monkeypatch):
