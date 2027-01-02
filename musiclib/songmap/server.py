@@ -47,7 +47,7 @@ def wish_of(said):
     """What the page wants the player to do, checked: {"do": ...} and what belongs to it. ValueError if it makes no sense."""
     wish = json.loads(said)
     do = wish.get("do") if isinstance(wish, dict) else None
-    if do in ("toggle", "next", "previous", "mute", "front", "pin"):
+    if do in ("toggle", "next", "previous", "shuffle", "mute", "front", "pin"):
         return {"do": do}
     if do in ("seek", "volume"):
         to = float(wish["to"])
@@ -92,7 +92,7 @@ class MapServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, db_path, map_file, port=PORT, now=dict, on_wish=lambda wish: None):
-        """now(): what the player does, {"player": True, "id", "at" (seconds), "playing", "volume", "muted", "song"}; empty
+        """now(): what the player does, {"player": True, "id", "at" (seconds), "playing", "volume", "muted", "shuffle", "song"}; empty
         without one. on_wish(what wish_of() gives): what was done on the page."""
         try:
             super().__init__(("127.0.0.1", port), _Request)

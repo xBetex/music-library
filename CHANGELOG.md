@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.2 - 2027-01-02
+New
+- **Shuffle in the bar inside a song**, and on the key `S` there. It is the same as in musiclib's window.
+
+Fixed
+- *Next* under the queue names the right song as soon as Shuffle is switched on or off.
+
 ## 0.11.1 - 2027-01-02
 Better
 - **A proper bar inside a song**: move the mouse and it shows the cover, title and artist, previous, pause and next, the volume, and a

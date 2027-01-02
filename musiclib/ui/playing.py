@@ -63,7 +63,7 @@ class Playing:
 
         self.shuffle_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(ctl, text="Shuffle", style="Toggle.TCheckbutton", variable=self.shuffle_var,
-                        command=lambda: self.player.set_shuffle(self.shuffle_var.get())).pack(side="left", padx=(0, 8))
+                        command=lambda: self._set_shuffle(self.shuffle_var.get())).pack(side="left", padx=(0, 8))
         ttk.Button(ctl, text="⏮", style="Tool.TButton", width=3, command=self.player.previous).pack(side="left")
         self.play_btn = ttk.Button(ctl, text="▶", style="Play.TButton", width=2, command=self.toggle_play)
         self.play_btn.pack(side="left", padx=2)
@@ -111,6 +111,13 @@ class Playing:
         self.mute_btn.configure(text=MUTED if on else SOUND)
         self._taskbar_follow()
         self._mini_follow()
+        if self._map_server is not None:
+            self._map_server.tell_now()
+
+    def _set_shuffle(self, on):
+        self.player.set_shuffle(on)
+        self.shuffle_var.set(on)
+        self._refresh_queue()  # another song comes next
         if self._map_server is not None:
             self._map_server.tell_now()
 
@@ -373,8 +380,7 @@ class Playing:
             self.tree.selection_set(str(first["id"]))
             self.tree.see(str(first["id"]))
         if local:
-            self.player.set_shuffle(False)
-            self.shuffle_var.set(False)
+            self._set_shuffle(False)
             self._start_queue(picks, 0)
             self.status.set(f"{label}: {_fmt(first)} (+{len(picks) - 1} queued, from {len(local)} local tracks)")
         elif messagebox.askyesno("Random pick", f"{_fmt(first)}\n\nNo local file; open its link?"):

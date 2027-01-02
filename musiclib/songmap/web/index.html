@@ -100,7 +100,7 @@
     #tripbar .volume { width: 54px; margin: 0; }
     #tripkeys { bottom: 92px; top: 8px; height: fit-content; max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: thin; gap: 2px 12px; padding: 8px 14px; font-size: 12px; }
   }
-  #tripbar .pin[aria-pressed=true] { color: var(--accent); }
+  #tripbar [aria-pressed=true] { color: #4fa3f7; }
   #inside { padding: 7px 13px; border: 1px solid var(--line); border-radius: 99px; white-space: nowrap; }
   #inside:hover { background: rgba(255, 255, 255, 0.1); }
 
@@ -164,6 +164,7 @@
   <img class="cover" alt="">
   <div class="name"><b></b><i></i></div>
   <div class="keys">
+    <button class="shuffle round" title="Shuffle (S)" aria-label="Shuffle" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M16.500 3.500L21 7l-4.500 3.500V8h-1.700l-2.400 3.100-1.300-1.700L13.800 6h2.700zM3 6h4.700l7.100 10h1.700v-2.500L21 17l-4.500 3.500V18h-2.700L6.700 8H3zM8.100 13l1.200 1.700L7.200 18H3v-2h3.200z"/></svg></button>
     <button class="before round" title="Back to its start, or the song before (B)" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M19 5L9 12l10 7zM7.500 5H5v14h2.500z"/></svg></button>
     <button class="toggle round" title="Pause (Space)"><svg viewBox="0 0 24 24"><path d=""/></svg></button>
     <button class="on round" title="Next (N)" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM16.5 5H19v14h-2.5z"/></svg></button>
@@ -182,6 +183,7 @@
   <dt>Esc</dt><dd class="leave">back</dd>
   <dt>Space</dt><dd>pause</dd>
   <dt>N, B</dt><dd>next song, the one before</dd>
+  <dt class="led">S</dt><dd class="led">shuffle, on or off</dd>
   <dt>← →</dt><dd>5 seconds back or on</dd>
   <dt>Scroll, M</dt><dd>volume, mute</dd>
   <dt>1 to 6, 0</dt><dd>choose a world, or let the song choose</dd>
@@ -524,6 +526,9 @@
     const pin = $('#tripbar .pin');
     pin.hidden = !small || typeof boss.pin !== 'boolean';
     pin.setAttribute('aria-pressed', !!boss.pin);
+    const mix = $('#tripbar .shuffle');
+    mix.hidden = !led;                               // without musiclib's player there is no queue to shuffle
+    mix.setAttribute('aria-pressed', !!boss.shuffle);
     if (led && !sliding) loud = { volume: boss.volume, muted: boss.muted };
     if (!led) { audio.volume = loud.volume ** 2; audio.muted = loud.muted; }
     for (const slider of document.querySelectorAll('.volume')) slider.value = Math.round(loud.volume * 100);
@@ -644,12 +649,15 @@
   }
   $('#tripkeys .leave').textContent = small ? 'close' : guest ? 'back to musiclib' : 'back to the map';
   for (const e of document.querySelectorAll('#tripkeys .twice')) e.hidden = !small;
+  for (const e of document.querySelectorAll('#tripkeys .led')) e.hidden = !led;
   handy(previous, bar.querySelector('.before'));
   handy(() => showKeys(), bar.querySelector('.help'));
   addEventListener('mousemove', e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) showBar(); });
   handy(toggle, $('#tripbar .toggle'));
   handy(next, $('#tripbar .on'));
   handy(() => wish({ do: 'pin' }), $('#tripbar .pin'));
+  const shuffle = () => led && wish({ do: 'shuffle' });
+  handy(shuffle, $('#tripbar .shuffle'));
   function louder(by) {
     setVolume(loud.volume + by);
     trip.say(`Volume ${Math.round(loud.volume * 100)} %`, 1.5);
@@ -790,6 +798,7 @@
       if (e.code === 'Escape' || e.code === 'KeyT' && !e.repeat) trip.leave();
       else if (e.key === '?') showKeys();
       else if (e.code === 'KeyB' && !e.repeat) previous();
+      else if (e.code === 'KeyS' && !e.repeat && led) { trip.say(boss.shuffle ? 'Shuffle off' : 'Shuffle on', 1.5); shuffle(); }
       else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && song) { jump((sought ?? audio.currentTime) + (e.code === 'ArrowLeft' ? -5 : 5)); showBar(1.5); e.preventDefault(); }
       else if (e.code === 'KeyM' && !e.repeat) { mute(); trip.say(loud.muted ? 'Muted' : 'Sound on', 1.5); }
       else if (trip.key(e.code, e.shiftKey)) e.preventDefault();

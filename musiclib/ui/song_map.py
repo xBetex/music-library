@@ -243,7 +243,7 @@ class SongMap:
 
         row, state = player.current, player.state
         now = {"player": True, "id": None, "at": 0, "playing": False, "volume": round(player.volume, 3),
-               "muted": player.muted, "pin": self._map_pin}
+               "muted": player.muted, "shuffle": player.shuffle, "pin": self._map_pin}
         if row is not None:
             now.update(id=row["id"], at=round(player.position(), 3), playing=state == "playing", song=song_of(row))
         return now
@@ -259,6 +259,8 @@ class SongMap:
             player.previous()
         elif do == "seek":
             player.seek(wish["to"])
+        elif do == "shuffle":
+            self._set_shuffle(not player.shuffle)
         elif do == "mute":
             self.toggle_mute()
         elif do == "volume":
