@@ -327,6 +327,15 @@ class Player:
             return self._play_index(idx)
         return self._play_index(self._order[0])
 
+    def go_on_with(self, rows):
+        """Let the current song play on, and have these follow it instead of what was to come, in this order."""
+        self.queue = [self.current] + [r for r in rows if r["local_path"]]
+        self._order = list(range(len(self.queue)))
+        self.index, self._extra = 0, None
+        self.on_queue()
+        if self.paused:
+            self.resume()
+
     def enqueue(self, rows):
         for r in rows:
             if r["local_path"]:

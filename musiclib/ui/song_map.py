@@ -77,6 +77,27 @@ class SongMap:
             return False
         return self._start_queue(rows, 0, as_given=True)
 
+    def play_similar(self, row):
+        """This song, and then the ones that sound most like it. If it is playing already, it just plays on."""
+        ids = self.pages["map"].similar_to(row["id"])
+        if ids is None:
+            there = bool(self.pages["map"].songs)
+            if messagebox.askyesno("Play similar songs", (
+                    "This song is not on the map of your songs yet, and that is how musiclib knows what sounds alike."
+                    "\n\nUpdate the map now?" if there else
+                    "musiclib knows what sounds alike from the map of your songs, and there is no map yet.\n\nMake it now?")):
+                self.make_map()
+            return None
+        rows = [r for r in (self._song_row(i) for i in ids) if r is not None and r["local_path"]]
+        if not rows:
+            return self.status.set("Nothing on the map sounds like this song.")
+        now = self.player.current
+        if now is not None and now["id"] == row["id"]:
+            self.player.go_on_with(rows)
+        elif not self._start_queue([row, *rows], 0, as_given=True):
+            return None
+        return self.status.set(f"{len(rows)} songs that sound like '{row['title']}' follow it")
+
     # ---- the browser window ----
     def _map_window(self, query="", whole_screen=False):
         from ..songmap import server

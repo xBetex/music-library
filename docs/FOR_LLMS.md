@@ -1,6 +1,6 @@
 # musiclib, described for an LLM
 
-This file explains the whole program to a language model that has not seen its code. It describes version 0.10.0 (January 2027). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
+This file explains the whole program to a language model that has not seen its code. It describes version 0.10.1 (January 2027). Where it and the code disagree, the code is right. `README.md` is the user's manual, `docs/GUIA.md` the Portuguese one, `CHANGELOG.md` the history.
 
 ## 1. What it is
 
@@ -213,6 +213,7 @@ The search box reads smart terms with `smart.split_search`, which forgives what 
 - Nothing of it is imported when musiclib starts but `parts` and `work`, which need no package. numpy, onnxruntime and sentencepiece are the extra `map`.
 - All of it is in the folder `map` beside the library: `heard.db` (what the models made of each song and text), `map.json`, `models`, and `browser` (the settings of its window). `MUSICLIB_MAP_MODELS` names another folder for the models.
 - Arranging the whole map (t-SNE, `arrange.place`) takes over a minute of several cores. So the stage `place` puts new songs beside the ones they are most like (`arrange.beside`) until they are more than `MANY` of all; the stage `afresh` always does it whole.
+- *Play similar songs* (`songs.similar`) spreads out from the lists of closest songs in `map.json`, so it stays close to the song chosen. A click on a star walks from each song to the next (`sky.walk`) and ends up elsewhere, on purpose.
 - While the map on its page is turned, it is drawn at half the width and height (`_move`, `_rest`).
 - The models are checked by SHA256. The sound model is CC BY-NC-SA 4.0: never put it into the repository or a release.
 - Several background tasks in a row go through `_go_through` in `ui/get_music.py`. A step that returns None was cancelled, and nothing follows. Everything a path will do online is named in its one question (`_ask_path`).

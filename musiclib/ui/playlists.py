@@ -62,6 +62,8 @@ class Playlists:
         m.add_command(label="Play", accelerator="Enter", command=self.play_selected)
         m.add_command(label="Play next", command=lambda: self._queue_add(rows, "next"))
         m.add_command(label="Add to queue", command=lambda: self._queue_add(rows, "last"))
+        m.add_command(label="Play similar songs", state="normal" if len(rows) == 1 and rows[0]["local_path"] else "disabled",
+                      command=lambda: self.play_similar(rows[0]))
         m.add_separator()
         m.add_cascade(label="Add to playlist", menu=self._add_menu(m, rows))
         marked = self._favourites.issuperset(r["id"] for r in rows)

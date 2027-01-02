@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from .songs import version_of
 from .sound import PARTS
 from .words import THEMES
 
@@ -61,10 +62,7 @@ def nearest(d, k=NEAR):
 
 
 def same_song(chosen):
-    """The same for every version of a song: 'Dumb', 'Dumb - 2013 Mix' and 'Dumb (Live)'."""
-    plain = lambda text: re.sub(r"\W+", "", text.lower())
-    return [(plain(re.split(r"[,/;&]", s.artist)[0]),
-             plain(re.split(r" [-(\[]|[(\[]", s.title)[0]) or plain(s.title)) for s in chosen]
+    return [version_of(s.artist, s.title) for s in chosen]
 
 
 def lists(d, chosen, k=NEAR):

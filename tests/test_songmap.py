@@ -3,6 +3,7 @@ import contextlib
 import http.client
 import io
 import json
+import os
 import threading
 import time
 
@@ -621,6 +622,67 @@ def test_a_star_plays_and_the_closest_ones_follow(make_app, library, monkeypatch
     assert queued == [([1, 3, 2], True)]
     page.filter.set("star 2")
     assert list(page._found) == [2] and "1 star match" in page.says.get()
+
+
+def test_similar_songs_spread_out_from_the_one_chosen():
+    from musiclib.songmap.songs import similar, version_of
+
+    #        0         1       2    3       4    5
+    near = [[1, 2, 3], [4, 0], [5], [0, 1], [5], None]
+    names = [version_of("Ana", t) for t in ("A", "B", "C", "C - Live", "D", "E")]
+    assert similar(near, names, 0) == [1, 2, 4, 5]  # not the other version of C, and what leads on comes later
+    assert similar(near, names, 0, most=2) == [1, 2] and similar(near, names, 5) == []
+    assert similar([[1], [0], []], [("a", "x"), ("a", "x"), ("b", "y")], 0) == []  # only itself once more
+
+
+def test_play_similar_songs_from_the_menu(make_app, library, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from musiclib import menus
+    from musiclib.ui import song_map
+
+    with library.tx():
+        for n in range(1, 4):
+            library.conn.execute("UPDATE tracks SET title=? WHERE id=?", (f"Star {n}", n))
+    app = make_app(library.path)
+    asked, made, opened, said = [], [], [], [False]
+    monkeypatch.setattr(song_map.messagebox, "askyesno", lambda title, text: asked.append(text) or said[0])
+    monkeypatch.setattr(app, "make_map", lambda: made.append(1))
+    monkeypatch.setattr(menus.Menu, "post", lambda self, *a: opened.append(self))
+
+    def entry(*ids):
+        app.tree.selection_set([str(i) for i in ids])
+        app.update()
+        x, y, w, h = app.tree.bbox(str(ids[0]))
+        app._tree_menu(SimpleNamespace(x=x + 5, y=y + h // 2, x_root=0, y_root=0))
+        item = next(i for i in opened[-1].items if i.label == "Play similar songs")
+        return item.state, item.command
+
+    assert entry(4)[0] == "disabled" and entry(1, 2)[0] == "disabled"  # without a file; more than one
+    state, choose = entry(1)
+    choose()
+    assert state == "normal" and "no map yet" in asked[0] and not made
+    _small_map(library.path, [1, 3, 2])
+    file = parts.folder(library.path) / "map.json"
+    there = json.loads(file.read_text())
+    there["maps"]["sound"]["near"] = [[2], [], [1]]
+    file.write_text(json.dumps(there))
+    played = []
+    monkeypatch.setattr(app.player, "_start", lambda row, start=0.0: played.append(row["id"]) or True)
+    app.player.set_shuffle(True)
+    entry(1)[1]()
+    assert played == [1] and [r["id"] for r in app.player.queue] == [1, 2, 3] and app.player._order == [0, 1, 2]
+    assert app.status.get() == "2 songs that sound like 'Star 1' follow it"
+    app.player.queue, app.player._order = app.player.queue[:1], [0]
+    entry(1)[1]()  # it is playing: it plays on
+    assert played == [1] and [r["id"] for r in app.player.queue] == [1, 2, 3] and app.player.current["id"] == 1
+    assert "Star 2" in app.queue_then.get()
+
+    there["songs"][0]["id"], said[0] = 99, True  # a song that came later
+    file.write_text(json.dumps(there))
+    os.utime(file, (1, 1))
+    entry(1)[1]()
+    assert "not on the map" in asked[1] and made == [1] and played == [1]
 
 
 def test_the_map_keeps_up_with_the_mouse_and_counts_only_what_changed(make_app, library, monkeypatch):  # noqa: F811

@@ -11,6 +11,7 @@ from tkinter import ttk
 from .. import lyrics
 from ..normalize import fold, has_words, search_words
 from ..songmap import parts
+from ..songmap.songs import similar, version_of
 from .common import _fmt
 from .text_fit import FitLabel
 from .tooltip import tooltip
@@ -260,6 +261,15 @@ class MapPage:
         if one["at"][i] is None:
             one = self.maps["sound"]
         return [self.songs[k]["id"] for k in sky.walk(one["near"], one["at"], i)]
+
+    def similar_to(self, track_id):
+        """The ids of the songs that sound most like this one, the closest first; None if it is not on the map."""
+        self.read_map()
+        i = self.index.get(track_id)
+        if i is None:
+            return None
+        versions = [version_of(s["artist"], s["title"]) for s in self.songs]
+        return [self.songs[k]["id"] for k in similar(self.maps["sound"]["near"], versions, i)]
 
     def go_to(self, i):
         """Bring a star to the middle."""

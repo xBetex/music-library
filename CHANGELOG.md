@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1 - 2027-01-01
+New
+- **Play similar songs**, when you right-click a song: it plays, and then the 50 songs on your map that sound most like it, the
+  closest first. If it is playing already, it plays on and they follow.
+
 ## 0.10.0 - 2027-01-01
 New
 - **A map of your songs**, on a page of its own (*✦ Map*, `Ctrl+6`): your songs as stars, where songs that sound alike are close
